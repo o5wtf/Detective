@@ -1,6 +1,6 @@
 # Detective — Протокол работы с ИИ v2 («Слои и замки»)
 
-> Технический документ к [DESIGN_DOC_V2.md](DESIGN_DOC_V2.md) и [DATA_MODEL_V2.md](DATA_MODEL_V2.md): что ИИ получает, что возвращает и где решает игра. Как это исполняется по запросам и времени, какие модели стоят по умолчанию — [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md). При расхождении прав диздок. Примеры — из дела [examples/library_night.json](examples/library_night.json).
+> Технический документ к [DESIGN_DOC_V2.md](DESIGN_DOC_V2.md) и [DATA_MODEL_V2.md](DATA_MODEL_V2.md): что ИИ получает, что возвращает и где решает игра. Как это исполняется по запросам и времени, какие модели стоят по умолчанию — [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md). Как ход и его пометки выглядят на экране — [UI_V2.md](UI_V2.md). При расхождении прав диздок. Примеры — из дела [examples/library_night.json](examples/library_night.json).
 
 ---
 
