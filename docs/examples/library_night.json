@@ -139,7 +139,8 @@
                 "statement": "anna_e_oleg_flask"
               }
             ]
-          ]
+          ],
+          "break_note": "Олег больше не отрицает, что выпивает на посту"
         },
         {
           "id": "oleg_l_awake",
@@ -167,7 +168,8 @@
                 "statement": "anna_l_alibi"
               }
             ]
-          ]
+          ],
+          "break_note": "Олег признал, что не всё время следил за входом"
         },
         {
           "id": "oleg_l_nothing_found",
@@ -201,7 +203,8 @@
                 "require_show": true
               }
             ]
-          ]
+          ],
+          "break_note": "Олег больше не скрывает, что нашёл кое-что на обходе"
         }
       ],
       "voice": {
@@ -365,6 +368,7 @@
               }
             ]
           ],
+          "break_note": "Анна признала, что заходила в архив",
           "sub_layers": [
             {
               "id": "anna_l_fall",
