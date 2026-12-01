@@ -76,7 +76,7 @@ for ch in c["characters"]:
     if len(tp.get("sore_topics", [])) > 4: W(f"{ch['id']} больше четырёх больных тем")
     for k, v in tp.get("signs", {}).items():
         if k not in STEPS or not (isinstance(v,str) and v.strip()): E(f"{ch['id']} signs {k}")
-    if "quiet_breakdown" in tp and not (isinstance(tp["quiet_breakdown"],str) and tp["quiet_breakdown"].strip()): E(f"{ch['id']} quiet_breakdown")
+    if "quiet_breakdown" in tp: E(f"{ch['id']} quiet_breakdown: поля больше нет, тихий срыв пишется в signs.breakdown (DATA_MODEL §2.2.2)")
     if ch["starting_emotion"] not in ALLOWED.get(st, []): W(f"{ch['id']} starting_emotion {ch['starting_emotion']} недопустима на ступени {st}")
     tv = ch["voice"].get("tts_voice","")
     if tv and not re.fullmatch(r'[A-Za-z]{2,32}', tv): E("tts_voice")
