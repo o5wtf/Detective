@@ -26,7 +26,7 @@ godot --headless --path . -s res://tests/run_tests.gd
 
 CI называется «Сборка Android» (`.github/workflows/build.yml`): тесты, затем APK. Агент сам CI не запускает — ни через `workflow_dispatch`, ни пушем «чтобы прогнать сборку». Workflow сам стартует на pull request и на пуш в `main`.
 
-Проверка дела v1 (`cases/rain_over_shadow.json`, его ещё читает код v1 и тесты): `python3 tools/validate_case.py cases/rain_over_shadow.json`. Проверка дела v2: `python3 tools/check_case_v2.py cases/blue_siren.json`.
+Проверка дела v1 (`cases/rain_over_shadow.json`, его ещё читает код v1 и тесты; дело и скрипт удаляются в шаге 1б плана): `python3 tools/validate_case.py cases/rain_over_shadow.json`. Проверка дела v2: `python3 tools/check_case_v2.py cases/blue_siren.json`.
 
 ## Архитектура хода (текущий код, v1)
 
