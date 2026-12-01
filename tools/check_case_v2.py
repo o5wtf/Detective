@@ -26,6 +26,12 @@ if c.get("schema_version") != 2: E("schema_version")
 if c.get("language", "ru") != "ru": E("language")
 for k in ["id","title","briefing","time_window","starting_character_id","characters","evidence","finale"]:
     if k not in c: E("missing "+k)
+inv = c.get("investigator")
+if not isinstance(inv, dict): E("missing investigator")
+else:
+    if inv.get("gender") not in ("male","female"): E("investigator gender")
+    if not str(inv.get("description","")).strip(): E("investigator description")
+    if "name" in inv and not isinstance(inv["name"], str): E("investigator name")
 T1, T2 = tmin(c["time_window"]["start"]), tmin(c["time_window"]["end"])
 if not T1 < T2: E("window")
 ids = {}
@@ -153,12 +159,8 @@ ev_ids = {}
 for e in c["evidence"]:
     reg(e["id"],"evidence"); ev_ids[e["id"]]=e
     if e["type"] not in ("document","item","place"): E("ev type")
-    if e.get("holder_fact") and e.get("open_condition"): E(f"{e['id']} both holder and condition")
     if e.get("holder_fact") and elem.get(e["holder_fact"],{}).get("kind")!="fact": E(f"{e['id']} holder not fact")
-    for way in e.get("open_condition") or []:
-        if not way: E("empty way")
-        for x in way:
-            if x not in chars: E(f"{e['id']} cond char {x}")
+    if "open_condition" in e: E(f"{e['id']}: open_condition отложено (диздок §11), в v2 не поддерживается")
     for m in e.get("time_marks",[]):
         if not m.get("label"): E("label")
         if "time" in m:
@@ -168,7 +170,7 @@ for e in c["evidence"]:
             if not (T1<=a<=b<=T2): E(f"{e['id']} mark range")
 hf=[e["holder_fact"] for e in c["evidence"] if e.get("holder_fact")]
 if len(hf)!=len(set(hf)): E("two evidence one fact")
-if not any(not e.get("holder_fact") and not e.get("open_condition") for e in c["evidence"]): E("no starting evidence")
+if not any(not e.get("holder_fact") for e in c["evidence"]): E("no starting evidence")
 
 for lid,x in layers.items():
     if x["lock"] is None: continue
@@ -241,7 +243,7 @@ def visible_statements():
                 if s in ie and ie[s].get("keep"): vis.add(s)
                 elif s not in ie and L.get("events_default","hide")=="keep": vis.add(s)
     return vis
-heard=set(); opened={e["id"] for e in c["evidence"] if not e.get("holder_fact") and not e.get("open_condition")}
+heard=set(); opened={e["id"] for e in c["evidence"] if not e.get("holder_fact")}
 order=[]
 for it in range(100):
     ch_any=False
@@ -251,7 +253,6 @@ for it in range(100):
     for e in c["evidence"]:
         if e["id"] in opened: continue
         if e.get("holder_fact") and e["holder_fact"] in vis: opened.add(e["id"]); ch_any=True; order.append("ev:"+e["id"])
-        if e.get("open_condition"): opened.add(e["id"]); ch_any=True; order.append("ev:"+e["id"])
     allkeys={f"evidence:{x}" for x in opened}|{f"statement:{s}" for s in heard}
     for lid,x in layers.items():
         if lid in removed or x["lock"] is None or not active(lid): continue
@@ -271,7 +272,7 @@ for e in c["evidence"]:
     if re.search(r'\d{1,2}:\d{2}', e["full_text"]) and not e.get("time_marks"): W(f"{e['id']}: время в тексте, но нет time_marks")
 used={w.get("evidence") for x in layers.values() if x["lock"] for way in x["lock"] for w in way}|{k["a"] for k in c["conflicts"]}|{k["b"] for k in c["conflicts"]}
 for e in c["evidence"]:
-    if e["id"] not in used and (e.get("holder_fact") or e.get("open_condition")): W(f"{e['id']}: открываемая улика не используется в замках/конфликтах")
+    if e["id"] not in used and e.get("holder_fact"): W(f"{e['id']}: открываемая улика не используется в замках/конфликтах")
 print("ERRORS:", len(errs)); [print("  -",x) for x in errs]
 print("WARNINGS:", len(warns)); [print("  -",x) for x in warns]
 print("порядок прохождения (модель):", " → ".join(order))
