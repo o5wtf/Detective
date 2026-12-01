@@ -4,9 +4,9 @@ import json, re, sys
 ID = re.compile(r'^[a-z][a-z0-9_]*$')
 EMO = {"calm","neutral","nervous","scared","sad","angry","controlled","contemptuous"}
 errs, warns = [], []
-STEPS = ["calm","wary","wound_up","on_edge","breakdown"]
+STEPS = ["relaxed","wary","wound_up","on_edge","breakdown"]
 STEPS_COMPOSURE = ("iron","firm","medium","fragile")
-ALLOWED = {"calm":["calm","neutral","controlled","contemptuous","sad"],
+ALLOWED = {"relaxed":["calm","neutral","controlled","contemptuous","sad"],
            "wary":["neutral","controlled","nervous","calm","contemptuous","sad","angry"],
            "wound_up":["nervous","controlled","angry","neutral","contemptuous","sad","scared"],
            "on_edge":["nervous","angry","scared","controlled","contemptuous","sad"],
@@ -54,7 +54,7 @@ for ch in c["characters"]:
     tp = ch.get("temperament", {})
     if not isinstance(tp, dict): E(f"{ch['id']} temperament"); tp = {}
     if tp.get("composure","medium") not in STEPS_COMPOSURE: E(f"{ch['id']} composure")
-    st = tp.get("start","calm")
+    st = tp.get("start","relaxed")
     if st not in STEPS[:4]: E(f"{ch['id']} temperament.start")
     if tp.get("exposure","breaks") not in ("breaks","relieved"): E(f"{ch['id']} exposure")
     for t in tp.get("sore_topics", []):
