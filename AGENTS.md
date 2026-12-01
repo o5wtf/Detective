@@ -24,7 +24,7 @@ godot --headless --path . -s res://tests/run_tests.gd
 
 Не меняйте тесты, чтобы они стали зелёными: чините код или уточняйте задачу. Перед pull request тесты должны проходить локально.
 
-CI называется «Сборка Android» (`.github/workflows/build.yml`): тесты, затем APK. Агент сам CI не запускает — ни через `workflow_dispatch`, ни пушем «чтобы прогнать сборку». Workflow сам стартует на pull request и на пуш в `main`. После успешного пуша в `main` тот же APK попадает в выпуск [«Тестовая сборка»](https://github.com/o5wtf/Detective/releases/tag/test-build) (шаг 0 плана). Теги `v1-final`, `v2-step-NN` и остальные `v*` ставятся только по разрешению Тимура; пуш тега запускает сборку и выпуск через шаг «Релиз по тегу».
+CI называется «Сборка Android» (`.github/workflows/build.yml`): тесты, затем APK. Агент сам CI не запускает — ни через `workflow_dispatch`, ни пушем «чтобы прогнать сборку». Workflow сам стартует на pull request и на пуш в `main`. После успешного пуша в `main` тот же APK попадает в выпуск [«Тестовая сборка»](https://github.com/o5wtf/Detective/releases/tag/test-build) (шаг 0 плана). Теги `v1-final` (при приёмке шага 1а), `v2-step-NN` (при приёмке соответствующего шага) и остальные `v*` ставятся только по разрешению Тимура; пуш тега запускает сборку и выпуск через шаг «Релиз по тегу».
 
 Проверка дела v1 (`cases/rain_over_shadow.json`, его ещё читает код v1 и тесты; дело и скрипт удаляются в шаге 1б плана): `python3 tools/validate_case.py cases/rain_over_shadow.json`. Проверка дела v2: `python3 tools/check_case_v2.py cases/blue_siren.json`.
 

@@ -13,7 +13,7 @@
 
 Сборки из pull request в Releases **не** попадают (нужен вход в GitHub и архив из Artifacts). Для проверки на планшете используйте только сборку после слияния в `main`.
 
-Выпуски по тегам `v*` (в том числе `v1-final` и `v2-step-NN` после приёмки шага) — на [странице Releases](https://github.com/o5wtf/Detective/releases); у каждого тега свой APK.
+Выпуски по тегам `v*` — на [странице Releases](https://github.com/o5wtf/Detective/releases): `v1-final` при приёмке шага 1а, `v2-step-NN` при приёмке шага NN; у каждого тега свой APK. В шаге 0 тег `v1-final` не ставят.
 
 ### Как поставить сборку
 
