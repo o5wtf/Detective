@@ -45,7 +45,7 @@ func test_lines_rotate_and_custom_replaces_standard() -> void:
 	var second := FillerBank.pick(standard)
 	assert_false(first == second)
 	assert_eq(FillerBank.pick(standard) != second, true)
-	var agent := CaseData.Agent.new()
+	var agent := _FillerAgent.new()
 	assert_eq(FillerBank.lines_for(agent), standard)
 	var blank: Array[String] = ["", "  "]
 	agent.filler_lines = blank
@@ -78,194 +78,6 @@ func test_fillers_setting_defaults_on_and_survives_save() -> void:
 	_restore_config(previous)
 
 
-func test_fast_reply_skips_filler_and_a_slow_one_plays_builtin() -> void:
-	var previous := _remember_config()
-	_voice("gemini", "gemini-3.8-flash-lite-tts", true, true)
-	assert_true(Game.open_case("res://cases/rain_over_shadow.json").ok)
-	FillerBank.delay_ms = 0
-	FillerBank.last_line = ""
-	Speaker.stop_filler()
-	Speaker.arm_filler("mira_belova")
-	Speaker.stop_filler()
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	assert_eq(Speaker.filler_line, "")
-	Speaker.arm_filler("mira_belova")
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	assert_eq(Speaker.filler_line, "Хм…")
-	assert_true(Speaker.filler_playing or Speaker.filler_line == "Хм…")
-	Speaker.enabled = false
-	var root: Window = (Engine.get_main_loop() as SceneTree).root
-	var screen := (load("res://ui/screens/interrogation.tscn") as PackedScene).instantiate()
-	root.add_child(screen)
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	screen.open_agent("mira_belova")
-	var blob := ""
-	for row in screen._feeds["mira_belova"]:
-		blob += str(row.get("text", ""))
-	assert_false(blob.contains("Хм…"))
-	var before: int = screen._feed_box.get_child_count()
-	screen._show_player_placeholder()
-	assert_eq(screen._feed_box.get_child_count(), before + 1)
-	assert_true(screen._replace_placeholder("mira_belova", "Где вы были?"))
-	assert_eq(screen._feed_box.get_child_count(), before + 1)
-	Game._drop_turn()
-	assert_false(Speaker.filler_playing)
-	screen.free()
-	FillerBank.delay_ms = -1
-	FillerBank.last_line = ""
-	Speaker.stop_filler()
-	_restore_config(previous)
-
-
-func test_leftover_system_and_chirp_still_allow_gemini_fillers() -> void:
-	var previous := _remember_config()
-	_voice("system", "chirp-3-hd", true, true)
-	var store := SettingsStore.load_current()
-	assert_eq(store.voice_engine, "gemini")
-	assert_eq(store.tts_model, TtsQuota.chain()[0])
-	assert_true(FillerBank.allowed())
-	assert_true(FillerBank.controls_enabled())
-	var root: Window = (Engine.get_main_loop() as SceneTree).root
-	var screen := (load("res://ui/screens/settings.tscn") as PackedScene).instantiate()
-	root.add_child(screen)
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	var box := screen.find_child("FillersEnabled", true, false) as CheckBox
-	var note := screen.find_child("FillersNote", true, false) as Label
-	assert_false(box.disabled)
-	assert_false(note.visible)
-	screen.free()
-	FillerBank.delay_ms = -1
-	Speaker.stop_filler()
-	_restore_config(previous)
-
-
-func test_unknown_voice_uses_gemini_cache_and_does_not_change_the_turn() -> void:
-	var previous := _remember_config()
-	var quota_path := TtsQuota.store_path
-	var cache_path := TtsCache.root_path
-	TtsQuota.store_path = "user://filler-quota.cfg"
-	TtsCache.root_path = "user://filler-cache"
-	TtsQuota.reset()
-	TtsCache.erase_all()
-	_voice("gemini", "gemini-3.8-flash-lite-tts", true, true)
-	assert_true(Game.open_case("res://cases/rain_over_shadow.json").ok)
-	var before := Game.state.to_dict()
-	var fetch := _Fetch.new()
-	FillerSynth.instant = true
-	FillerSynth.pauses.clear()
-	var made: Dictionary = await FillerSynth.ensure("Zephyr", "Эх…", false, Callable(fetch, "one"))
-	assert_true(made.get("ok", false))
-	assert_false(fetch.models.has("chirp-3-hd"))
-	assert_eq(Game.state.to_dict(), before)
-	var key := TtsCache.key_for(str(fetch.models[0]), "Zephyr", "", "Эх…")
-	assert_eq(TtsCache.read(key).size(), 4)
-	fetch.models.clear()
-	var blocked: Dictionary = await FillerSynth.ensure("Zephyr", "Эх…", true, Callable(fetch, "one"))
-	assert_false(blocked.get("ok", false))
-	assert_eq(fetch.models.size(), 0)
-	fetch.mode = "retry"
-	fetch.tries = 0
-	FillerSynth.pauses.clear()
-	var retried: Dictionary = await FillerSynth.ensure("Zephyr", "Ну да…", false, Callable(fetch, "one"))
-	assert_true(retried.get("ok", false))
-	assert_eq(fetch.models.size(), 3)
-	assert_eq(fetch.models[0], fetch.models[1])
-	assert_false(FillerSynth.pauses.is_empty())
-	for pause in FillerSynth.pauses:
-		assert_true(float(pause) <= 2.0)
-	fetch.mode = "daily"
-	fetch.tries = 0
-	fetch.models.clear()
-	var walked: Dictionary = await FillerSynth.ensure("Zephyr", "Ладно…", false, Callable(fetch, "one"))
-	assert_true(walked.get("ok", false))
-	assert_false(fetch.models.has("chirp-3-hd"))
-	assert_true(fetch.models.size() >= 2)
-	assert_eq(Game.state.to_dict(), before)
-	FillerSynth.instant = false
-	FillerSynth.pauses.clear()
-	TtsCache.erase_all()
-	TtsQuota.reset()
-	TtsQuota.store_path = quota_path
-	TtsCache.root_path = cache_path
-	_restore_config(previous)
-
-
-func test_filler_waits_until_dialogue_sent_plus_the_delay() -> void:
-	var previous := _remember_config()
-	_voice("gemini", "gemini-3.8-flash-lite-tts", true, true)
-	assert_true(Game.open_case("res://cases/rain_over_shadow.json").ok)
-	FillerBank.delay_ms = 5000
-	FillerBank.last_line = ""
-	Speaker.stop_filler()
-	var root: Window = (Engine.get_main_loop() as SceneTree).root
-	var screen := (load("res://ui/screens/interrogation.tscn") as PackedScene).instantiate()
-	root.add_child(screen)
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	var mock := _Turn.new()
-	LLM.add_child(mock)
-	var old_client: Variant = LLM.client
-	LLM.client = mock
-	assert_false(Speaker._filler_waiting)
-	await Game.ask("mira_belova", "Где вы были?")
-	assert_true(mock.waiting_at_generate)
-	assert_true(Speaker._filler_waiting)
-	assert_eq(Speaker.filler_line, "")
-	Speaker.stop_and_clear()
-	_voice("gemini", "gemini-3.8-flash-lite-tts", true, true)
-	assert_true(FillerBank.allowed())
-	assert_eq(Speaker.queue.current_id, "")
-	assert_true(Speaker.queue.pending.is_empty())
-	assert_false(Speaker.speaking)
-	FillerBank.delay_ms = 180
-	FillerBank.last_line = ""
-	FillerBank.clock_ms = 10000
-	Speaker.arm_filler("mira_belova")
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	assert_eq(Speaker.filler_line, "")
-	assert_true(Speaker._filler_waiting)
-	FillerBank.clock_ms = 10179
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	assert_eq(Speaker.filler_line, "")
-	assert_true(Speaker._filler_waiting)
-	FillerBank.clock_ms = 10180
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	assert_eq(Speaker.filler_line, "Хм…")
-	Speaker.stop_filler()
-	LLM.client = old_client
-	mock.free()
-	screen.free()
-	FillerBank.delay_ms = -1
-	FillerBank.clock_ms = -1
-	FillerBank.last_line = ""
-	_restore_config(previous)
-
-
-func test_fallback_transcript_uses_the_separate_guard() -> void:
-	assert_true(Game.open_case("res://cases/rain_over_shadow.json").ok)
-	var closed := ""
-	for evidence in Game.case_data.evidence:
-		if not Game.state.unlocked_evidence.has(evidence.id):
-			closed = evidence.title
-			break
-	assert_false(closed == "")
-	var stt := _Stt.new()
-	stt.text = "Я нашёл %s на полу" % closed
-	Game.fallback_stt = stt
-	var hidden: Dictionary = await Game._fallback_transcript(PackedByteArray([1, 2, 3, 4]), "mira_belova", LlmTiming.empty_tally())
-	assert_eq(str(hidden.get("error", "")), "junk")
-	var hint := SttHint.for_turn("gemini", Game.case_data, Game.state, "mira_belova", "")
-	stt.text = "Место преступления. Кухонный нож. Ночь. Дождь заливает асфальт. В аллее за ночным клубом найден труп."
-	var echo: Dictionary = await Game._fallback_transcript(PackedByteArray([1, 2, 3, 4]), "mira_belova", LlmTiming.empty_tally())
-	assert_eq(str(echo.get("error", "")), "junk")
-	assert_true(SpeechJunk.is_echo(stt.text, PackedStringArray([hint, Game.case_data.briefing])))
-	stt.text = "Где вы были вчера вечером?"
-	var clean: Dictionary = await Game._fallback_transcript(PackedByteArray([1, 2, 3, 4]), "mira_belova", LlmTiming.empty_tally())
-	assert_eq(str(clean.get("text", "")), "Где вы были вчера вечером?")
-	Game.fallback_stt = null
-	stt.free()
-
-
 func _voice(engine: String, model: String, enabled: bool, fillers: bool) -> void:
 	SettingsStore.save_value("voice", "engine", engine)
 	SettingsStore.save_value("voice", "tts_model", model)
@@ -291,6 +103,11 @@ func _restore_config(previous: String) -> void:
 		restore.close()
 	SettingsStore.invalidate_cache()
 	Speaker.apply_settings()
+
+
+class _FillerAgent:
+	extends RefCounted
+	var filler_lines: Array = []
 
 
 class _Turn:

@@ -14,6 +14,15 @@ const MARKERS: PackedStringArray = [
 ]
 
 
+static func reject_transcript(text: String, hint: String) -> bool:
+	if is_junk(text):
+		return true
+	var known := hint.strip_edges()
+	if known == "":
+		return false
+	return is_echo(text, PackedStringArray([known]))
+
+
 static func is_junk(raw: String) -> bool:
 	var text := raw.strip_edges().to_lower()
 	if text == "":

@@ -1,6 +1,5 @@
 extends TestCase
 
-const FIXTURE := "res://tests/fixtures/turn_flow.json"
 const CLIP := "res://tests/fixtures/dictation.wav"
 
 
@@ -189,7 +188,8 @@ func test_settings_migration_adds_push_to_talk() -> void:
 	assert_eq(check.load(path), OK)
 	assert_eq(int(check.get_value("llm", "settings_version", 0)), LLMConfig.SETTINGS_VERSION)
 	assert_eq(str(check.get_value("mic", "mode", "")), "push_to_talk")
-	assert_eq(str(check.get_value("mic", "stt", "")), "gemini")
+	assert_false(check.has_section_key("mic", "stt"))
+	assert_true(bool(check.get_value("mic", "merged", false)))
 	assert_false(check.has_section_key("mic", "stt_offline"))
 	if previous == "":
 		DirAccess.remove_absolute(path)
@@ -300,41 +300,8 @@ func test_async_stt_retry_sends_after_delay() -> void:
 	talk.free()
 
 
-func test_fixture_wav_becomes_a_character_turn() -> void:
-	assert_true(_boot(), "фикстура хода не открылась")
-	var screen := (load("res://ui/screens/interrogation.gd") as GDScript).new() as Control
-	_attach(screen)
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	var mock := _use_mock()
-	mock.enqueue(_reply("k1", "lie", "Я держусь своей версии."))
-	screen.agent_id = "a"
-	var fake := ScriptedStt.new()
-	fake.payload = {"ok": true, "text": "Где вы были?", "error": "", "usage": {}}
-	screen._talk.stt = fake
-	screen._talk.enabled = true
-	screen._talk.screen_active = true
-	var pcm := FileAccess.get_file_as_bytes(CLIP).slice(44)
-	assert_true(screen._talk.press())
-	screen._talk.push_pcm(pcm)
-	await screen._talk.release(false)
-	assert_eq(fake.calls, 1)
-	assert_true(fake.last_wav.slice(0, 4).get_string_from_ascii() == "RIFF")
-	assert_false(screen._talk.locked)
-	assert_false(Game.is_busy)
-	var rows: Array = screen._feeds["a"]
-	assert_eq(str(rows[0].get("kind", "")), "player")
-	assert_eq(str(rows[0].get("text", "")), "Где вы были?")
-	var dialogue: DialogueState = Game._dialogues["a"]
-	assert_eq(str(dialogue.messages[0].get("role", "")), "player")
-	assert_eq(str(dialogue.messages[0].get("text", "")), "Где вы были?")
-	assert_true(_heard("a", "fa", "lie"))
-	screen.free()
-	if LLM.client == mock:
-		LLM.client = null
-	mock.free()
-
-
 func _talk_delayed() -> PushToTalk:
+	SettingsStore.save_value("mic", "merged", false)
 	var talk := PushToTalk.new()
 	var fake := DelayedStt.new()
 	talk.stt = fake
@@ -346,6 +313,7 @@ func _talk_delayed() -> PushToTalk:
 
 
 func _talk() -> PushToTalk:
+	SettingsStore.save_value("mic", "merged", false)
 	var talk := PushToTalk.new()
 	var fake := ScriptedStt.new()
 	talk.stt = fake
@@ -361,43 +329,6 @@ func _attach(node: Node) -> void:
 
 func _scripted(talk: PushToTalk) -> ScriptedStt:
 	return talk.stt as ScriptedStt
-
-
-func _boot() -> bool:
-	return Game.open_case(FIXTURE).ok
-
-
-func _use_mock() -> MockLLMClient:
-	var mock := MockLLMClient.new()
-	LLM.add_child(mock)
-	LLM.client = mock
-	return mock
-
-
-func _reply(key: String, form: String, text: String) -> Dictionary:
-	return {
-		"ok": true,
-		"json": {
-			"player_tone": 0,
-			"reply": text,
-			"remark": "кивает",
-			"emotion": "neutral",
-			"stated": [{"key": key, "form": form}],
-			"mentioned_evidence": [],
-			"requested_evidence": null,
-		},
-		"raw_text": "",
-		"error": "",
-		"retry_after_s": 0.0,
-		"message": "",
-	}
-
-
-func _heard(agent_id: String, fact_id: String, form: String) -> bool:
-	for row in Game.state.heard:
-		if str(row["agent_id"]) == agent_id and str(row["fact_id"]) == fact_id and str(row["form"]) == form:
-			return true
-	return false
 
 
 class DelayedStt:

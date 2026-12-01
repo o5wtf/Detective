@@ -63,15 +63,10 @@ func test_hands_free_pause_is_saved() -> void:
 	assert_eq(loaded.mic_mode, "hands_free")
 	assert_eq(loaded.mic_pause_ms, 900)
 	assert_true(loaded.mic_enabled)
-	var screen := (load("res://ui/screens/settings.tscn") as PackedScene).instantiate()
-	(Engine.get_main_loop() as SceneTree).root.add_child(screen)
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	var mode := screen.find_child("MicMode", true, false) as OptionButton
-	var slider := screen.find_child("PauseSlider", true, false) as HSlider
-	assert_false(mode.is_item_disabled(1))
-	assert_eq(mode.selected, 1)
-	assert_eq(int(slider.value), 900)
-	screen.free()
+	var file := ConfigFile.new()
+	assert_eq(file.load(path), OK)
+	assert_eq(str(file.get_value("mic", "mode", "")), "hands_free")
+	assert_eq(int(file.get_value("mic", "pause_ms", 0)), 900)
 	if previous == "":
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	else:

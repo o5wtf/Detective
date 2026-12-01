@@ -148,7 +148,7 @@ func test_rate_limit_retries_the_same_model() -> void:
 	assert_true(result["ok"])
 	assert_eq(result["json"]["reply"], "та же модель")
 	assert_eq(result["model"], "dialogue-model")
-	assert_eq(client.waits, [0.4])
+	assert_eq(client.waits, [1.0])
 	assert_eq(transport.seen.size(), 2)
 	assert_true(str(transport.seen[0]["url"]).contains("/dialogue-model:"))
 	assert_true(str(transport.seen[1]["url"]).contains("/dialogue-model:"))

@@ -1,42 +1,34 @@
 class_name SettingsStore
 extends RefCounted
 ## user://config.cfg. Ключ хранится в файле настроек и не печатается.
+## Ключи — DATA_MODEL §5.1. dialogue_model остаётся именем модели для игры: так читает клиент v1.
 
 const PATH := "user://config.cfg"
+const TTS_MODELS: PackedStringArray = [
+	"gemini-3.8-flash-lite-tts",
+	"gemini-3.8-flash-tts",
+]
 
 var provider: String = "gemini"
 var api_key: String = ""
 var dialogue_model: String = LLMConfig.DEFAULT_DIALOGUE_MODEL
 var text_scale: float = 1.0
-## Строка времени хода на допросе. Включена, чтобы замер был виден без отдельной настройки.
+## Строка времени хода. Пока экран допроса не собран, флаг просто хранится.
 var timing_debug: bool = true
-## Озвучка реплик через Gemini. Выключена, пока игрок сам её не включит.
-var voice_enabled: bool = false
-## Всегда gemini. Старое значение system при чтении становится gemini.
+var voice_enabled: bool = true
+## Всегда gemini. Старый ключ voice/engine при переносе удаляется.
 var voice_engine: String = "gemini"
-## Модель Google TTS. Цепочка идёт вниз от выбранной.
-var tts_model: String = "gemini-3.8-flash-lite-tts"
-## При суточной квоте переходить к следующей модели вниз по списку.
+## Первая модель цепочки озвучки.
+var tts_model: String = TTS_MODELS[0]
+## Цепочка озвучки всегда идёт вниз по списку. Старый переключатель tts_auto удалён.
 var tts_auto: bool = true
-## JSON сервисного аккаунта Cloud Text-to-Speech. В логи не пишется.
-var chirp_key: String = ""
-## Интонация синтеза. Включена, пока игрок её не выключит.
-var voice_intonation: bool = true
-## Голосовой ввод. Выключен, пока игрок сам его не включит.
-var mic_enabled: bool = false
-## push_to_talk | hands_free. По умолчанию удержание кнопки.
+var mic_enabled: bool = true
 var mic_mode: String = "push_to_talk"
-## Пауза тишины, после которой фраза уходит на распознавание.
 var mic_pause_ms: int = 700
-## Число давления рядом с ремаркой. В обычной игре скрыто.
 var developer: bool = false
-## Всегда gemini. system, parakeet и неизвестное читаются как gemini.
+## Распознавание одно — Gemini. Старый ключ mic/stt при переносе удаляется.
 var stt_backend: String = "gemini"
-## Речь и ответ одним запросом. Пока только для разработчика.
-var mic_merged: bool = false
-## Мат в репликах, если у персонажа sometimes или often.
-var profanity: bool = false
-## Междометия, пока персонаж ещё не ответил. Включены, пока игрок сам их не выключит.
+var mic_merged: bool = true
 var fillers: bool = true
 
 static var _cached: SettingsStore
@@ -69,25 +61,8 @@ static func load_current() -> SettingsStore:
 		store.timing_debug = bool(file.get_value("llm", "timing_debug"))
 	if loaded and file.has_section_key("voice", "enabled"):
 		store.voice_enabled = bool(file.get_value("voice", "enabled"))
-	var changed := false
-	if loaded and file.has_section_key("voice", "engine"):
-		var raw_engine := str(file.get_value("voice", "engine"))
-		store.voice_engine = canonical_engine(raw_engine)
-		if raw_engine != store.voice_engine:
-			file.set_value("voice", "engine", store.voice_engine)
-			changed = true
-	if loaded and file.has_section_key("voice", "tts_model"):
-		store.tts_model = str(file.get_value("voice", "tts_model"))
-		if not TtsQuota.chain().has(store.tts_model):
-			store.tts_model = TtsQuota.chain()[0]
-			file.set_value("voice", "tts_model", store.tts_model)
-			changed = true
-	if loaded and file.has_section_key("voice", "tts_auto"):
-		store.tts_auto = bool(file.get_value("voice", "tts_auto"))
-	if loaded and file.has_section_key("voice", "chirp_key"):
-		store.chirp_key = str(file.get_value("voice", "chirp_key"))
-	if loaded and file.has_section_key("voice", "intonation"):
-		store.voice_intonation = bool(file.get_value("voice", "intonation"))
+	var models := _tts_models(file if loaded else null)
+	store.tts_model = models[0]
 	if loaded and file.has_section_key("mic", "enabled"):
 		store.mic_enabled = bool(file.get_value("mic", "enabled"))
 	if loaded and file.has_section_key("mic", "mode"):
@@ -96,29 +71,11 @@ static func load_current() -> SettingsStore:
 		store.mic_pause_ms = clampi(int(file.get_value("mic", "pause_ms")), 400, 2000)
 	if loaded and file.has_section_key("llm", "developer"):
 		store.developer = bool(file.get_value("llm", "developer"))
-	var raw_merged: Variant = false
 	if loaded and file.has_section_key("mic", "merged"):
-		raw_merged = file.get_value("mic", "merged")
-	store.mic_merged = typeof(raw_merged) == TYPE_BOOL and raw_merged
-	var raw_profanity: Variant = false
-	if loaded and file.has_section_key("dialogue", "profanity"):
-		raw_profanity = file.get_value("dialogue", "profanity")
-	store.profanity = typeof(raw_profanity) == TYPE_BOOL and raw_profanity
-	var raw_fillers: Variant = true
+		store.mic_merged = bool(file.get_value("mic", "merged"))
 	if loaded and file.has_section_key("voice", "fillers"):
-		raw_fillers = file.get_value("voice", "fillers")
-	store.fillers = typeof(raw_fillers) != TYPE_BOOL or raw_fillers
-	var raw_stt := "gemini"
-	if loaded:
-		raw_stt = str(file.get_value("mic", "stt", "gemini"))
-	var stt_name := canonical_stt(raw_stt)
-	store.stt_backend = stt_name
-	if loaded and raw_stt != stt_name:
-		file.set_value("mic", "stt", stt_name)
-		changed = true
-	if changed:
-		file.save(PATH)
-		invalidate_cache()
+		var raw_fillers: Variant = file.get_value("voice", "fillers")
+		store.fillers = typeof(raw_fillers) != TYPE_BOOL or raw_fillers
 	_cached = store
 	_cached_hash = _file_hash()
 	_cached_env = env
@@ -136,15 +93,12 @@ func detached() -> SettingsStore:
 	copy.voice_engine = voice_engine
 	copy.tts_model = tts_model
 	copy.tts_auto = tts_auto
-	copy.chirp_key = chirp_key
-	copy.voice_intonation = voice_intonation
 	copy.mic_enabled = mic_enabled
 	copy.mic_mode = mic_mode
 	copy.mic_pause_ms = mic_pause_ms
 	copy.developer = developer
 	copy.stt_backend = stt_backend
 	copy.mic_merged = mic_merged
-	copy.profanity = profanity
 	copy.fillers = fillers
 	return copy
 
@@ -170,35 +124,35 @@ static func canonical_stt(_backend: String) -> String:
 static func save_value(section: String, key: String, value: Variant) -> void:
 	var file := ConfigFile.new()
 	file.load(PATH)
+	if section == "llm" and key == "api_key":
+		value = str(value).strip_edges()
 	file.set_value(section, key, value)
 	invalidate_cache()
 	file.save(PATH)
 
 
-static func save_values(provider: String, api_key: String, dialogue_model: String, text_scale: float, timing_debug: Variant = null, voice_enabled: Variant = null, voice_engine: Variant = null, voice_intonation: Variant = null, mic_enabled: Variant = null, mic_mode: Variant = null, stt_backend: Variant = null, stt_offline: Variant = null, tts_model: Variant = null, tts_auto: Variant = null, chirp_key: Variant = null, mic_pause_ms: Variant = null, developer: Variant = null) -> void:
+static func save_values(provider: String, api_key: String, dialogue_model: String, text_scale: float, timing_debug: Variant = null, voice_enabled: Variant = null, _voice_engine: Variant = null, _voice_intonation: Variant = null, mic_enabled: Variant = null, mic_mode: Variant = null, _stt_backend: Variant = null, _stt_offline: Variant = null, tts_model: Variant = null, _tts_auto: Variant = null, _chirp_key: Variant = null, mic_pause_ms: Variant = null, developer: Variant = null) -> void:
 	var file := ConfigFile.new()
 	file.load(PATH)
 	file.set_value("llm", "provider", provider)
-	file.set_value("llm", "api_key", api_key)
+	file.set_value("llm", "api_key", api_key.strip_edges())
 	var model := LLMConfig.canonical_model(dialogue_model)
-	file.set_value("llm", "dialogue_model", model)
-	file.set_value("llm", "summary_model", model)
+	for key in ["actor_model", "judge_model", "summary_model", "stt_model"]:
+		file.set_value("llm", key, model)
+	if file.has_section_key("llm", "dialogue_model"):
+		file.erase_section_key("llm", "dialogue_model")
+	if not LLMConfig.EDITOR_MODELS.has(str(file.get_value("llm", "editor_model", "")).strip_edges()):
+		file.set_value("llm", "editor_model", LLMConfig.DEFAULT_EDITOR_MODEL)
 	file.set_value("llm", "settings_version", LLMConfig.SETTINGS_VERSION)
 	file.set_value("ui", "text_scale", clampf(text_scale, 0.85, 1.4))
 	if timing_debug != null:
 		file.set_value("llm", "timing_debug", bool(timing_debug))
 	if voice_enabled != null:
 		file.set_value("voice", "enabled", bool(voice_enabled))
-	if voice_engine != null:
-		file.set_value("voice", "engine", canonical_engine(str(voice_engine)))
 	if tts_model != null:
-		file.set_value("voice", "tts_model", str(tts_model))
-	if tts_auto != null:
-		file.set_value("voice", "tts_auto", bool(tts_auto))
-	if chirp_key != null:
-		file.set_value("voice", "chirp_key", str(chirp_key))
-	if voice_intonation != null:
-		file.set_value("voice", "intonation", bool(voice_intonation))
+		file.set_value("voice", "tts_models", _ordered_tts(str(tts_model)))
+	elif not file.has_section_key("voice", "tts_models"):
+		file.set_value("voice", "tts_models", TTS_MODELS)
 	if mic_enabled != null:
 		file.set_value("mic", "enabled", bool(mic_enabled))
 	if mic_mode != null:
@@ -207,8 +161,6 @@ static func save_values(provider: String, api_key: String, dialogue_model: Strin
 		file.set_value("mic", "pause_ms", clampi(int(mic_pause_ms), 400, 2000))
 	if developer != null:
 		file.set_value("llm", "developer", bool(developer))
-	if stt_backend != null:
-		file.set_value("mic", "stt", canonical_stt(str(stt_backend)))
 	invalidate_cache()
 	file.save(PATH)
 
@@ -259,3 +211,36 @@ static func _thinking_text(accepted: Dictionary) -> String:
 static func has_playable_key() -> bool:
 	var store := load_current()
 	return store.provider == "mock" or store.api_key.strip_edges() != ""
+
+
+static func _tts_models(file: ConfigFile) -> PackedStringArray:
+	if file != null and file.has_section_key("voice", "tts_models"):
+		var raw: Variant = file.get_value("voice", "tts_models")
+		var ids := PackedStringArray()
+		if raw is PackedStringArray:
+			ids = raw
+		elif raw is Array:
+			for item in raw:
+				ids.append(str(item))
+		var kept := PackedStringArray()
+		for id in ids:
+			if TTS_MODELS.has(id) and not kept.has(id):
+				kept.append(id)
+		if not kept.is_empty():
+			for id in TTS_MODELS:
+				if not kept.has(id):
+					kept.append(id)
+			return kept
+	return TTS_MODELS
+
+
+static func _ordered_tts(first: String) -> PackedStringArray:
+	var name := first.strip_edges()
+	if not TTS_MODELS.has(name):
+		return TTS_MODELS
+	var ids := PackedStringArray()
+	ids.append(name)
+	for id in TTS_MODELS:
+		if id != name:
+			ids.append(id)
+	return ids

@@ -30,7 +30,7 @@ const LETTERS := {
 }
 
 
-static func correct(text: String, case_data: CaseData, state: GameState) -> String:
+static func correct(text: String, case_data, state) -> String:
 	if case_data == null or text.strip_edges() == "":
 		return text
 	var entries := _entries(case_data, state)
@@ -42,7 +42,7 @@ static func correct(text: String, case_data: CaseData, state: GameState) -> Stri
 	return " ".join(out)
 
 
-static func _entries(case_data: CaseData, state: GameState) -> Array:
+static func _entries(case_data, state) -> Array:
 	var seen := {}
 	var entries: Array = []
 	for agent in case_data.agents:

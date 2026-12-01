@@ -84,7 +84,6 @@ func test_usage_and_turn_counters() -> void:
 	SpendMeter.session_usd = before_session
 	DirAccess.remove_absolute(spend_path)
 	SpendMeter.store_path = previous_spend_path
-	assert_true(load("res://tests/manual/turn_benchmark.gd") != null)
 	_assert_flash_model_migrates()
 
 
@@ -96,6 +95,9 @@ func _assert_flash_model_migrates() -> void:
 	file.set_value("llm", "dialogue_model", "gemini-3.5-flash")
 	file.set_value("llm", "api_key", "migrate-key")
 	file.set_value("llm", "settings_version", 1)
+	for pair in [["voice", "enabled"], ["voice", "engine"], ["voice", "intonation"], ["mic", "enabled"], ["mic", "mode"], ["mic", "stt"], ["mic", "stt_offline"]]:
+		if file.has_section_key(pair[0], pair[1]):
+			file.erase_section_key(pair[0], pair[1])
 	file.save(path)
 	var loaded := SettingsStore.load_current()
 	assert_eq(loaded.dialogue_model, "gemini-3.5-flash-lite")
@@ -104,13 +106,15 @@ func _assert_flash_model_migrates() -> void:
 	assert_eq(check.load(path), OK)
 	assert_eq(int(check.get_value("llm", "settings_version", 0)), LLMConfig.SETTINGS_VERSION)
 	assert_false(bool(check.get_value("voice", "enabled", true)))
-	assert_eq(str(check.get_value("voice", "engine", "")), "gemini")
-	assert_true(bool(check.get_value("voice", "intonation", false)))
+	assert_false(check.has_section_key("voice", "engine"))
+	assert_false(check.has_section_key("voice", "intonation"))
 	assert_false(bool(check.get_value("mic", "enabled", true)))
 	assert_eq(str(check.get_value("mic", "mode", "")), "push_to_talk")
-	assert_eq(str(check.get_value("mic", "stt", "")), "gemini")
+	assert_false(check.has_section_key("mic", "stt"))
 	assert_false(check.has_section_key("mic", "stt_offline"))
-	assert_eq(str(check.get_value("llm", "dialogue_model", "")), "gemini-3.5-flash-lite")
+	assert_true(bool(check.get_value("mic", "merged", false)))
+	assert_eq(str(check.get_value("llm", "actor_model", "")), "gemini-3.5-flash-lite")
+	assert_false(check.has_section_key("llm", "dialogue_model"))
 	if previous == "":
 		DirAccess.remove_absolute(path)
 	else:

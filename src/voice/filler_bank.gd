@@ -32,11 +32,11 @@ static func standard_lines() -> PackedStringArray:
 	])
 
 
-static func lines_for(agent: CaseData.Agent) -> PackedStringArray:
+static func lines_for(agent) -> PackedStringArray:
 	var custom := PackedStringArray()
 	if agent != null:
 		for line in agent.filler_lines:
-			var text := line.strip_edges()
+			var text := str(line).strip_edges()
 			if text == "":
 				continue
 			custom.append(text)

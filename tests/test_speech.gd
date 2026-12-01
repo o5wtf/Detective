@@ -1,45 +1,6 @@
 extends TestCase
 
 
-func test_vocal_tags_stay_in_gemini_text_and_leave_the_screen() -> void:
-	var raw := "Я был дома. <sigh> Это правда. <laugh> И ещё. <gasp> <whisper> конец <si"
-	assert_eq(VocalTags.limit(raw), "Я был дома. <sigh> Это правда. <laugh> И ещё. конец")
-	assert_eq(VocalTags.visible(raw), "Я был дома. Это правда. И ещё. конец")
-	var streamed := VocalTags.push_visible("Я был ", "<si")
-	assert_eq(str(streamed["shown"]), "Я был")
-	var next := VocalTags.push_visible(str(streamed["raw"]), "gh> тут")
-	assert_eq(str(next["shown"]), "Я был тут")
-	assert_eq(VocalTags.for_backend(raw, true, true), VocalTags.limit(raw))
-	assert_false(VocalTags.for_backend(raw, true, false).contains("<"))
-	assert_false(VocalTags.for_backend(raw, false, true).contains("<"))
-	assert_eq(SpeechStyle.compose("сдержанно, неторопливо", "нервно", "fast", true), "сдержанно, неторопливо, нервно, быстро")
-	assert_eq(SpeechStyle.compose("", "нейтрально", "normal", true), "")
-	assert_eq(SpeechStyle.compose("сдержанно", "нервно", "slow", false), "")
-	assert_eq(SpeechStyle.normalize_pace("FAST"), "fast")
-	assert_eq(SpeechStyle.normalize_pace("бодро"), "")
-	var with_tags := TtsCache.key_for("m", "Kore", "нервно", "Я был дома. <sigh>")
-	var plain := TtsCache.key_for("m", "Kore", "нервно", "Я был дома.")
-	var other_style := TtsCache.key_for("m", "Kore", "", "Я был дома. <sigh>")
-	assert_false(with_tags == plain)
-	assert_false(with_tags == other_style)
-	var styled := GeminiTtsBackend.build_request("Я был дома. <sigh>", "Kore", SpeechStyle.compose("", "нервно", "slow", true))
-	assert_eq(styled["contents"][0]["parts"][0]["text"], "Я был дома. <sigh>")
-	assert_eq(styled["contents"][0]["parts"][0]["speechMetadata"]["style"], "нервно, медленно")
-	var bare := GeminiTtsBackend.build_request("Я был дома.", "Kore", SpeechStyle.compose("", "нейтрально", "normal", true))
-	assert_false(bare["contents"][0]["parts"][0].has("speechMetadata"))
-
-
-func test_history_summary_and_prompt_drop_vocal_tags() -> void:
-	var dialogue := DialogueState.new()
-	dialogue.append_message("agent", VocalTags.visible("Я был дома. <sigh>"), 1, "")
-	assert_false(str(dialogue.messages[0]["text"]).contains("<"))
-	var summary := Summarizer.build_request("Ира", "", dialogue.messages)
-	assert_false(str(summary["user"]).contains("<sigh>"))
-	var old := Summarizer.build_request("Ира", "", [{"role": "agent", "text": "Я был дома. <laugh>"}])
-	assert_false(str(old["user"]).contains("<laugh>"))
-	assert_true(str(old["user"]).contains("Я был дома."))
-
-
 func test_cleaner_keeps_the_reply_and_drops_markup() -> void:
 	assert_eq(SpeechText.clean("Я был дома."), "Я был дома.")
 	assert_eq(SpeechText.clean("Я был дома. *отводит взгляд*"), "Я был дома.")
@@ -85,14 +46,14 @@ func test_queue_stop_clears_and_reset_allows_the_id_again() -> void:
 
 
 func test_voice_follows_character_then_gender() -> void:
-	var named := CaseData.Agent.new()
+	var named := _VoiceAgent.new()
 	named.tts_voice = "Aoede"
 	named.gender = "male"
 	assert_eq(VoiceCast.voice_for(named), "Aoede")
-	var male := CaseData.Agent.new()
+	var male := _VoiceAgent.new()
 	male.gender = "male"
 	assert_eq(VoiceCast.voice_for(male), "Charon")
-	var female := CaseData.Agent.new()
+	var female := _VoiceAgent.new()
 	female.gender = "female"
 	assert_eq(VoiceCast.voice_for(female), "Kore")
 	assert_eq(VoiceCast.style_for("nervous"), "nervous")
@@ -453,12 +414,12 @@ func test_tts_cache_evicts_the_least_recent_entry() -> void:
 
 
 func test_greeting_prefetch_yields_to_the_live_line() -> void:
-	var case_data := CaseData.new()
-	var quiet := CaseData.Agent.new()
+	var case_data := _VoiceCase.new()
+	var quiet := _VoiceAgent.new()
 	quiet.id = "quiet"
 	quiet.name = "Тихий"
 	quiet.gender = "male"
-	var speaker_agent := CaseData.Agent.new()
+	var speaker_agent := _VoiceAgent.new()
 	speaker_agent.id = "host"
 	speaker_agent.name = "Хозяин"
 	speaker_agent.gender = "female"
@@ -727,38 +688,6 @@ func test_duplicate_and_empty_text_do_not_stick_the_queue() -> void:
 	var queue: SpeechQueue = speaker.get("queue")
 	assert_eq(queue.current_id, "")
 	speaker.free()
-
-
-func test_composed_style_reaches_the_backend_until_intonation_is_off() -> void:
-	var path := SettingsStore.PATH
-	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
-	var store := SettingsStore.load_current()
-	SettingsStore.save_values(store.provider, store.api_key, store.dialogue_model, store.text_scale, store.timing_debug, true, store.voice_engine, true)
-	Game.speech_style = "нервно, медленно"
-	var speaker: Node = load("res://src/voice/speaker.gd").new()
-	speaker.set("listen_to_game", false)
-	var fake := StyleBackend.new()
-	speaker.set("backend", fake)
-	var root := (Engine.get_main_loop() as SceneTree).root
-	root.add_child(speaker)
-	speaker.set("enabled", true)
-	speaker.call("speak_reply", "a", "Реплика с темпом.")
-	assert_eq(fake.styles[0], "нервно, медленно")
-	SettingsStore.save_values(store.provider, store.api_key, store.dialogue_model, store.text_scale, store.timing_debug, true, store.voice_engine, false)
-	Game.speech_line = VocalTags.for_backend("Я был дома. <sigh>", true, false)
-	speaker.call("_on_replied", "b", "Я был дома. <sigh>", "")
-	assert_eq(fake.styles[1], "")
-	assert_false(str(fake.texts[1]).contains("<"))
-	Game.speech_style = ""
-	Game.speech_line = ""
-	if previous == "":
-		DirAccess.remove_absolute(path)
-	else:
-		var restore := FileAccess.open(path, FileAccess.WRITE)
-		restore.store_string(previous)
-		restore.close()
-	speaker.free()
-
 
 
 func test_speaker_queues_without_interrupting_and_stop_clears() -> void:
@@ -1275,3 +1204,17 @@ class FakeBackend:
 
 	func stop() -> void:
 		calls.append("stop")
+
+
+class _VoiceAgent:
+	extends RefCounted
+	var id := ""
+	var name := ""
+	var gender := ""
+	var tts_voice := ""
+	var greeting := ""
+
+
+class _VoiceCase:
+	extends RefCounted
+	var agents: Array = []

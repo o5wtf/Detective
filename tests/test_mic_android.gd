@@ -130,7 +130,8 @@ func test_saved_android_backend_becomes_gemini() -> void:
 	assert_eq(loaded.stt_backend, "gemini")
 	var check := ConfigFile.new()
 	assert_eq(check.load(path), OK)
-	assert_eq(str(check.get_value("mic", "stt", "")), "gemini")
+	assert_false(check.has_section_key("mic", "stt"))
+	assert_true(bool(check.get_value("mic", "merged", false)))
 	assert_eq(int(check.get_value("llm", "settings_version", 0)), LLMConfig.SETTINGS_VERSION)
 	if previous == "":
 		DirAccess.remove_absolute(path)
@@ -141,9 +142,9 @@ func test_saved_android_backend_becomes_gemini() -> void:
 
 
 func test_settings_version_and_mic_defaults_stay() -> void:
-	assert_eq(LLMConfig.SETTINGS_VERSION, 13)
+	assert_eq(LLMConfig.SETTINGS_VERSION, 14)
 	var store := SettingsStore.new()
-	assert_false(store.mic_enabled)
+	assert_true(store.mic_enabled)
 	assert_eq(store.mic_mode, "push_to_talk")
 	assert_eq(store.mic_pause_ms, 700)
 	assert_eq(store.stt_backend, "gemini")

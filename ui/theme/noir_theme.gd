@@ -3,6 +3,7 @@ extends RefCounted
 
 const REGULAR := "res://ui/theme/fonts/PTSans-Regular.ttf"
 const ITALIC := "res://ui/theme/fonts/PTSans-Italic.ttf"
+const SERIF := "res://ui/theme/fonts/PTSerif-Regular.ttf"
 
 const INK := Color("14120f")
 const PANEL := Color("221e19")
@@ -52,6 +53,12 @@ static func make(scale: float) -> Theme:
 
 static func italic() -> Font:
 	return load(ITALIC)
+
+
+static func serif() -> Font:
+	if not ResourceLoader.exists(SERIF):
+		return null
+	return load(SERIF)
 
 
 static func _box(fill: Color, border: Color) -> StyleBoxFlat:

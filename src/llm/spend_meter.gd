@@ -23,14 +23,30 @@ static func cost_usd(model: String, prompt_tokens: int, thought_tokens: int, out
 
 static func note(model: String, prompt_tokens: int, thought_tokens: int, output_tokens: int) -> void:
 	var cost := cost_usd(model, prompt_tokens, thought_tokens, output_tokens)
+	var counted := 1 if cost > 0.0 or prompt_tokens > 0 or thought_tokens > 0 or output_tokens > 0 else 0
+	_add_today(counted, cost if cost > 0.0 else 0.0)
 	if cost <= 0.0:
 		return
 	session_usd += cost
 	_add_total(cost)
 
 
+static func today() -> Dictionary:
+	var file := ConfigFile.new()
+	if file.load(store_path) != OK:
+		return {"requests": 0, "usd": 0.0}
+	if str(file.get_value("spend", "today_day", "")) != _today_key():
+		return {"requests": 0, "usd": 0.0}
+	return {
+		"requests": int(file.get_value("spend", "today_requests", 0)),
+		"usd": float(file.get_value("spend", "today_usd", 0.0)),
+	}
+
+
 static func note_stt(model: String, prompt_tokens: int, output_tokens: int) -> void:
 	var cost := cost_usd(model, prompt_tokens, 0, output_tokens)
+	var counted := 1 if cost > 0.0 or prompt_tokens > 0 or output_tokens > 0 else 0
+	_add_today(counted, cost if cost > 0.0 else 0.0)
 	if cost <= 0.0:
 		return
 	session_usd += cost
@@ -76,6 +92,26 @@ static func _prices(model: String) -> Dictionary:
 static func _after_introductory_rate() -> bool:
 	var date := Time.get_date_dict_from_system()
 	return int(date.get("year", 2026)) >= 2027
+
+
+static func _today_key() -> String:
+	var now := now_override if now_override >= 0 else int(Time.get_unix_time_from_system())
+	return PacificTime.local_day(now)
+
+
+static func _add_today(requests: int, usd: float) -> void:
+	if requests <= 0 and usd <= 0.0:
+		return
+	var file := ConfigFile.new()
+	file.load(store_path)
+	var day := _today_key()
+	var same := str(file.get_value("spend", "today_day", "")) == day
+	var count := int(file.get_value("spend", "today_requests", 0)) if same else 0
+	var amount := float(file.get_value("spend", "today_usd", 0.0)) if same else 0.0
+	file.set_value("spend", "today_day", day)
+	file.set_value("spend", "today_requests", count + requests)
+	file.set_value("spend", "today_usd", amount + usd)
+	file.save(store_path)
 
 
 static func _add_total(cost: float) -> void:

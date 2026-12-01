@@ -3,7 +3,7 @@ extends RefCounted
 ## Опубликованные дела, черновики и побайтная копия примера.
 
 
-const BUILTIN := "res://cases/rain_over_shadow.json"
+const BUILTIN := "res://cases/blue_siren.json"
 
 static var cases_root := "user://cases"
 static var drafts_root := "user://case_drafts"
@@ -159,43 +159,13 @@ static func unique_id() -> String:
 	return "case_fallback"
 
 
+## Заготовка дела v1 отключена, пока нет редактора v2.
 static func new_case() -> Dictionary:
-	var case_id := unique_id()
-	return {
-		"id": case_id,
-		"title": "",
-		"briefing": "",
-		"intro_atmosphere": "",
-		"truth_timeline": "",
-		"editor": {"timeline_text": ""},
-		"killer_id": "",
-		"victory_condition": "correct_accusation",
-		"motive_options": [{"id": "motive_1", "text": ""}],
-		"true_motive_id": "motive_1",
-		"method_options": [{"id": "method_1", "text": ""}],
-		"true_method_id": "method_1",
-		"agents": [_blank_agent("agent_1"), _blank_agent("agent_2")],
-		"evidence": [],
-		"contradictions": [],
-	}
+	return {}
 
 
-static func _blank_agent(agent_id: String) -> Dictionary:
-	return {
-		"id": agent_id,
-		"name": "",
-		"role": "",
-		"gender": "",
-		"tts_voice": "",
-		"voice_style": "",
-		"greeting": "",
-		"personality": "",
-		"prompt_background": "",
-		"starting_emotion": "neutral",
-		"profanity": "never",
-		"relationships": {},
-		"facts": [],
-	}
+static func _blank_agent(_agent_id: String) -> Dictionary:
+	return {}
 
 
 static func _copy_title(title: String) -> String:

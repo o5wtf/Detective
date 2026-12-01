@@ -128,7 +128,16 @@ const WRONG_METHOD := "Неверный способ"
 const PICK_ALL := "Выберите, кто, мотив и способ."
 const CHOOSE := "выбрать…"
 const NEWS := "есть новое"
-const LINK_OK := "Связь есть."
+const LINK_OK := "Связь есть"
+const NEED_KEY := "Для игры нужен ключ Gemini API"
+const NEED_KEY_SETTINGS := "Нужен ключ Gemini API. Проверьте его в настройках"
+const NO_SERVICE := "Нет связи с сервисом. Проверьте интернет"
+const NO_ANSWER := "Не удалось получить ответ"
+const SERVICE := "Служебное"
+const COPY_REPORT := "Скопировать отчёт"
+const REPORT_COPIED := "Отчёт скопирован"
+const REQUESTS_TODAY := "Запросов сегодня: %d"
+const SPEND_TODAY := "Расходы сегодня: %s"
 const LINK_MOCK := "Офлайн-отладка включена, сеть не нужна."
 const LINK_NEED_KEY := "Сначала укажите ключ."
 const LINK_FAIL := "Проверка не удалась."
@@ -223,18 +232,13 @@ static func connection_message(provider: String, result: Dictionary) -> String:
 	if provider == "mock":
 		return LINK_MOCK
 	if result.get("ok", false):
-		var model := str(result.get("model", "")).strip_edges()
-		var elapsed := float(result.get("elapsed_s", -1.0))
-		if model != "" and elapsed >= 0.0:
-			return "Связь есть. Ответила %s за %s с." % [model, String.num(elapsed, 1)]
 		return LINK_OK
-	var message := str(result.get("message", "")).strip_edges()
-	if message != "":
-		return message
 	var kind := str(result.get("error", ""))
-	if kind == "":
-		return LINK_FAIL
-	return error_text(kind)
+	if kind == "auth":
+		return NEED_KEY_SETTINGS
+	if kind == "offline" or kind == "timeout":
+		return NO_SERVICE
+	return NO_ANSWER
 
 
 static func present_hint(title: String) -> String:
