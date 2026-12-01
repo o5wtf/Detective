@@ -380,7 +380,7 @@ static func _sets(fact: Dictionary, contradictions: Array) -> Array:
 
 
 static func _voice_ok(voice: String) -> bool:
-	for row in ChirpVoices.VOICES:
+	for row in VoiceCast.VOICES:
 		if str(row.get("name", "")) == voice:
 			return true
 	return false

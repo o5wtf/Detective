@@ -81,19 +81,8 @@ static func builtin_path(voice: String, text: String) -> String:
 
 static func allowed() -> bool:
 	var store := SettingsStore.load_current()
-	if not store.voice_enabled or not store.fillers:
-		return false
-	if store.voice_engine != "gemini":
-		return false
-	return not TtsQuota.is_chirp(_current_model())
+	return store.voice_enabled and store.fillers
 
 
 static func controls_enabled() -> bool:
-	var store := SettingsStore.load_current()
-	if store.voice_engine != "gemini":
-		return false
-	return not TtsQuota.is_chirp(_current_model())
-
-
-static func _current_model() -> String:
-	return str(TtsQuota.choose(TtsQuota.now_unix()).get("model", ""))
+	return true

@@ -19,6 +19,9 @@ func _initialize() -> void:
 
 
 func _run_all() -> int:
+	# Первый кадр вводит корень в дерево. Без него узлы из тестов
+	# не попадают в дерево, пока движок сам не толкнёт кадр.
+	await process_frame
 	var passed := 0
 	var failed := 0
 	for file_name in _test_files():

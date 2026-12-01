@@ -258,7 +258,7 @@ func _fill_card(card: VBoxContainer) -> void:
 	card.add_child(_gender(agent))
 	card.add_child(_voice(agent))
 	card.add_child(_agent_line("Интонация голоса", "VoiceStyleEdit", "voice_style", str(agent.get("voice_style", "")), "сдержанно, неторопливо"))
-	_help_button(card, "VoiceStyleHelp", "Как читать вслух. Без тембра, возраста, пола, акцента. Работает при включённой интонации и озвучке Gemini/Chirp")
+	_help_button(card, "VoiceStyleHelp", "Как читать вслух. Без тембра, возраста, пола, акцента. Работает при включённой интонации и озвучке Gemini")
 	card.add_child(_agent_line("Первая фраза", "GreetingEdit", "greeting", str(agent.get("greeting", "")), "Следователь. Наконец-то."))
 	_help_button(card, "GreetingHelp", "Звучит, когда игрок впервые открывает диалог; персонаж помнит, что сказал её")
 	card.add_child(UiWidgets.label("Междометия ожидания"))
@@ -403,7 +403,7 @@ func _voice(agent: Dictionary) -> Control:
 	choice.add_item("")
 	var gender := str(agent.get("gender", ""))
 	var names: PackedStringArray = PackedStringArray()
-	for voice in ChirpVoices.VOICES:
+	for voice in VoiceCast.VOICES:
 		if gender != "" and str(voice.get("gender", "")) != gender:
 			continue
 		var voice_name := str(voice.get("name", ""))

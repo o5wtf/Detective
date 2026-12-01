@@ -17,7 +17,7 @@ static func ensure(voice: String, text: String, busy: bool, fetch: Callable) -> 
 		return {"ok": false, "pcm": empty, "tried": tried, "model": ""}
 	var model := str(TtsQuota.choose(TtsQuota.now_unix()).get("model", ""))
 	var hops := 0
-	while hops < 4 and model != "" and not TtsQuota.is_chirp(model):
+	while hops < 4 and model != "":
 		hops += 1
 		var key := TtsCache.key_for(model, voice, "", text)
 		var cached := TtsCache.read(key)
@@ -59,7 +59,7 @@ static func ensure(voice: String, text: String, busy: bool, fetch: Callable) -> 
 		if not daily:
 			return {"ok": false, "pcm": empty, "tried": tried, "model": model}
 		var nxt := TtsQuota.next_open(model, TtsQuota.now_unix())
-		if nxt == "" or TtsQuota.is_chirp(nxt):
+		if nxt == "":
 			return {"ok": false, "pcm": empty, "tried": tried, "model": model}
 		model = nxt
 	return {"ok": false, "pcm": empty, "tried": tried, "model": model}

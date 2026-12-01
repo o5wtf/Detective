@@ -17,24 +17,15 @@ var _profanity: CheckBox
 var _merged: CheckBox
 var _voice: CheckBox
 var _intonation: CheckBox
-var _engine: OptionButton
 var _tts_model_label: Label
 var _tts_model: OptionButton
 var _tts_auto: CheckBox
 var _tts_note: Label
 var _fillers: CheckBox
 var _fillers_note: Label
-var _chirp_key: TextEdit
-var _chirp_label: Label
-var _chirp_hint: Label
 var _voice_status: Label
 var _mic: CheckBox
 var _mic_mode: OptionButton
-var _stt_choice: OptionButton
-var _model_status: Label
-var _model_progress: ProgressBar
-var _cancel_model: Button
-var _downloader: ModelDownload
 var _pause: HSlider
 var _pause_value: Label
 var _voice_busy: bool = false
@@ -127,14 +118,6 @@ func _ready() -> void:
 	_intonation.custom_minimum_size = Vector2(0, 48)
 	_intonation.toggled.connect(_on_intonation_toggled)
 	scroll_box.add_child(_intonation)
-	scroll_box.add_child(UiWidgets.label(UiStrings.VOICE_ENGINE))
-	_engine = OptionButton.new()
-	_engine.name = "VoiceEngine"
-	_engine.custom_minimum_size = Vector2(0, 48)
-	_engine.add_item(UiStrings.VOICE_SYSTEM)
-	_engine.add_item(UiStrings.VOICE_GEMINI)
-	_engine.item_selected.connect(_on_engine_picked)
-	scroll_box.add_child(_engine)
 	_tts_model_label = UiWidgets.label(UiStrings.VOICE_MODEL)
 	scroll_box.add_child(_tts_model_label)
 	_tts_model = OptionButton.new()
@@ -150,18 +133,6 @@ func _ready() -> void:
 	_tts_auto.custom_minimum_size = Vector2(0, 48)
 	_tts_auto.toggled.connect(_on_tts_auto_toggled)
 	scroll_box.add_child(_tts_auto)
-	_chirp_hint = UiWidgets.label(UiStrings.CHIRP_NO_KEY, "ChirpHint")
-	_chirp_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_chirp_hint.add_theme_color_override("font_color", NoirTheme.MUTED)
-	scroll_box.add_child(_chirp_hint)
-	_chirp_label = UiWidgets.label(UiStrings.CHIRP_KEY)
-	scroll_box.add_child(_chirp_label)
-	_chirp_key = TextEdit.new()
-	_chirp_key.name = "ChirpKeyField"
-	_chirp_key.custom_minimum_size = Vector2(0, 96)
-	_chirp_key.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	_chirp_key.placeholder_text = UiStrings.CHIRP_KEY_HINT
-	scroll_box.add_child(_chirp_key)
 	_tts_note = UiWidgets.label("", "VoiceModelNote")
 	_tts_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tts_note.add_theme_color_override("font_color", NoirTheme.MUTED)
@@ -205,46 +176,6 @@ func _ready() -> void:
 	_mic_mode.add_item(UiStrings.MIC_PUSH)
 	_mic_mode.add_item(UiStrings.MIC_HANDS_FREE)
 	scroll_box.add_child(_mic_mode)
-	scroll_box.add_child(UiWidgets.label(GameLanguage.text("stt_label")))
-	_stt_choice = OptionButton.new()
-	_stt_choice.name = "SttChoice"
-	_stt_choice.custom_minimum_size = Vector2(0, 48)
-	_stt_choice.add_item(GameLanguage.text("stt_cloud"))
-	_stt_choice.add_item(GameLanguage.text("stt_device"))
-	scroll_box.add_child(_stt_choice)
-	var license := UiWidgets.label(GameLanguage.text("model_license"), "ModelLicense")
-	license.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	license.add_theme_color_override("font_color", NoirTheme.MUTED)
-	scroll_box.add_child(license)
-	var wifi := UiWidgets.label(GameLanguage.text("model_wifi"), "ModelWifi")
-	wifi.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	scroll_box.add_child(wifi)
-	var download := UiWidgets.button(GameLanguage.text("model_download"), "DownloadModelButton")
-	download.pressed.connect(_download_model)
-	scroll_box.add_child(download)
-	_model_progress = ProgressBar.new()
-	_model_progress.name = "ModelProgress"
-	_model_progress.min_value = 0
-	_model_progress.max_value = 1
-	_model_progress.value = 0
-	_model_progress.show_percentage = false
-	_model_progress.visible = false
-	scroll_box.add_child(_model_progress)
-	_cancel_model = UiWidgets.button(GameLanguage.text("model_cancel"), "CancelModelButton")
-	_cancel_model.visible = false
-	_cancel_model.pressed.connect(_cancel_model_download)
-	scroll_box.add_child(_cancel_model)
-	var delete_model := UiWidgets.button(GameLanguage.text("model_delete"), "DeleteModelButton")
-	delete_model.pressed.connect(_delete_model)
-	scroll_box.add_child(delete_model)
-	_model_status = UiWidgets.label("", "ModelStatus")
-	_model_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	scroll_box.add_child(_model_status)
-	_downloader = ModelDownload.new()
-	_downloader.name = "ModelDownload"
-	_downloader.progress_changed.connect(_on_model_progress)
-	_downloader.state_changed.connect(_on_model_state)
-	add_child(_downloader)
 	scroll_box.add_child(UiWidgets.label(UiStrings.MIC_PAUSE_LABEL))
 	_pause = HSlider.new()
 	_pause.name = "PauseSlider"
@@ -304,18 +235,12 @@ func _load_fields() -> void:
 	_intonation.button_pressed = store.voice_intonation
 	_mic.button_pressed = store.mic_enabled
 	_mic_mode.select(1 if store.mic_mode == "hands_free" else 0)
-	_stt_choice.select(1 if store.stt_backend == "parakeet" else 0)
-	_refresh_model_status()
 	_pause.value = store.mic_pause_ms
 	_pause_value.text = "%d мс" % store.mic_pause_ms
-	_engine.select(1 if store.voice_engine == "gemini" else 0)
 	_tts_model.select(_tts_model_index(store.tts_model))
 	_tts_auto.button_pressed = store.tts_auto
-	_chirp_key.placeholder_text = UiStrings.KEY_SAVED_PLACEHOLDER if store.chirp_key != "" else UiStrings.CHIRP_KEY_HINT
-	_chirp_key.text = ""
 	_fillers.button_pressed = store.fillers
 	_refresh_tts_panel()
-	_show_chirp_key_state()
 	_loading = false
 	_spend.text = _spend_text()
 	_scale.value = store.text_scale
@@ -325,63 +250,6 @@ func _load_fields() -> void:
 	_profanity.button_pressed = store.profanity
 	_merged.button_pressed = store.mic_merged
 	_merged.visible = store.developer
-
-
-func _stt_value() -> String:
-	if _stt_choice != null and _stt_choice.selected == 1:
-		return "parakeet"
-	return "gemini"
-
-
-func _download_model() -> void:
-	_model_status.text = GameLanguage.text("model_wifi")
-	_cancel_model.visible = true
-	_model_progress.visible = true
-	await _downloader.start()
-
-
-func _cancel_model_download() -> void:
-	if _downloader != null:
-		_downloader.cancel()
-
-
-func _delete_model() -> void:
-	if _downloader != null:
-		_downloader.cancel()
-	ModelDownload.delete_all()
-	_refresh_model_status()
-
-
-func _refresh_model_status() -> void:
-	if _model_status == null:
-		return
-	if LocalStt.last_reason == "load_failed" or LocalStt.last_reason == "no_native" or LocalStt.last_reason == "crash":
-		_model_status.text = GameLanguage.text("model_load_failed")
-	elif ModelDownload.is_installed():
-		_model_status.text = GameLanguage.text("model_ready")
-	else:
-		_model_status.text = ""
-
-
-func _on_model_progress(received: int, total: int) -> void:
-	if _model_progress == null:
-		return
-	_model_progress.max_value = maxi(total, 1)
-	_model_progress.value = received
-
-
-func _on_model_state(status: String, detail: String) -> void:
-	var active := status == "running"
-	if _cancel_model != null:
-		_cancel_model.visible = active
-	if _model_progress != null:
-		_model_progress.visible = active
-	if _model_status == null:
-		return
-	if detail != "":
-		_model_status.text = detail
-	elif status == "ready":
-		_model_status.text = GameLanguage.text("model_ready")
 
 
 func _on_pause_changed(value: float) -> void:
@@ -431,7 +299,7 @@ func _save() -> void:
 	if key == "":
 		key = previous.api_key
 	var provider := "mock" if _mock.button_pressed else "gemini"
-	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, _voice.button_pressed, _engine_value(), _intonation.button_pressed, _mic.button_pressed, "hands_free" if _mic_mode.selected == 1 else "push_to_talk", _stt_value(), false, _tts_model_value(), _tts_auto.button_pressed, _chirp_key_value(), int(_pause.value), _developer.button_pressed)
+	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, _voice.button_pressed, "gemini", _intonation.button_pressed, _mic.button_pressed, "hands_free" if _mic_mode.selected == 1 else "push_to_talk", "gemini", false, _tts_model_value(), _tts_auto.button_pressed, null, int(_pause.value), _developer.button_pressed)
 	Speaker.apply_settings()
 	_key.text = ""
 	_key.secret = true
@@ -507,11 +375,6 @@ func _check_voice() -> void:
 	_voice_busy = true
 	_voice_status.text = UiStrings.CHECKING
 	var line: String = await Speaker.speak_test()
-	var chirp := SettingsStore.load_current().chirp_key
-	if chirp != "" and _engine_value() == "gemini":
-		var auth: Dictionary = await ChirpAuth.access_token(self)
-		var note := str(auth.get("message", "Ключ Chirp принят")) if not auth.get("ok", false) else "Ключ Chirp принят"
-		line = "%s\n%s" % [line, note]
 	_voice_status.text = line
 	_voice_busy = false
 
@@ -524,7 +387,7 @@ func _on_voice_toggled(pressed: bool) -> void:
 	if key == "":
 		key = previous.api_key
 	var provider := "mock" if _mock.button_pressed else "gemini"
-	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, pressed, _engine_value())
+	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, pressed, "gemini")
 	Speaker.apply_settings()
 
 
@@ -536,26 +399,13 @@ func _on_intonation_toggled(pressed: bool) -> void:
 	if key == "":
 		key = previous.api_key
 	var provider := "mock" if _mock.button_pressed else "gemini"
-	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, _voice.button_pressed, _engine_value(), pressed)
+	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, _voice.button_pressed, "gemini", pressed)
 
 
 func _on_fillers_toggled(pressed: bool) -> void:
 	if _loading:
 		return
 	SettingsStore.save_value("voice", "fillers", pressed)
-
-
-func _on_engine_picked(_index: int) -> void:
-	if _loading:
-		return
-	var previous := SettingsStore.load_current()
-	var key := _key.text.strip_edges()
-	if key == "":
-		key = previous.api_key
-	var provider := "mock" if _mock.button_pressed else "gemini"
-	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, _voice.button_pressed, _engine_value(), null, null, null, null, null, _tts_model_value(), _tts_auto.button_pressed)
-	_refresh_tts_panel()
-	Speaker.apply_settings()
 
 
 func _on_tts_model_picked(_index: int) -> void:
@@ -576,29 +426,14 @@ func _save_tts_choice() -> void:
 	if key == "":
 		key = previous.api_key
 	var provider := "mock" if _mock.button_pressed else "gemini"
-	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, _voice.button_pressed, _engine_value(), _intonation.button_pressed, _mic.button_pressed, null, _stt_value(), false, _tts_model_value(), _tts_auto.button_pressed, _chirp_key_value())
+	SettingsStore.save_values(provider, key, _selected_model(), _scale.value, _timing.button_pressed, _voice.button_pressed, "gemini", _intonation.button_pressed, _mic.button_pressed, null, "gemini", false, _tts_model_value(), _tts_auto.button_pressed, null)
 	_refresh_tts_panel()
-	_show_chirp_key_state()
 	Speaker.apply_settings()
 
 
 func _refresh_tts_panel() -> void:
-	var google := _engine_value() == "gemini"
-	_tts_model_label.visible = google
-	_tts_model.visible = google
-	_tts_auto.visible = google
-	_tts_note.visible = google
-	_chirp_key.visible = google
-	_chirp_label.visible = google
-	_chirp_hint.visible = google and not TtsQuota.chirp_ready()
-	_tts_note.text = TtsQuota.status_line(TtsQuota.now_unix()) if google else ""
+	_tts_note.text = TtsQuota.status_line(TtsQuota.now_unix())
 	_refresh_fillers()
-	var chirp_index := TtsQuota.chain().find(ChirpVoices.MODEL_ID)
-	if chirp_index >= 0:
-		var blocked := not TtsQuota.chirp_ready()
-		_tts_model.set_item_disabled(chirp_index, blocked)
-		if blocked and _tts_model.selected == chirp_index:
-			_tts_model.select(0)
 
 
 func _refresh_fillers() -> void:
@@ -608,25 +443,6 @@ func _refresh_fillers() -> void:
 	_fillers.disabled = not enabled
 	if _fillers_note != null:
 		_fillers_note.visible = not enabled
-
-
-func _chirp_key_value():
-	var typed := _chirp_key.text.strip_edges()
-	if typed == "":
-		return null
-	return typed
-
-
-func _show_chirp_key_state() -> void:
-	var parsed := ChirpAuth.parse(SettingsStore.load_current().chirp_key)
-	if SettingsStore.load_current().chirp_key == "":
-		_chirp_hint.text = UiStrings.CHIRP_NO_KEY
-		return
-	_chirp_hint.text = str(parsed.get("message", "Ключ Chirp принят")) if not parsed.get("ok", false) else "Ключ Chirp принят"
-	_chirp_hint.visible = _engine_value() == "gemini"
-	if parsed.get("ok", false):
-		_chirp_key.text = ""
-		_chirp_key.placeholder_text = UiStrings.KEY_SAVED_PLACEHOLDER
 
 
 func _tts_model_value() -> String:
@@ -639,10 +455,6 @@ func _tts_model_value() -> String:
 func _tts_model_index(model: String) -> int:
 	var index := TtsQuota.chain().find(model)
 	return index if index >= 0 else 0
-
-
-func _engine_value() -> String:
-	return "gemini" if _engine.selected == 1 else "system"
 
 
 func _selected_model() -> String:
@@ -692,14 +504,13 @@ func _play_last_recording() -> void:
 
 
 func _spend_text() -> String:
-	return "%s: сессия %s · всего %s\n%s: сессия %s · всего %s\nChirp: %d симв. в этом месяце · 1 млн бесплатно" % [
+	return "%s: сессия %s · всего %s\n%s: сессия %s · всего %s" % [
 		UiStrings.SPEND_LABEL,
 		SpendMeter.format_usd(SpendMeter.session_usd),
 		SpendMeter.format_usd(SpendMeter.total_usd()),
 		UiStrings.SPEND_STT,
 		SpendMeter.format_usd(SpendMeter.session_stt_usd),
 		SpendMeter.format_usd(SpendMeter.stt_total_usd()),
-		SpendMeter.chirp_chars_this_month(),
 	]
 
 

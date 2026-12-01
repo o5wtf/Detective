@@ -24,7 +24,7 @@ Speaker="*res://src/voice/speaker.gd"
 [audio]
 
 driver/enable_input=true
-general/text_to_speech=true
+general/text_to_speech=false
 
 [display]
 
@@ -34,10 +34,6 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 ; SCREEN_SENSOR: альбомная и книжная ориентация (А§6).
 window/handheld/orientation=6
-
-[editor_plugins]
-
-enabled=PackedStringArray("res://addons/tts_query/plugin.cfg", "res://addons/sherpa_onnx/plugin.cfg")
 
 [gui]
 
