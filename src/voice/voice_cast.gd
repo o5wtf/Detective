@@ -7,6 +7,7 @@ const MALE := "Charon"
 const FEMALE := "Kore"
 const EMOTIONS: PackedStringArray = [
 	"angry", "calm", "contemptuous", "controlled", "nervous", "sad", "scared",
+	"confused", "guilty",
 ]
 
 

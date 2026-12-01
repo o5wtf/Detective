@@ -193,6 +193,10 @@ static func emotion_word(emotion: String) -> String:
 			return "холоден"
 		"contemptuous":
 			return "презрителен"
+		"confused":
+			return "растерян"
+		"guilty":
+			return "виноват"
 		_:
 			return ""
 
