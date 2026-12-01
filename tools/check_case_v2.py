@@ -2,15 +2,15 @@
 # Запуск: python3 tools/check_case_v2.py cases/blue_siren.json
 import json, re, sys
 ID = re.compile(r'^[a-z][a-z0-9_]*$')
-EMO = {"calm","neutral","nervous","scared","sad","angry","controlled","contemptuous"}
+EMO = {"calm","neutral","nervous","scared","sad","angry","controlled","contemptuous","confused","guilty"}
 errs, warns = [], []
 STEPS = ["relaxed","wary","wound_up","on_edge","breakdown"]
 STEPS_COMPOSURE = ("iron","firm","medium","fragile")
-ALLOWED = {"relaxed":["calm","neutral","controlled","contemptuous","sad"],
-           "wary":["neutral","controlled","nervous","calm","contemptuous","sad","angry"],
-           "wound_up":["nervous","controlled","angry","neutral","contemptuous","sad","scared"],
-           "on_edge":["nervous","angry","scared","controlled","contemptuous","sad"],
-           "breakdown":["angry","scared","sad","nervous","controlled","contemptuous"]}
+ALLOWED = {"relaxed":["calm","neutral","controlled","contemptuous","sad","guilty"],
+           "wary":["neutral","controlled","nervous","calm","contemptuous","sad","angry","confused","guilty"],
+           "wound_up":["nervous","controlled","angry","neutral","contemptuous","sad","scared","confused","guilty"],
+           "on_edge":["nervous","angry","scared","controlled","contemptuous","sad","confused","guilty"],
+           "breakdown":["angry","scared","sad","nervous","controlled","contemptuous","confused","guilty"]}
 def E(m): errs.append(m)
 def W(m): warns.append(m)
 
