@@ -197,6 +197,8 @@ static func emotion_word(emotion: String) -> String:
 			return "растерян"
 		"guilty":
 			return "виноват"
+		"pleased":
+			return "доволен"
 		_:
 			return ""
 
