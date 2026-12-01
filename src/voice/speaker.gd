@@ -37,7 +37,7 @@ func _ready() -> void:
 	var store := SettingsStore.load_current()
 	enabled = store.voice_enabled
 	if backend == null:
-		backend = _backend_for(store.voice_engine)
+		backend = GeminiTtsBackend.new()
 	if backend.get_parent() == null:
 		add_child(backend)
 	_bind_backend()
@@ -50,18 +50,10 @@ func _ready() -> void:
 func apply_settings() -> void:
 	var store := SettingsStore.load_current()
 	enabled = store.voice_enabled
-	var want := store.voice_engine
-	var current := "gemini" if backend is GeminiTtsBackend else "system"
-	if backend == null or current != want:
-		use_backend(_backend_for(want))
+	if backend == null:
+		use_backend(GeminiTtsBackend.new())
 	if not enabled:
 		stop_and_clear()
-
-
-func _backend_for(engine: String) -> SpeechBackend:
-	if engine == "gemini":
-		return GeminiTtsBackend.new()
-	return SystemTtsBackend.new()
 
 
 func use_backend(next: SpeechBackend) -> void:
@@ -251,8 +243,6 @@ func _play_filler(agent_id: String, token: int) -> void:
 func _fetch_filler(model: String, voice: String, text: String) -> Dictionary:
 	if not backend is GeminiTtsBackend:
 		return {"ok": false, "error": "system", "pcm": PackedByteArray()}
-	if TtsQuota.is_chirp(model):
-		return {"ok": false, "error": "chirp", "pcm": PackedByteArray()}
 	return await (backend as GeminiTtsBackend).capture_filler(text, voice, model)
 
 

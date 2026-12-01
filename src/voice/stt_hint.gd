@@ -1,7 +1,6 @@
 class_name SttHint
 extends RefCounted
 ## Слова, которые игрок уже видел. Закрытые улики и скрытые тексты сюда не входят.
-## Локальный Parakeet подсказку не получает.
 
 
 const BRIEFING_LIMIT := 400
@@ -9,9 +8,7 @@ const LINE_LIMIT := 200
 const LIST_LIMIT := 900
 
 
-static func for_turn(backend: String, case_data: CaseData, state: GameState, agent_id: String, last_line: String) -> String:
-	if backend == "parakeet":
-		return ""
+static func for_turn(_backend: String, case_data: CaseData, state: GameState, agent_id: String, last_line: String) -> String:
 	return build(case_data, state, agent_id, last_line)
 
 

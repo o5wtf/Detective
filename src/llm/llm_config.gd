@@ -3,11 +3,10 @@ extends RefCounted
 ## Ключ и модели. Ключ не пишется в логи.
 ## Порядок ключа: user://config.cfg, затем GEMINI_API_KEY, затем res://config/dev.cfg только в отладочной сборке.
 
-const SETTINGS_VERSION := 12
+const SETTINGS_VERSION := 13
 const DEFAULT_DIALOGUE_MODEL := "gemini-3.5-flash-lite"
 const DIALOGUE_MODELS: PackedStringArray = [
 	"gemini-3.5-flash-lite",
-	"gemini-3.1-flash-lite",
 	"gemini-3.6-flash",
 ]
 const DEFAULT_THINKING := "MINIMAL"
@@ -140,17 +139,16 @@ static func _migrate_saved_settings() -> void:
 	if version < SETTINGS_VERSION:
 		if not file.has_section_key("voice", "enabled"):
 			file.set_value("voice", "enabled", false)
-		if not file.has_section_key("voice", "engine"):
-			file.set_value("voice", "engine", "system")
-		elif str(file.get_value("voice", "engine", "")) != "gemini":
-			file.set_value("voice", "engine", "system")
+		if not file.has_section_key("voice", "engine") or str(file.get_value("voice", "engine", "")) != "gemini":
+			file.set_value("voice", "engine", "gemini")
 		if not file.has_section_key("voice", "intonation"):
 			file.set_value("voice", "intonation", true)
 		if not file.has_section_key("mic", "enabled"):
 			file.set_value("mic", "enabled", false)
 		if not file.has_section_key("mic", "mode"):
 			file.set_value("mic", "mode", "push_to_talk")
-		if not file.has_section_key("mic", "stt") or str(file.get_value("mic", "stt", "")) == "system":
+		var stt := str(file.get_value("mic", "stt", ""))
+		if not file.has_section_key("mic", "stt") or stt == "system" or stt == "parakeet":
 			file.set_value("mic", "stt", "gemini")
 		if file.has_section_key("mic", "stt_offline"):
 			file.erase_section_key("mic", "stt_offline")
@@ -167,6 +165,8 @@ static func _migrate_saved_settings() -> void:
 			file.set_value("mic", "pause_ms", 700)
 		if not file.has_section_key("llm", "developer"):
 			file.set_value("llm", "developer", false)
+		if str(file.get_value("voice", "tts_model", "")) == "chirp-3-hd":
+			file.set_value("voice", "tts_model", "gemini-3.8-flash-lite-tts")
 		file.set_value("llm", "settings_version", SETTINGS_VERSION)
 		changed = true
 	if changed:

@@ -21,7 +21,7 @@ func test_hint_uses_known_words_and_skips_hidden_ones() -> void:
 	var open_hint := SttHint.build(case_data, state, "a", "")
 	assert_true(open_hint.contains("Записка"))
 	assert_true(open_hint.contains("документ"))
-	assert_eq(SttHint.for_turn("parakeet", case_data, state, "a", "Записка"), "")
+	assert_eq(SttHint.for_turn("gemini", case_data, state, "a", "Записка"), open_hint)
 	assert_eq(SttHint.build(null, state, "a", ""), "")
 
 

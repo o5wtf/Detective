@@ -118,35 +118,20 @@ func test_fast_reply_skips_filler_and_a_slow_one_plays_builtin() -> void:
 	_restore_config(previous)
 
 
-func test_system_and_chirp_stay_silent_and_checkbox_is_disabled() -> void:
+func test_leftover_system_and_chirp_still_allow_gemini_fillers() -> void:
 	var previous := _remember_config()
-	_voice("system", "gemini-3.8-flash-lite-tts", true, true)
-	assert_false(FillerBank.allowed())
-	assert_false(FillerBank.controls_enabled())
-	FillerBank.delay_ms = 0
-	Speaker.stop_filler()
-	Speaker.arm_filler("mira_belova")
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	assert_eq(Speaker.filler_line, "")
-	_voice("gemini", "chirp-3-hd", true, true)
-	TtsQuota.selected_override = "chirp-3-hd"
-	assert_false(FillerBank.allowed())
-	assert_false(FillerBank.controls_enabled())
-	Speaker.arm_filler("mira_belova")
-	await (Engine.get_main_loop() as SceneTree).process_frame
-	assert_eq(Speaker.filler_line, "")
+	_voice("system", "chirp-3-hd", true, true)
+	var store := SettingsStore.load_current()
+	assert_eq(store.voice_engine, "gemini")
+	assert_eq(store.tts_model, TtsQuota.chain()[0])
+	assert_true(FillerBank.allowed())
+	assert_true(FillerBank.controls_enabled())
 	var root: Window = (Engine.get_main_loop() as SceneTree).root
 	var screen := (load("res://ui/screens/settings.tscn") as PackedScene).instantiate()
 	root.add_child(screen)
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	var box := screen.find_child("FillersEnabled", true, false) as CheckBox
 	var note := screen.find_child("FillersNote", true, false) as Label
-	assert_true(box.disabled)
-	assert_true(note.visible)
-	assert_eq(note.text, "Только для голосов Gemini")
-	TtsQuota.selected_override = null
-	_voice("gemini", "gemini-3.8-flash-lite-tts", true, true)
-	screen._load_fields()
 	assert_false(box.disabled)
 	assert_false(note.visible)
 	screen.free()
@@ -347,8 +332,6 @@ class _Fetch:
 			return {"ok": false, "error": "rate_limited", "retry_after": 9.0, "pcm": PackedByteArray()}
 		if mode == "daily" and model == TtsQuota.chain()[0]:
 			return {"ok": false, "error": "quota_daily", "pcm": PackedByteArray()}
-		if TtsQuota.is_chirp(model):
-			return {"ok": false, "error": "chirp", "pcm": PackedByteArray()}
 		return {"ok": true, "error": "", "pcm": PackedByteArray([1, 2, 3, 4])}
 
 

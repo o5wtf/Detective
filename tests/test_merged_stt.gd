@@ -106,7 +106,7 @@ func test_term_in_stt_still_uses_the_stt_line() -> void:
 	mock.free()
 
 
-func test_keyboard_and_parakeet_do_not_send_audio() -> void:
+func test_keyboard_sends_no_audio_and_old_parakeet_is_gemini() -> void:
 	_enable_merged()
 	assert_true(Game.open_case(FIXTURE).ok)
 	var mock := _Mock.new()
@@ -117,10 +117,11 @@ func test_keyboard_and_parakeet_do_not_send_audio() -> void:
 	assert_false(bool(mock.calls[0]["audio"]))
 	assert_eq(str(Game.last_turn_stats.get("fallback", "")), "keyboard")
 	SettingsStore.save_value("mic", "stt", "parakeet")
-	mock.queue.append(_reply("", "Локально."))
+	assert_eq(SettingsStore.load_current().stt_backend, "gemini")
+	mock.queue.append(_reply("Где вы были?", "Облаком."))
 	await Game.ask("a", "Где вы были?", PackedByteArray([1, 2, 3, 4]))
-	assert_false(bool(mock.calls[1]["audio"]))
-	assert_eq(str(Game.last_turn_stats.get("fallback", "")), "parakeet")
+	assert_true(bool(mock.calls[1]["audio"]))
+	assert_eq(str(Game.last_turn_stats.get("fallback", "")), "none")
 	assert_eq(Game.accepted_player_line, "Где вы были?")
 	_restore_settings()
 	mock.free()

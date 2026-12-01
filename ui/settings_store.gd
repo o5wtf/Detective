@@ -10,10 +10,10 @@ var dialogue_model: String = LLMConfig.DEFAULT_DIALOGUE_MODEL
 var text_scale: float = 1.0
 ## Строка времени хода на допросе. Включена, чтобы замер был виден без отдельной настройки.
 var timing_debug: bool = true
-## Системная озвучка реплик. Выключена, пока игрок сам её не включит.
+## Озвучка реплик через Gemini. Выключена, пока игрок сам её не включит.
 var voice_enabled: bool = false
-## system | gemini. По умолчанию системный голос, без подмены при сбое Gemini.
-var voice_engine: String = "system"
+## Всегда gemini. Старое значение system при чтении становится gemini.
+var voice_engine: String = "gemini"
 ## Модель Google TTS. Цепочка идёт вниз от выбранной.
 var tts_model: String = "gemini-3.8-flash-lite-tts"
 ## При суточной квоте переходить к следующей модели вниз по списку.
@@ -30,7 +30,7 @@ var mic_mode: String = "push_to_talk"
 var mic_pause_ms: int = 700
 ## Число давления рядом с ремаркой. В обычной игре скрыто.
 var developer: bool = false
-## gemini | parakeet. system и неизвестное читаются как gemini.
+## Всегда gemini. system, parakeet и неизвестное читаются как gemini.
 var stt_backend: String = "gemini"
 ## Речь и ответ одним запросом. Пока только для разработчика.
 var mic_merged: bool = false
@@ -69,10 +69,19 @@ static func load_current() -> SettingsStore:
 		store.timing_debug = bool(file.get_value("llm", "timing_debug"))
 	if loaded and file.has_section_key("voice", "enabled"):
 		store.voice_enabled = bool(file.get_value("voice", "enabled"))
+	var changed := false
 	if loaded and file.has_section_key("voice", "engine"):
-		store.voice_engine = canonical_engine(str(file.get_value("voice", "engine")))
+		var raw_engine := str(file.get_value("voice", "engine"))
+		store.voice_engine = canonical_engine(raw_engine)
+		if raw_engine != store.voice_engine:
+			file.set_value("voice", "engine", store.voice_engine)
+			changed = true
 	if loaded and file.has_section_key("voice", "tts_model"):
 		store.tts_model = str(file.get_value("voice", "tts_model"))
+		if not TtsQuota.chain().has(store.tts_model):
+			store.tts_model = TtsQuota.chain()[0]
+			file.set_value("voice", "tts_model", store.tts_model)
+			changed = true
 	if loaded and file.has_section_key("voice", "tts_auto"):
 		store.tts_auto = bool(file.get_value("voice", "tts_auto"))
 	if loaded and file.has_section_key("voice", "chirp_key"):
@@ -106,6 +115,8 @@ static func load_current() -> SettingsStore:
 	store.stt_backend = stt_name
 	if loaded and raw_stt != stt_name:
 		file.set_value("mic", "stt", stt_name)
+		changed = true
+	if changed:
 		file.save(PATH)
 		invalidate_cache()
 	_cached = store
@@ -144,17 +155,16 @@ static func _file_hash() -> String:
 	return FileAccess.get_sha256(PATH)
 
 
-static func canonical_engine(engine: String) -> String:
-	return "gemini" if engine.strip_edges() == "gemini" else "system"
+static func canonical_engine(_engine: String) -> String:
+	return "gemini"
 
 
 static func wants_merged_stt() -> bool:
-	var store := load_current()
-	return store.mic_merged and store.stt_backend != "parakeet"
+	return load_current().mic_merged
 
 
-static func canonical_stt(backend: String) -> String:
-	return "parakeet" if backend.strip_edges() == "parakeet" else "gemini"
+static func canonical_stt(_backend: String) -> String:
+	return "gemini"
 
 
 static func save_value(section: String, key: String, value: Variant) -> void:

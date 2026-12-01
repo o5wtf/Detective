@@ -478,8 +478,6 @@ func _route_reason(host: Object, wav: PackedByteArray, evidence_id: String, stat
 		return "keyboard"
 	if not host.links_speaker():
 		return "keyboard"
-	if SettingsStore.load_current().stt_backend == "parakeet":
-		return "parakeet"
 	if not SettingsStore.load_current().mic_merged:
 		return "off"
 	return ""

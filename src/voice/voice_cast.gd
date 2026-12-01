@@ -9,6 +9,39 @@ const EMOTIONS: PackedStringArray = [
 	"angry", "calm", "contemptuous", "controlled", "nervous", "sad", "scared",
 	"confused", "guilty", "pleased",
 ]
+## Имена готовых голосов Gemini. Редактор предлагает их по полу персонажа.
+const VOICES: Array[Dictionary] = [
+	{"name": "Achernar", "gender": "female"},
+	{"name": "Achird", "gender": "male"},
+	{"name": "Algenib", "gender": "male"},
+	{"name": "Algieba", "gender": "male"},
+	{"name": "Alnilam", "gender": "male"},
+	{"name": "Aoede", "gender": "female"},
+	{"name": "Autonoe", "gender": "female"},
+	{"name": "Callirrhoe", "gender": "female"},
+	{"name": "Charon", "gender": "male"},
+	{"name": "Despina", "gender": "female"},
+	{"name": "Enceladus", "gender": "male"},
+	{"name": "Erinome", "gender": "female"},
+	{"name": "Fenrir", "gender": "male"},
+	{"name": "Gacrux", "gender": "female"},
+	{"name": "Iapetus", "gender": "male"},
+	{"name": "Kore", "gender": "female"},
+	{"name": "Laomedeia", "gender": "female"},
+	{"name": "Leda", "gender": "female"},
+	{"name": "Orus", "gender": "male"},
+	{"name": "Puck", "gender": "male"},
+	{"name": "Pulcherrima", "gender": "female"},
+	{"name": "Rasalgethi", "gender": "male"},
+	{"name": "Sadachbia", "gender": "male"},
+	{"name": "Sadaltager", "gender": "male"},
+	{"name": "Schedar", "gender": "male"},
+	{"name": "Sulafat", "gender": "female"},
+	{"name": "Umbriel", "gender": "male"},
+	{"name": "Vindemiatrix", "gender": "female"},
+	{"name": "Zephyr", "gender": "female"},
+	{"name": "Zubenelgenubi", "gender": "male"},
+]
 
 
 static func voice_for(agent: CaseData.Agent) -> String:

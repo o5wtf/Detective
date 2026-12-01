@@ -233,10 +233,10 @@ func test_gemini_settings_migrate_to_google_lite_and_auto() -> void:
 	if file.has_section_key("voice", "tts_auto"):
 		file.erase_section_key("voice", "tts_auto")
 	file.save(path)
-	var system := SettingsStore.load_current()
-	assert_eq(system.voice_engine, "system")
-	assert_eq(system.tts_model, TtsQuota.chain()[0])
-	assert_true(system.tts_auto)
+	var former_system := SettingsStore.load_current()
+	assert_eq(former_system.voice_engine, "gemini")
+	assert_eq(former_system.tts_model, TtsQuota.chain()[0])
+	assert_true(former_system.tts_auto)
 	if previous == "":
 		DirAccess.remove_absolute(path)
 	else:
@@ -252,22 +252,17 @@ func test_settings_lists_models_from_the_chain() -> void:
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	var models := screen.find_child("VoiceModel", true, false) as OptionButton
 	var auto := screen.find_child("VoiceAuto", true, false) as CheckBox
-	var engine := screen.find_child("VoiceEngine", true, false) as OptionButton
 	assert_eq(models.item_count, TtsQuota.chain().size())
 	for index in TtsQuota.chain().size():
 		assert_eq(models.get_item_text(index), TtsQuota.label_for(TtsQuota.chain()[index]))
 	assert_eq(auto.text, "Автопереключение")
-	assert_eq(engine.get_item_text(0), "Системный голос")
-	assert_eq(engine.get_item_text(1), "Google")
-	engine.select(0)
-	screen.call("_refresh_tts_panel")
-	assert_false(models.visible)
-	engine.select(1)
-	screen.call("_refresh_tts_panel")
 	assert_true(models.visible)
 	assert_true(auto.visible)
 	var note := screen.find_child("VoiceModelNote", true, false) as Label
 	assert_true(note.text.contains("Сейчас голос:"))
+	assert_true(screen.find_child("VoiceEngine", true, false) == null)
+	assert_true(screen.find_child("ChirpKeyField", true, false) == null)
+	assert_true(screen.find_child("SttChoice", true, false) == null)
 	screen.free()
 
 
@@ -276,8 +271,6 @@ func _begin() -> void:
 	TtsQuota.now_override = 1_800_000_000
 	TtsQuota.fallback_override = true
 	TtsQuota.selected_override = TtsQuota.chain()[0]
-	ChirpAuth.key_override = ""
-	ChirpAuth.reset()
 	TtsQuota.reset()
 	TurnTiming.reset()
 
@@ -288,8 +281,6 @@ func _end() -> void:
 	TtsQuota.now_override = -1
 	TtsQuota.fallback_override = null
 	TtsQuota.selected_override = null
-	ChirpAuth.key_override = null
-	ChirpAuth.reset()
 	TurnTiming.reset()
 
 
