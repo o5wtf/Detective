@@ -841,6 +841,9 @@ class GeminiTtsTransport:
 
 	signal settled(outcome: Dictionary)
 
+	## Не больше стольких кусков тела за один кадр: главный поток не занят разбором дольше пары мс.
+	const MAX_CHUNKS_PER_TICK := 4
+
 	var cancelled: bool = false
 	## Вызывается в том же тике, что закрыл поток, даже если await сигнала не продолжился.
 	var on_settled: Callable = Callable()
@@ -870,13 +873,6 @@ class GeminiTtsTransport:
 	var _saw_code: bool = false
 	var _timeout_s: float = 30.0
 	var _started_ms: int = 0
-	var _threaded: bool = false
-	var _from_thread: bool = false
-	var _io_thread: Thread = null
-	var _pcm_mutex: Mutex = Mutex.new()
-	var _pcm_queue: Array = []
-	## Тест подменяет клиент и всё равно гоняет опрос вне главного потока.
-	var background: bool = false
 
 	func _ready() -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
@@ -890,23 +886,21 @@ class GeminiTtsTransport:
 
 	func _exit_tree() -> void:
 		cancelled = true
-		if _threaded and _http != null and _http.has_method("close"):
+		if _http != null and _http.has_method("close"):
 			_http.close()
-		_join_thread()
+		_http = null
+		_phase = ""
+		if _parked != null:
+			_parked.close()
+			_parked = null
 
 	func _process(_delta: float) -> void:
-		if _threaded:
-			_drain_audio()
-			return
 		if _phase != "":
 			_tick()
 
+	## Только главный поток: сеть опрашивается неблокирующе из _process и таймера.
 	func cancel() -> void:
 		cancelled = true
-		if _threaded:
-			if _http != null and _http.has_method("close"):
-				_http.close()
-			return
 		if _phase != "":
 			_tick()
 		elif _parked != null:
@@ -933,20 +927,6 @@ class GeminiTtsTransport:
 		if _timeout_s <= 0.0:
 			_timeout_s = 30.0
 		_started_ms = _now_ms()
-		_pcm_mutex.lock()
-		_pcm_queue.clear()
-		_pcm_mutex.unlock()
-		_threaded = background or not http_factory.is_valid()
-		if _threaded:
-			_reused = false
-			TurnTiming.note_tts_reused(false)
-			_phase = "connect"
-			if _timer != null:
-				_timer.stop()
-			_io_thread = Thread.new()
-			_io_thread.start(_io_main)
-			var background_outcome: Dictionary = await settled
-			return background_outcome
 		_http = _take_client()
 		TurnTiming.note_tts_reused(_reused)
 		if not _reused:
@@ -962,68 +942,10 @@ class GeminiTtsTransport:
 		var outcome: Dictionary = await settled
 		return outcome
 
-	func _io_main() -> void:
-		_from_thread = true
-		_http = _make_http()
-		if _http != null and _http.has_method("set_blocking_mode_enabled"):
-			_http.call("set_blocking_mode_enabled", false)
-		var err: int = FAILED
-		if _http != null:
-			err = _http.connect_to_host(HttpSession.HOST, 443, TLSOptions.client())
-		if err != OK:
-			_exit = "connect"
-			_complete(_outcome(false, 0, "offline", 0.0, {}))
-			_from_thread = false
-			return
-		_phase = "connect"
-		while not _done:
-			if cancelled:
-				_exit = "cancelled"
-				_complete(_outcome(false, _status, "stopped", 0.0, {}))
-				break
-			if _past_deadline():
-				_exit = "timeout"
-				_complete(_outcome(false, _status, "timeout", 0.0, {}))
-				break
-			_tick()
-			if _done:
-				break
-			OS.delay_msec(5)
-		_from_thread = false
-
 	func _past_deadline() -> bool:
 		if _saw_audio:
 			return false
 		return _now_ms() - _started_ms >= int(_timeout_s * 1000.0)
-
-	func _join_thread() -> void:
-		var thread := _io_thread
-		_io_thread = null
-		_threaded = false
-		if thread != null and thread.is_started():
-			thread.wait_to_finish()
-
-	func _drain_audio() -> void:
-		_pcm_mutex.lock()
-		var batch: Array = _pcm_queue.duplicate()
-		_pcm_queue.clear()
-		_pcm_mutex.unlock()
-		var callback: Variant = _on_chunk
-		for pcm in batch:
-			if pcm is PackedByteArray and callback is Callable:
-				(callback as Callable).call(pcm)
-
-	func _emit_settled(outcome: Dictionary) -> void:
-		_drain_audio()
-		_join_thread()
-		if _timer != null:
-			_timer.stop()
-		_result = outcome
-		settled.emit(outcome)
-		if on_settled.is_valid():
-			var callback := on_settled
-			on_settled = Callable()
-			callback.call(outcome)
 
 	func _tick() -> void:
 		if _phase == "" or _done or _http == null:
@@ -1072,6 +994,7 @@ class GeminiTtsTransport:
 			return
 		if state == HTTPClient.STATUS_BODY:
 			var chunk := _take_chunk(_http)
+			var budget := MAX_CHUNKS_PER_TICK
 			while not chunk.is_empty():
 				_note_bytes(chunk)
 				if _decoder == null:
@@ -1079,6 +1002,9 @@ class GeminiTtsTransport:
 				else:
 					for pcm in _decoder.push(chunk):
 						_emit_pcm(_on_chunk, pcm)
+				budget -= 1
+				if budget <= 0:
+					break
 				chunk = _take_chunk(_http)
 			return
 		_exit = "eof"
@@ -1111,16 +1037,6 @@ class GeminiTtsTransport:
 
 	func _complete(outcome: Dictionary) -> void:
 		if _done:
-			return
-		if _from_thread:
-			_done = true
-			_phase = ""
-			if _http != null:
-				_http.close()
-				_http = null
-			outcome["diag"] = _diag()
-			_result = outcome
-			call_deferred("_emit_settled", outcome)
 			return
 		_done = true
 		_phase = ""
@@ -1241,11 +1157,6 @@ class GeminiTtsTransport:
 		if pcm.is_empty() or on_chunk is not Callable:
 			return
 		_saw_audio = true
-		if _from_thread:
-			_pcm_mutex.lock()
-			_pcm_queue.append(pcm)
-			_pcm_mutex.unlock()
-			return
 		(on_chunk as Callable).call(pcm)
 
 	func _kind(status: int) -> String:

@@ -323,34 +323,38 @@ func test_connect_stops_at_the_deadline() -> void:
 	transport.free()
 
 
-func test_tts_poll_does_not_block_the_main_thread() -> void:
-	var http := _SlowPoll.new()
+func test_tts_transport_is_main_thread_only_and_skip_cancels_at_once() -> void:
+	var source := FileAccess.get_file_as_string("res://src/voice/gemini_tts_backend.gd")
+	assert_false(source.contains("Thread.new"))
+	assert_false(source.contains("Mutex.new"))
+	var now := {"ms": 0}
+	var http := _StuckHttp.new()
 	var transport := GeminiTtsBackend.GeminiTtsTransport.new()
-	transport.background = true
+	transport.clock_ms = func() -> int: return int(now.ms)
 	transport.http_factory = func() -> Object: return http
 	var root := (Engine.get_main_loop() as SceneTree).root
 	root.add_child(transport)
-	var frames := 0
-	var saw: Array[bool] = [false]
-	transport.settled.connect(func(_outcome: Dictionary) -> void: saw[0] = true)
-	var pending: Variant = transport.call("stream", {
+	var saw: Array[String] = []
+	transport.settled.connect(func(outcome: Dictionary) -> void: saw.append(str(outcome.get("error", ""))))
+	transport.call("stream", {
 		"path": "/x",
 		"body": {},
 		"api_key": "k",
-		"timeout_s": 0.2,
+		"timeout_s": 30.0,
 		"on_chunk": func(_chunk: PackedByteArray) -> void: pass,
 	})
-	var started := Time.get_ticks_msec()
-	while not saw[0] and Time.get_ticks_msec() - started < 2000:
-		await (Engine.get_main_loop() as SceneTree).process_frame
-		frames += 1
-	assert_true(frames >= 2, "кадров %d" % frames)
-	assert_eq(str(transport._result.get("error", "")), "timeout")
-	assert_true(http.polls >= 1)
-	if pending != null and not saw[0]:
-		transport.cancel()
-	pending = null
+	assert_eq(transport._phase, "connect")
+	now.ms = 1000
+	transport.cancel()
+	assert_eq(saw.size(), 1)
+	assert_eq(saw[0], "stopped")
+	assert_true(transport._done)
 	transport.free()
+
+
+func test_tts_poll_is_bounded_per_tick() -> void:
+	assert_true(GeminiTtsBackend.GeminiTtsTransport.MAX_CHUNKS_PER_TICK >= 1)
+	assert_true(GeminiTtsBackend.GeminiTtsTransport.MAX_CHUNKS_PER_TICK <= 8)
 
 
 func test_cache_is_stored_before_playback_finishes() -> void:
@@ -1218,39 +1222,6 @@ func _voice_speaker(http: Object) -> Node:
 	backend.add_child(transport)
 	speaker.set("enabled", true)
 	return speaker
-
-
-class _SlowPoll:
-	extends RefCounted
-
-	var polls: int = 0
-
-	func connect_to_host(_host: String, _port: int, _tls: TLSOptions = null) -> int:
-		return OK
-
-	func get_status() -> int:
-		return HTTPClient.STATUS_CONNECTING
-
-	func poll() -> void:
-		polls += 1
-		var until := Time.get_ticks_msec() + 400
-		while Time.get_ticks_msec() < until:
-			OS.delay_msec(10)
-
-	func request(_method: int, _path: String, _headers: PackedStringArray, _body: String) -> int:
-		return OK
-
-	func get_response_code() -> int:
-		return 0
-
-	func get_response_headers() -> PackedStringArray:
-		return PackedStringArray()
-
-	func read_response_body_chunk() -> PackedByteArray:
-		return PackedByteArray()
-
-	func close() -> void:
-		pass
 
 
 class _StuckHttp:
