@@ -32,6 +32,8 @@ else:
     if inv.get("gender") not in ("male","female"): E("investigator gender")
     if not str(inv.get("description","")).strip(): E("investigator description")
     if "name" in inv and not isinstance(inv["name"], str): E("investigator name")
+if "world" in c and not isinstance(c["world"], str): E("world")
+if not str(c.get("world","")).strip(): W("нет world: фона мира для разговоров не о деле (DATA_MODEL §2.1)")
 T1, T2 = tmin(c["time_window"]["start"]), tmin(c["time_window"]["end"])
 if not T1 < T2: E("window")
 ids = {}
@@ -50,6 +52,16 @@ for ch in c["characters"]:
     if ch["gender"] not in ("male","female"): E("gender")
     if ch["starting_emotion"] not in EMO: E(f"{ch['id']} emotion")
     if ch["profanity"] not in ("never","sometimes","often"): E("profanity")
+    sts = ch.get("stories", [])
+    if not isinstance(sts, list): E(f"{ch['id']} stories"); sts = []
+    if not sts: W(f"{ch['id']}: нет stories для разговоров не о деле (DATA_MODEL §2.2)")
+    for s_ in sts:
+        if not isinstance(s_, dict): E(f"{ch['id']} story"); continue
+        reg(s_.get("id"), "story", ch["id"])
+        for k in ("topic","text"):
+            if not (isinstance(s_.get(k),str) and s_[k].strip()): E(f"{ch['id']} story {s_.get('id')} {k}")
+        if re.search(r'\d{1,2}:\d{2}', str(s_.get("text",""))): W(f"{s_.get('id')}: время в истории — истории не должны задевать вечер дела")
+    if len(sts) > 8 or sum(len(str(s_.get("text",""))) for s_ in sts if isinstance(s_, dict)) > 2000: W(f"{ch['id']}: историй больше 8 или длиннее 2000 символов — промпт растёт")
     # типаж и напряжение — DATA_MODEL_V2 §2.2.2
     tp = ch.get("temperament", {})
     if not isinstance(tp, dict): E(f"{ch['id']} temperament"); tp = {}
