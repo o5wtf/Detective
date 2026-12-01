@@ -78,6 +78,7 @@ func _ready() -> void:
 	_model.custom_minimum_size = Vector2(0, 48)
 	for model_id in LLMConfig.DIALOGUE_MODELS:
 		_model.add_item(model_id)
+	_model.disabled = LLMConfig.DIALOGUE_MODELS.size() < 2
 	_model.item_selected.connect(_on_model_picked)
 	scroll_box.add_child(_model)
 	_spend = UiWidgets.label("", "SpendLabel")

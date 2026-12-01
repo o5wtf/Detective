@@ -60,7 +60,8 @@ func test_usage_and_turn_counters() -> void:
 	assert_eq(LlmTiming.median_int([100, 400, 200]), 200)
 	assert_true(SettingsStore.new().timing_debug)
 	assert_eq(LLMConfig.DEFAULT_DIALOGUE_MODEL, "gemini-3.5-flash-lite")
-	assert_eq(LLMConfig.DIALOGUE_MODELS.size(), 2)
+	assert_eq(LLMConfig.DIALOGUE_MODELS.size(), 1)
+	assert_false(LLMConfig.is_dialogue_model("gemini-3.6-flash"))
 	var blank := LLMConfig.from_sources("", "", "", false)
 	assert_eq(blank.thinking_level, "MINIMAL")
 	assert_true(blank.summary_after_reply)
@@ -86,6 +87,7 @@ func test_usage_and_turn_counters() -> void:
 	SpendMeter.store_path = previous_spend_path
 	assert_true(load("res://tests/manual/turn_benchmark.gd") != null)
 	_assert_flash_model_migrates()
+	_assert_removed_dialogue_model_migrates()
 
 
 func _assert_flash_model_migrates() -> void:
@@ -117,3 +119,34 @@ func _assert_flash_model_migrates() -> void:
 		var restore := FileAccess.open(path, FileAccess.WRITE)
 		restore.store_string(previous)
 		restore.close()
+	LLMConfig.invalidate_cache()
+	SettingsStore.invalidate_cache()
+
+
+func _assert_removed_dialogue_model_migrates() -> void:
+	var path := "user://config.cfg"
+	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+	var file := ConfigFile.new()
+	file.parse(previous)
+	file.set_value("llm", "dialogue_model", "gemini-3.6-flash")
+	file.set_value("llm", "summary_model", "gemini-3.6-flash")
+	file.set_value("llm", "api_key", "migrate-36")
+	file.set_value("llm", "settings_version", LLMConfig.SETTINGS_VERSION)
+	file.save(path)
+	LLMConfig.invalidate_cache()
+	SettingsStore.invalidate_cache()
+	var loaded := SettingsStore.load_current()
+	assert_eq(loaded.dialogue_model, LLMConfig.DEFAULT_DIALOGUE_MODEL)
+	assert_eq(loaded.api_key, "migrate-36")
+	var check := ConfigFile.new()
+	assert_eq(check.load(path), OK)
+	assert_eq(str(check.get_value("llm", "dialogue_model", "")), LLMConfig.DEFAULT_DIALOGUE_MODEL)
+	assert_eq(str(check.get_value("llm", "summary_model", "")), LLMConfig.DEFAULT_DIALOGUE_MODEL)
+	if previous == "":
+		DirAccess.remove_absolute(path)
+	else:
+		var restore := FileAccess.open(path, FileAccess.WRITE)
+		restore.store_string(previous)
+		restore.close()
+	LLMConfig.invalidate_cache()
+	SettingsStore.invalidate_cache()

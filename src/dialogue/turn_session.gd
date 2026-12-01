@@ -16,6 +16,7 @@ func perform(host: Object, agent_id: String, player_text: String, event_note: St
 	host.busy_changed.emit(true)
 	host._turn_token += 1
 	var token: int = host._turn_token
+	host.set_meta("_busy_token", token)
 	if host.links_speaker():
 		Speaker.cancel_inflight()
 		Speaker.dismiss_retry()
@@ -64,7 +65,7 @@ func perform(host: Object, agent_id: String, player_text: String, event_note: St
 		host.dialogue_sent.emit(agent_id)
 		result = await _generate(request)
 		TurnTiming.mark("dialogue_done")
-		if not _turn_current(host, token):
+		if _release_if_stale(host, token):
 			return
 		turn_model = str(result.get("model", turn_model))
 		if _is_network_error(result):
@@ -90,7 +91,7 @@ func perform(host: Object, agent_id: String, player_text: String, event_note: St
 	if not keep_merged:
 		if not wav.is_empty() and (fallback == "network" or fallback == "leak" or fallback == "off"):
 			var transcript: Dictionary = await fallback_transcript(host, wav, agent_id, tally)
-			if not _turn_current(host, token):
+			if _release_if_stale(host, token):
 				return
 			if str(transcript.get("error", "")) != "":
 				var kind := str(transcript.get("error", ""))
@@ -112,7 +113,7 @@ func perform(host: Object, agent_id: String, player_text: String, event_note: St
 		host.dialogue_sent.emit(agent_id)
 		result = await _generate(request)
 		TurnTiming.mark("dialogue_done")
-		if not _turn_current(host, token):
+		if _release_if_stale(host, token):
 			return
 		turn_model = str(result.get("model", turn_model))
 		if _is_network_error(result):
@@ -128,7 +129,7 @@ func perform(host: Object, agent_id: String, player_text: String, event_note: St
 			_abort_turn(host, snapshot, turn_started, turn_model, tally, "empty", UiStrings.REPHRASE)
 			return
 		result = await _generate(_without_audio(request, filler))
-		if not _turn_current(host, token):
+		if _release_if_stale(host, token):
 			return
 		turn_model = str(result.get("model", turn_model))
 		if _is_network_error(result):
@@ -148,7 +149,7 @@ func perform(host: Object, agent_id: String, player_text: String, event_note: St
 			_abort_turn(host, snapshot, turn_started, turn_model, tally, "empty", UiStrings.REPHRASE)
 			return
 		result = await _generate(_without_audio(request, ResponseValidator.repair_note(report["violations"])))
-		if not _turn_current(host, token):
+		if _release_if_stale(host, token):
 			return
 		turn_model = str(result.get("model", turn_model))
 		if _is_network_error(result):
@@ -180,7 +181,7 @@ func perform(host: Object, agent_id: String, player_text: String, event_note: St
 			_abort_turn(host, snapshot, turn_started, turn_model, tally, "empty", UiStrings.REPHRASE)
 			return
 		result = await _generate(_without_audio(restarted, _admit_note(host, plan)))
-		if not _turn_current(host, token):
+		if _release_if_stale(host, token):
 			return
 		turn_model = str(result.get("model", turn_model))
 		if _is_network_error(result):
@@ -230,7 +231,7 @@ func perform(host: Object, agent_id: String, player_text: String, event_note: St
 	if dialogue.needs_summary():
 		LlmTiming.note_request(tally, "summary", "summary")
 		dialogue = await _refresh_summary(host, agent_id, dialogue, token)
-		if not _turn_current(host, token):
+		if _release_if_stale(host, token):
 			return
 		host._sync_dialogues()
 		if not host.write_save():
@@ -318,6 +319,15 @@ func _end_busy(host: Object) -> void:
 
 func _turn_current(host: Object, token: int) -> bool:
 	return token == host._turn_token
+
+
+## Ход уже не наш. «Думает…» снимаем, только если флаг всё ещё от этого хода.
+func _release_if_stale(host: Object, token: int) -> bool:
+	if _turn_current(host, token):
+		return false
+	if host.is_busy and int(host.get_meta("_busy_token", -1)) == token:
+		_end_busy(host)
+	return true
 
 
 func _read_choice(result: Dictionary) -> TurnChoice:

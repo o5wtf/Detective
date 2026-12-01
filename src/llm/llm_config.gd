@@ -7,7 +7,6 @@ const SETTINGS_VERSION := 13
 const DEFAULT_DIALOGUE_MODEL := "gemini-3.5-flash-lite"
 const DIALOGUE_MODELS: PackedStringArray = [
 	"gemini-3.5-flash-lite",
-	"gemini-3.6-flash",
 ]
 const DEFAULT_THINKING := "MINIMAL"
 ## Выход с запасом: при 800 токенах ответ обрывался, когда рассуждения занимали 639.

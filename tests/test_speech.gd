@@ -172,8 +172,13 @@ func test_gemini_plays_first_chunk_retries_and_counts_spend() -> void:
 
 func test_daily_quota_finishes_without_waiting() -> void:
 	TtsQuota.fallback_override = false
-	assert_eq(GeminiTtsBackend.limit_kind(429, "{\"quotaMetric\":\"generate_requests_per_model_per_day\"}"), "quota_daily")
-	assert_eq(GeminiTtsBackend.limit_kind(429, "{\"error\":{\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"86399s\"}]}}"), "quota_daily")
+	var per_minute := _quota_body("GenerateRequestsPerMinutePerProjectPerModel", "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "120s", "See also per_day limits.")
+	var per_day := _quota_body("GenerateRequestsPerDayPerProjectPerModel", "generativelanguage.googleapis.com/generate_requests_per_model_per_day", "86399s", "Daily quota.")
+	assert_true(per_minute.contains("per_day"))
+	assert_eq(GeminiTtsBackend.limit_kind(429, per_minute), "rate_limited")
+	assert_eq(GeminiTtsBackend.limit_kind(429, per_day), "quota_daily")
+	assert_eq(GeminiTtsBackend.limit_kind(429, "{\"quotaMetric\":\"generate_requests_per_model_per_day\"}"), "rate_limited")
+	assert_eq(GeminiTtsBackend.limit_kind(429, "{\"error\":{\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"86399s\"}]}}"), "rate_limited")
 	assert_eq(GeminiTtsBackend.limit_kind(429, "{\"retryDelay\":\"2s\"}"), "rate_limited")
 	var transport := ScriptedGemini.new()
 	transport.scripted.append({"ok": false, "status": 429, "error": "quota_daily", "retry_after": 86399.0, "usage": {}})
@@ -190,7 +195,8 @@ func test_daily_quota_finishes_without_waiting() -> void:
 	await backend.speak("line", "Привет.", "Kore")
 	assert_eq(transport.calls.size(), 1)
 	assert_eq(errors.size(), 1)
-	assert_true(errors[0].contains("quota_daily"))
+	assert_true(errors[0].begins_with("Озвучка на сегодня исчерпана, обновится в "))
+	assert_true(FileAccess.get_file_as_string("user://logs/errors.log").contains("quota_daily http=429"))
 	assert_true(backend._clock_s - started < 1.0)
 	TtsQuota.fallback_override = null
 	backend.free()
@@ -223,11 +229,181 @@ func test_short_rate_limit_pause_is_capped() -> void:
 	backend.free()
 
 
+func test_long_rate_window_skips_the_line() -> void:
+	var transport := ScriptedGemini.new()
+	transport.scripted.append({
+		"ok": true,
+		"status": 200,
+		"error": "",
+		"retry_after": 0.0,
+		"usage": {},
+		"chunks": [PackedByteArray([0, 64])],
+	})
+	var backend := GeminiTtsBackend.new()
+	backend.transport = transport
+	backend.api_key = "unit-test-key"
+	backend.use_cache = false
+	backend._instant = true
+	backend.sink = PcmSink.new()
+	for _index in VoiceRateLimiter.LIMIT:
+		backend.limiter.mark(0.0)
+	var root := (Engine.get_main_loop() as SceneTree).root
+	root.add_child(backend)
+	var errors: Array[String] = []
+	backend.speech_error.connect(func(_id: String, kind: String) -> void: errors.append(kind))
+	var started := backend._clock_s
+	await backend.speak("line", "Привет.", "Kore")
+	assert_eq(transport.calls.size(), 0)
+	assert_eq(errors.size(), 1)
+	assert_true(errors[0].begins_with("Слишком много запросов озвучки"))
+	assert_true(FileAccess.get_file_as_string("user://logs/errors.log").contains("rate_limited http=429"))
+	assert_true(backend._clock_s - started < 1.0)
+	backend.free()
+
+
+func test_stop_cancels_the_rate_limit_wait() -> void:
+	var transport := ScriptedGemini.new()
+	transport.scripted.append({
+		"ok": true,
+		"status": 200,
+		"error": "",
+		"retry_after": 0.0,
+		"usage": {},
+		"chunks": [PackedByteArray([0, 64])],
+	})
+	var backend := GeminiTtsBackend.new()
+	backend.transport = transport
+	backend.api_key = "unit-test-key"
+	backend.use_cache = false
+	var now := Time.get_ticks_msec() / 1000.0
+	for _index in VoiceRateLimiter.LIMIT:
+		backend.limiter.mark(now - 58.5)
+	backend.sink = PcmSink.new()
+	var root := (Engine.get_main_loop() as SceneTree).root
+	root.add_child(backend)
+	var started := Time.get_ticks_msec()
+	var settled: Array[bool] = [false]
+	backend.speech_error.connect(func(_id: String, _kind: String) -> void: settled[0] = true)
+	backend.finished.connect(func(_id: String) -> void: settled[0] = true)
+	var pending: Variant = backend.call("speak", "line", "Ждём лимит.", "Kore", "")
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	backend.stop()
+	var spins := 0
+	while not settled[0] and spins < 15:
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		spins += 1
+	assert_true(settled[0])
+	pending = null
+	var elapsed := Time.get_ticks_msec() - started
+	assert_true(elapsed < 800, "ждали %d мс" % elapsed)
+	assert_eq(transport.calls.size(), 0)
+	backend.free()
+
+
+func test_connect_stops_at_the_deadline() -> void:
+	var now := {"ms": 0}
+	var http := _StuckHttp.new()
+	var transport := GeminiTtsBackend.GeminiTtsTransport.new()
+	transport.clock_ms = func() -> int: return int(now.ms)
+	transport.http_factory = func() -> Object: return http
+	var root := (Engine.get_main_loop() as SceneTree).root
+	root.add_child(transport)
+	transport.call("stream", {
+		"path": "/x",
+		"body": {},
+		"api_key": "k",
+		"timeout_s": 30.0,
+		"on_chunk": func(_chunk: PackedByteArray) -> void: pass,
+	})
+	assert_eq(transport._phase, "connect")
+	now.ms = 30000
+	transport._tick()
+	assert_true(transport._done)
+	assert_eq(str(transport._result.get("error", "")), "timeout")
+	transport.free()
+
+
+func test_tts_poll_does_not_block_the_main_thread() -> void:
+	var http := _SlowPoll.new()
+	var transport := GeminiTtsBackend.GeminiTtsTransport.new()
+	transport.background = true
+	transport.http_factory = func() -> Object: return http
+	var root := (Engine.get_main_loop() as SceneTree).root
+	root.add_child(transport)
+	var frames := 0
+	var saw: Array[bool] = [false]
+	transport.settled.connect(func(_outcome: Dictionary) -> void: saw[0] = true)
+	var pending: Variant = transport.call("stream", {
+		"path": "/x",
+		"body": {},
+		"api_key": "k",
+		"timeout_s": 0.2,
+		"on_chunk": func(_chunk: PackedByteArray) -> void: pass,
+	})
+	var started := Time.get_ticks_msec()
+	while not saw[0] and Time.get_ticks_msec() - started < 2000:
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		frames += 1
+	assert_true(frames >= 2, "кадров %d" % frames)
+	assert_eq(str(transport._result.get("error", "")), "timeout")
+	assert_true(http.polls >= 1)
+	if pending != null and not saw[0]:
+		transport.cancel()
+	pending = null
+	transport.free()
+
+
+func test_cache_is_stored_before_playback_finishes() -> void:
+	var previous_root := TtsCache.root_path
+	var previous_selected = TtsQuota.selected_override
+	var previous_fallback = TtsQuota.fallback_override
+	TtsQuota.selected_override = GeminiTtsBackend.MODEL
+	TtsQuota.fallback_override = false
+	TtsCache.root_path = "user://tts-cache-early"
+	TtsCache.erase_all()
+	var text := "Кэш до конца воспроизведения."
+	var transport := ScriptedGemini.new()
+	transport.scripted.append({
+		"ok": true,
+		"status": 200,
+		"error": "",
+		"retry_after": 0.0,
+		"usage": {},
+		"chunks": [PackedByteArray([0, 64, 0, 64])],
+	})
+	var backend := GeminiTtsBackend.new()
+	backend.transport = transport
+	backend.api_key = "unit-test-key"
+	backend.use_cache = true
+	backend._instant = true
+	var sink := LimitedPlayback.new()
+	sink.capacity = 1
+	sink.stop_after_advances = 1
+	sink.host = backend
+	backend.sink = sink
+	var root := (Engine.get_main_loop() as SceneTree).root
+	root.add_child(backend)
+	await backend.speak("line", text, "Kore", "")
+	var key := TtsCache.key_for(GeminiTtsBackend.MODEL, "Kore", "", text)
+	assert_false(TtsCache.read(key).is_empty())
+	var again := ScriptedGemini.new()
+	backend.transport = again
+	sink.stop_after_advances = 0
+	sink.host = null
+	await backend.speak("again", text, "Kore", "")
+	assert_eq(again.calls.size(), 0)
+	TtsCache.erase_all()
+	TtsCache.root_path = previous_root
+	TtsQuota.selected_override = previous_selected
+	TtsQuota.fallback_override = previous_fallback
+	backend.free()
+
+
 func test_daily_quota_log_names_the_exit() -> void:
 	TtsQuota.fallback_override = false
 	var http := _StepHttp.new()
 	http.code = 429
-	var body := "{\"error\":{\"code\":429,\"details\":[{\"quotaMetric\":\"generate_requests_per_model_per_day\"},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"86399s\"}]}}"
+	var body := _quota_body("GenerateRequestsPerDayPerProjectPerModel", "generativelanguage.googleapis.com/generate_requests_per_model_per_day", "86399s", "Daily quota.")
 	var speaker := _voice_speaker(http)
 	var transport: GeminiTtsBackend.GeminiTtsTransport = speaker.get("backend").transport
 	var retries: Array[bool] = []
@@ -242,7 +418,7 @@ func test_daily_quota_log_names_the_exit() -> void:
 	http.mode = "done"
 	transport._tick()
 	assert_true(retries.has(true))
-	assert_true(str(speaker.get("last_error")).contains("quota_daily"))
+	assert_true(str(speaker.get("last_error")).begins_with("Озвучка на сегодня исчерпана, обновится в "))
 	var lines := Speaker.voice_log
 	var last := str(lines[lines.size() - 1])
 	assert_true(last.contains("exit=quota_daily"))
@@ -472,7 +648,7 @@ func test_greeting_prefetch_yields_to_the_live_line() -> void:
 	assert_eq(str(jobs[0]["voice"]), "Kore")
 	var limiter := VoiceRateLimiter.new()
 	for _index in VoiceRateLimiter.LIMIT:
-		limiter.mark(0.0)
+		limiter.mark(-58.5)
 	var transport := ScriptedGemini.new()
 	transport.scripted.append({
 		"ok": true,
@@ -1023,6 +1199,10 @@ func test_long_streaming_line_is_not_cut() -> void:
 	backend.free()
 
 
+func _quota_body(quota_id: String, quota_metric: String, retry_delay: String, message: String) -> String:
+	return '{"error":{"code":429,"message":"%s","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaMetric":"%s","quotaId":"%s","quotaValue":"10"}]},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"%s"}]}}' % [message, quota_metric, quota_id, retry_delay]
+
+
 func _voice_speaker(http: Object) -> Node:
 	var transport := GeminiTtsBackend.GeminiTtsTransport.new()
 	transport.http_factory = func() -> Object: return http
@@ -1038,6 +1218,39 @@ func _voice_speaker(http: Object) -> Node:
 	backend.add_child(transport)
 	speaker.set("enabled", true)
 	return speaker
+
+
+class _SlowPoll:
+	extends RefCounted
+
+	var polls: int = 0
+
+	func connect_to_host(_host: String, _port: int, _tls: TLSOptions = null) -> int:
+		return OK
+
+	func get_status() -> int:
+		return HTTPClient.STATUS_CONNECTING
+
+	func poll() -> void:
+		polls += 1
+		var until := Time.get_ticks_msec() + 400
+		while Time.get_ticks_msec() < until:
+			OS.delay_msec(10)
+
+	func request(_method: int, _path: String, _headers: PackedStringArray, _body: String) -> int:
+		return OK
+
+	func get_response_code() -> int:
+		return 0
+
+	func get_response_headers() -> PackedStringArray:
+		return PackedStringArray()
+
+	func read_response_body_chunk() -> PackedByteArray:
+		return PackedByteArray()
+
+	func close() -> void:
+		pass
 
 
 class _StuckHttp:

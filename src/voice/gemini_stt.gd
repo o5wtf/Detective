@@ -9,6 +9,8 @@ const DEADLINE_S := 25.0
 const NET_RETRIES := 2
 const TRANSIENT_RETRIES := 2
 const MIN_ATTEMPT_S := 3.0
+## Пауза по retryDelay не длиннее этого и не вылезает за DEADLINE_S.
+const RETRY_CAP_S := 2.0
 
 var model: String = MODEL
 var api_key: String = ""
@@ -63,9 +65,14 @@ func transcribe(wav: PackedByteArray) -> Dictionary:
 		if status == 400 and reason.to_lower().contains("thinking") and thinking != "off":
 			thinking = "LOW" if thinking == "MINIMAL" else "off"
 			continue
+		if status == 429 and GeminiTtsBackend.limit_kind(status, raw) == "quota_daily":
+			return _failure("quota_daily", _daily_message())
 		if (status == 429 or status == 503 or status == 502 or status == 504) and transient_retries < TRANSIENT_RETRIES:
+			var pause := retry_pause(raw, _left_s(deadline))
+			if pause < 0.0:
+				return _failure("timeout", UiStrings.NO_LINK)
 			transient_retries += 1
-			await _pause(_retry_delay(raw))
+			await _pause(pause)
 			continue
 		if status == 401 or status == 403:
 			return _failure("auth", "Ключ отклонён.")
@@ -184,6 +191,30 @@ static func _reason(body: String) -> String:
 	if err is not Dictionary:
 		return ""
 	return str((err as Dictionary).get("message", ""))
+
+
+static func _daily_message() -> String:
+	var until := PacificTime.next_midnight_utc(int(Time.get_unix_time_from_system()))
+	return "Распознавание на сегодня исчерпано, обновится в %s." % _clock_hm(until)
+
+
+static func _clock_hm(utc_unix: int) -> String:
+	var stamp := PacificTime.format_local(utc_unix)
+	var parts := stamp.split(" ")
+	if parts.size() >= 2:
+		return str(parts[1])
+	return stamp
+
+
+## Отрицательное значение — ждать нельзя: не укладываемся в срок хода.
+static func retry_pause(body: String, left_s: float) -> float:
+	var pause := _retry_delay(body)
+	if pause < 0.0:
+		pause = 0.0
+	pause = minf(pause, RETRY_CAP_S)
+	if left_s < pause + MIN_ATTEMPT_S:
+		return -1.0
+	return pause
 
 
 static func _retry_delay(body: String) -> float:

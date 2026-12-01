@@ -155,6 +155,18 @@ func test_retry_resends_the_same_audio() -> void:
 	talk.free()
 
 
+func test_stt_retry_wait_stays_inside_the_deadline() -> void:
+	var long_wait := '{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"40s"}]}}'
+	assert_eq(GeminiStt.retry_pause(long_wait, 20.0), GeminiStt.RETRY_CAP_S)
+	assert_true(GeminiStt.retry_pause(long_wait, 4.0) < 0.0)
+	assert_eq(GeminiStt.retry_pause("{}", 20.0), 1.0)
+	var per_day := '{"error":{"code":429,"message":"per_day mentioned in prose","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel","quotaMetric":"generativelanguage.googleapis.com/generate_requests_per_model_per_day"}]},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"500s"}]}}'
+	assert_eq(GeminiTtsBackend.limit_kind(429, per_day), "quota_daily")
+	var per_minute := '{"error":{"code":429,"message":"see per_day docs","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel","quotaMetric":"generativelanguage.googleapis.com/generate_content_paid_tier_requests"}]},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"90s"}]}}'
+	assert_eq(GeminiTtsBackend.limit_kind(429, per_minute), "rate_limited")
+	assert_true(GeminiStt._daily_message().begins_with("Распознавание на сегодня исчерпано, обновится в "))
+
+
 func test_stt_body_has_audio_and_no_key() -> void:
 	var wav := FileAccess.get_file_as_bytes(CLIP)
 	var secret := "sk-test-secret-not-in-body"

@@ -51,7 +51,7 @@ func test_selected_flash_never_walks_up_to_lite() -> void:
 	assert_true(_path(transport, 0).contains(TtsQuota.chain()[1]))
 	assert_false(_path(transport, 0).contains(TtsQuota.chain()[0]))
 	assert_eq(errors.size(), 1)
-	assert_true(errors[0].contains("quota_daily"))
+	assert_true(errors[0].begins_with("Озвучка на сегодня исчерпана"))
 	_release(backend)
 
 
@@ -66,7 +66,7 @@ func test_auto_off_uses_only_the_selected_model() -> void:
 	await backend.speak("line", "Привет.", "Kore")
 	assert_eq(transport.calls.size(), 1)
 	assert_true(_path(transport, 0).contains(TtsQuota.chain()[0]))
-	assert_true(errors[0].contains("quota_daily"))
+	assert_true(errors[0].begins_with("Озвучка на сегодня исчерпана"))
 	assert_false(TtsQuota.is_exhausted(TtsQuota.chain()[0], TtsQuota.now_unix()))
 	_release(backend)
 
