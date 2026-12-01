@@ -30,6 +30,17 @@ config/dev.cfg
 __pycache__/
 *.pyc
 
+# Логи и резервные копии
+*.log
+*.bak
+*.orig
+*~
+
+# Редакторы
+.vscode/
+.idea/
+
 # Системные файлы
 .DS_Store
 Thumbs.db
+desktop.ini
