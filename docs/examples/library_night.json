@@ -30,6 +30,34 @@
       },
       "starting_emotion": "controlled",
       "attitude_to_investigator": "Уважает форму, держится официально.",
+      "temperament": {
+        "composure": "firm",
+        "sore_topics": [
+          {
+            "id": "oleg_t_duty",
+            "text": "сомнения в том, как он несёт службу",
+            "strength": "very_strong"
+          },
+          {
+            "id": "oleg_t_age",
+            "text": "намёки, что он стар для этой работы и пора на покой",
+            "strength": "strong"
+          },
+          {
+            "id": "oleg_t_army",
+            "text": "армейское прошлое и честь мундира",
+            "strength": "strong"
+          }
+        ],
+        "exposure": "relieved",
+        "signs": {
+          "calm": "сидит прямо, отвечает по-уставному",
+          "wary": "трёт переносицу, отвечает ещё короче",
+          "wound_up": "рубит фразы, сжимает кулаки на столе",
+          "on_edge": "краснеет, повышает голос",
+          "breakdown": "срывается на крик, потом тяжело замолкает"
+        }
+      },
       "profanity": "sometimes",
       "greeting": "Здравия желаю. Я его и нашёл.",
       "relationships": [
@@ -236,6 +264,35 @@
       },
       "starting_emotion": "nervous",
       "attitude_to_investigator": "Подчёркнуто вежлива, старается понравиться.",
+      "temperament": {
+        "composure": "fragile",
+        "start": "wary",
+        "sore_topics": [
+          {
+            "id": "anna_t_money",
+            "text": "деньги, долги и болезнь матери",
+            "strength": "very_strong"
+          },
+          {
+            "id": "anna_t_gurov",
+            "text": "Гуров и его смерть",
+            "strength": "strong"
+          },
+          {
+            "id": "anna_t_career",
+            "text": "её диссертация и научная репутация",
+            "strength": "strong"
+          }
+        ],
+        "signs": {
+          "calm": "вежливо улыбается, отвечает с уточнениями",
+          "wary": "теребит рукав, избегает взгляда",
+          "wound_up": "говорит всё быстрее, поправляет очки",
+          "on_edge": "голос дрожит, путается в словах",
+          "breakdown": "плачет, говорит обрывками"
+        },
+        "quiet_breakdown": "иногда вместо слёз замолкает и смотрит в стол"
+      },
       "profanity": "never",
       "greeting": "Здравствуйте. Это ужасно… Чем я могу помочь?",
       "relationships": [
