@@ -90,7 +90,12 @@ func _ready() -> void:
 	_sync_send()
 	resized.connect(_apply_layout)
 	call_deferred("_apply_layout")
+	call_deferred("_warm_links")
 	_field.call_deferred("grab_focus")
+
+
+func _warm_links() -> void:
+	await HttpSession.warm_pool(self, HttpSession.WARM_POOL)
 
 
 func _process(_delta: float) -> void:
@@ -609,7 +614,7 @@ func _add_entry(entry: Dictionary) -> void:
 	if kind == "player":
 		_bubble(text, true, "")
 	elif kind == "reply":
-		_bubble(text, false, str(entry.get("remark", "")))
+		_bubble(text, false, ReplyCheck.shown_remark(str(entry.get("remark", ""))))
 	else:
 		var note := _wrap(text)
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

@@ -36,7 +36,7 @@ static func soften(data: Dictionary, allowed: Array, previous: String) -> Dictio
 	else:
 		copy["tactic"] = tactic
 		copy["impact"] = impact
-	copy["remark"] = _remark(str(copy.get("remark", "")))
+	copy["remark"] = shown_remark(str(copy.get("remark", "")))
 	copy["reply"] = str(copy.get("reply", "")).strip_edges()
 	copy["voiced"] = _labels(copy.get("voiced"))
 	copy["gives_evidence"] = _labels(copy.get("gives_evidence"))
@@ -102,6 +102,34 @@ static func repeats(reply: String, earlier: PackedStringArray) -> bool:
 	return false
 
 
+static func remark_repeats(remark: String, earlier: PackedStringArray) -> bool:
+	var current := shown_remark(remark)
+	if current == "":
+		return false
+	for line in earlier:
+		if shown_remark(line) == current:
+			return true
+	return false
+
+
+## На экране ремарка всегда со строчной и без точки в конце.
+static func shown_remark(text: String) -> String:
+	var words := text.strip_edges().split(" ", false)
+	var head: PackedStringArray = []
+	var limit := mini(words.size(), 10)
+	for index in limit:
+		head.append(str(words[index]))
+	var joined := " ".join(head).strip_edges()
+	if joined == "":
+		return ""
+	var first := joined.substr(0, 1)
+	if _letter(first):
+		joined = first.to_lower() + joined.substr(1)
+	while joined.ends_with(".") or joined.ends_with("。"):
+		joined = joined.substr(0, joined.length() - 1).strip_edges()
+	return joined
+
+
 static func _parse(text: String) -> Dictionary:
 	var trimmed := text.strip_edges()
 	if trimmed.begins_with("```"):
@@ -130,16 +158,6 @@ static func _impact(value: Variant) -> Variant:
 	if number < -3 or number > 3:
 		return null
 	return number
-
-
-static func _remark(text: String) -> String:
-	var words := text.strip_edges().split(" ", false)
-	if words.size() <= 10:
-		return " ".join(words)
-	var head: PackedStringArray = []
-	for index in 10:
-		head.append(str(words[index]))
-	return " ".join(head)
 
 
 static func _labels(value: Variant) -> Array:

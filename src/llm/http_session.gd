@@ -6,6 +6,8 @@ extends RefCounted
 
 const HOST := "generativelanguage.googleapis.com"
 const IDLE_REUSE_S := 45.0
+## Актёр, судья, озвучка и одно запасное (ARCHITECTURE §5.2).
+const WARM_POOL := 4
 
 static var last_reused: bool = false
 static var maker: Callable = Callable()
@@ -67,38 +69,33 @@ static func checkin(host: String, client: Object, alive: bool) -> void:
 
 
 static func prewarm(node: Node) -> void:
-	if DisplayServer.get_name() == "headless":
-		return
-	var slot := checkout(HOST)
-	var http: Object = slot.client
-	if _status(http) == HTTPClient.STATUS_CONNECTED:
-		checkin(HOST, http, true)
-		return
-	var err := int(http.call("connect_to_host", HOST, 443, TLSOptions.client()))
-	if err != OK:
-		checkin(HOST, http, false)
-		return
-	var deadline := Time.get_ticks_msec() + 4000
-	while _status(http) == HTTPClient.STATUS_CONNECTING or _status(http) == HTTPClient.STATUS_RESOLVING:
-		if Time.get_ticks_msec() >= deadline:
-			checkin(HOST, http, false)
-			return
-		http.call("poll")
-		if node != null and node.is_inside_tree():
-			await node.get_tree().process_frame
-		else:
-			break
-	checkin(HOST, http, _status(http) == HTTPClient.STATUS_CONNECTED)
+	await warm_pool(node, 1)
 
 
-static func exchange(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String = "") -> Dictionary:
-	var first := await _exchange_once(node, url, headers, body, timeout_s, byte_mark)
+static func warm_pool(node: Node, count: int = WARM_POOL) -> void:
+	if DisplayServer.get_name() == "headless" and not maker.is_valid():
+		return
+	var held: Array = []
+	for _index in maxi(count, 0):
+		var slot := checkout(HOST)
+		var http: Object = slot.client
+		var alive := _status(http) == HTTPClient.STATUS_CONNECTED
+		if not alive:
+			alive = await _connect(node, http, _now_ms() + 4000)
+		held.append({"client": http, "ok": alive})
+	for item in held:
+		if item is Dictionary:
+			checkin(HOST, (item as Dictionary).get("client"), bool((item as Dictionary).get("ok", false)))
+
+
+static func exchange(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String = "", on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
+	var first := await _exchange_once(node, url, headers, body, timeout_s, byte_mark, on_chunk, stop)
 	if bool(first.get("reused", false)) and str(first.get("error", "")) == "offline" and int(first.get("status", 0)) == 0:
-		return await _exchange_once(node, url, headers, body, timeout_s, byte_mark)
+		return await _exchange_once(node, url, headers, body, timeout_s, byte_mark, on_chunk, stop)
 	return first
 
 
-static func _exchange_once(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String) -> Dictionary:
+static func _exchange_once(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String, on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
 	var parts := split_url(url)
 	var host := str(parts.get("host", ""))
 	var slot := checkout(host)
@@ -114,23 +111,32 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 		if err != OK:
 			checkin(host, http, false)
 			return _fail("offline", reused)
-		while _status(http) == HTTPClient.STATUS_CONNECTING or _status(http) == HTTPClient.STATUS_RESOLVING:
-			if _now_ms() >= deadline:
-				checkin(host, http, false)
-				return _fail("timeout", reused)
-			http.call("poll")
-			if node != null and node.is_inside_tree():
-				await node.get_tree().process_frame
-			else:
-				break
-		if _status(http) != HTTPClient.STATUS_CONNECTED:
+	while _status(http) == HTTPClient.STATUS_CONNECTING or _status(http) == HTTPClient.STATUS_RESOLVING:
+		if _halted(stop):
 			checkin(host, http, false)
-			return _fail("offline", reused)
+			return _fail("cancelled", reused)
+		if _now_ms() >= deadline:
+			checkin(host, http, false)
+			return _fail("timeout", reused)
+		http.call("poll")
+		if node != null and node.is_inside_tree():
+			await node.get_tree().process_frame
+		else:
+			break
+	if _status(http) != HTTPClient.STATUS_CONNECTED:
+		checkin(host, http, false)
+		return _fail("offline", reused)
+	if _halted(stop):
+		checkin(host, http, false)
+		return _fail("cancelled", reused)
 	var request_err := int(http.call("request", HTTPClient.METHOD_POST, str(parts.get("path", "/")), headers, body))
 	if request_err != OK or _dropped(http):
 		checkin(host, http, false)
 		return _fail("offline", reused)
 	while _status(http) == HTTPClient.STATUS_REQUESTING:
+		if _halted(stop):
+			checkin(host, http, false)
+			return _fail("cancelled", reused)
 		if _now_ms() >= deadline:
 			checkin(host, http, false)
 			return _fail("timeout", reused)
@@ -146,6 +152,9 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 	var buf := PackedByteArray()
 	var marked := false
 	while _status(http) == HTTPClient.STATUS_BODY:
+		if _halted(stop):
+			checkin(host, http, false)
+			return _stopped(buf, reused)
 		if _now_ms() >= deadline:
 			checkin(host, http, false)
 			return _fail("timeout", reused)
@@ -163,6 +172,8 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 			TurnTiming.mark(byte_mark)
 			marked = true
 		buf.append_array(chunk)
+		if on_chunk.is_valid():
+			on_chunk.call(chunk)
 	var alive := _status(http) == HTTPClient.STATUS_CONNECTED
 	checkin(host, http, alive)
 	return {
@@ -188,6 +199,38 @@ static func split_url(url: String) -> Dictionary:
 		host = hostport.substr(0, colon)
 		port = int(hostport.substr(colon + 1))
 	return {"host": host, "port": port, "tls": tls, "path": path}
+
+
+static func _connect(node: Node, http: Object, deadline: int) -> bool:
+	if http == null or not http.has_method("connect_to_host"):
+		return false
+	var err := int(http.call("connect_to_host", HOST, 443, TLSOptions.client()))
+	if err != OK:
+		return false
+	while _status(http) == HTTPClient.STATUS_CONNECTING or _status(http) == HTTPClient.STATUS_RESOLVING:
+		if _now_ms() >= deadline:
+			return false
+		http.call("poll")
+		if node != null and node.is_inside_tree():
+			await node.get_tree().process_frame
+		else:
+			break
+	return _status(http) == HTTPClient.STATUS_CONNECTED
+
+
+static func _halted(stop: Dictionary) -> bool:
+	return bool(stop.get("stop", false))
+
+
+static func _stopped(buf: PackedByteArray, reused: bool) -> Dictionary:
+	return {
+		"ok": false,
+		"status": 0,
+		"body": buf.get_string_from_utf8(),
+		"headers": {},
+		"error": "cancelled",
+		"reused": reused,
+	}
 
 
 static func _now_ms() -> int:

@@ -121,6 +121,15 @@ static func canonical_stt(_backend: String) -> String:
 	return "gemini"
 
 
+static func actor_streams() -> bool:
+	var file := ConfigFile.new()
+	if file.load(PATH) != OK:
+		return true
+	if not file.has_section_key("llm", "actor_stream"):
+		return true
+	return bool(file.get_value("llm", "actor_stream"))
+
+
 static func last_case_id() -> String:
 	var file := ConfigFile.new()
 	if file.load(PATH) != OK:

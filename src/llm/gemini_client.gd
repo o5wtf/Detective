@@ -69,6 +69,12 @@ func generate(request: Dictionary) -> Dictionary:
 	return result
 
 
+func generate_stream(request: Dictionary) -> Dictionary:
+	var copy := request.duplicate()
+	copy["stream"] = true
+	return await generate(copy)
+
+
 func _generate_body(request: Dictionary) -> Dictionary:
 	if api_key.strip_edges() == "":
 		return _failure("auth", "Не задан ключ API. Укажите его в настройках или в переменной GEMINI_API_KEY.")
@@ -92,9 +98,17 @@ func _generate_body(request: Dictionary) -> Dictionary:
 		if _past_deadline(deadline, probe):
 			return _with_meta(_failure("timeout", "Модель «%s» не ответила за %d с." % [model, int(turn_deadline_ms / 1000.0)]), model, started)
 		var call_started := Time.get_ticks_msec()
+		if bool(request.get("stream", false)):
+			var reset: Variant = request.get("on_reset")
+			if reset is Callable and (reset as Callable).is_valid():
+				(reset as Callable).call()
+			request["assembler"] = ReplyStream.new()
 		var outcome: Dictionary = await _post(model, request, schema_field, thinking_sent, raise_tokens)
 		var response_ms := Time.get_ticks_msec() - call_started
 		var total_ms := Time.get_ticks_msec() - started
+		var streamed := _stream_result(request, outcome, model, call_started, thinking_sent, response_ms, total_ms)
+		if not streamed.is_empty():
+			return streamed
 		var transport_error := str(outcome.get("error", ""))
 		if transport_error == "offline" or transport_error == "timeout":
 			_emit_request(model, thinking_sent, 0, response_ms, total_ms, "", transport_error)
@@ -229,17 +243,90 @@ func _mentions_thinking(reason: String) -> bool:
 
 
 func _post(model: String, request: Dictionary, schema_field: String, thinking_sent: String, raise_tokens: bool) -> Dictionary:
-	var url := "%s/%s:generateContent" % [base_url.trim_suffix("/"), model]
+	var streaming := bool(request.get("stream", false)) and _transport.has_method("stream_request")
+	var action := "streamGenerateContent?alt=sse" if streaming else "generateContent"
+	var url := "%s/%s:%s" % [base_url.trim_suffix("/"), model, action]
 	var headers := {
 		"Content-Type": "application/json",
 		"x-goog-api-key": api_key,
 	}
 	var payload := JSON.stringify(_body(request, schema_field, thinking_sent, raise_tokens))
 	var mark := "dialogue_first_byte" if str(request.get("model_role", "")) == "dialogue" else ""
-	var pending: Variant = _transport.call("request", url, headers, payload, _timeout_for(request), mark)
-	if pending is Dictionary:
-		return pending
-	return await pending
+	var pending: Variant
+	var assembler: ReplyStream = request.get("assembler") as ReplyStream
+	if streaming:
+		var stop: Dictionary = request.get("stop", {}) if request.get("stop") is Dictionary else {}
+		var on_chunk := func(chunk: PackedByteArray) -> void:
+			if assembler == null:
+				return
+			_emit_delta(request, assembler.push_bytes(chunk))
+		pending = _transport.call("stream_request", url, headers, payload, _timeout_for(request), on_chunk, stop)
+	else:
+		pending = _transport.call("request", url, headers, payload, _timeout_for(request), mark)
+	var outcome: Dictionary = pending if pending is Dictionary else await pending
+	if streaming and assembler != null:
+		_emit_delta(request, assembler.finish())
+	return outcome
+
+
+func _emit_delta(request: Dictionary, delta: String) -> void:
+	if delta == "":
+		return
+	var callback: Variant = request.get("on_delta")
+	if callback is Callable and (callback as Callable).is_valid():
+		(callback as Callable).call(delta)
+
+
+func _stream_result(request: Dictionary, outcome: Dictionary, model: String, call_started: int, thinking_sent: String, response_ms: int, total_ms: int) -> Dictionary:
+	if not bool(request.get("stream", false)):
+		return {}
+	var assembler: ReplyStream = request.get("assembler") as ReplyStream
+	if assembler == null:
+		return {}
+	var transport_error := str(outcome.get("error", ""))
+	var status := int(outcome.get("status", 0))
+	if assembler.closed("reply") and transport_error != "":
+		_emit_stream(model, thinking_sent, status, response_ms, total_ms, assembler, "tail")
+		return _with_meta(_stream_success(assembler, true), model, call_started)
+	if status != 200:
+		return {}
+	if assembler.blocked or _unsafe_finish(assembler.finish_reason):
+		_emit_stream(model, thinking_sent, status, response_ms, total_ms, assembler, "blocked")
+		return _with_meta(_failure("blocked", "Ответ заблокирован фильтром."), model, call_started)
+	if assembler.closed("reply"):
+		var lost := not assembler.complete() or assembler.broken()
+		_emit_stream(model, thinking_sent, status, response_ms, total_ms, assembler, "tail" if lost else "none")
+		return _with_meta(_stream_success(assembler, lost), model, call_started)
+	_emit_stream(model, thinking_sent, status, response_ms, total_ms, assembler, "bad_response")
+	var failed := _failure("truncated" if assembler.finish_reason == "MAX_TOKENS" else "bad_response", "Поток ответа оборвался до реплики.")
+	failed["finish"] = assembler.finish_reason
+	return _with_meta(failed, model, call_started)
+
+
+func _stream_success(assembler: ReplyStream, lost: bool) -> Dictionary:
+	var data := _normalize_reply(assembler.fields())
+	return {
+		"ok": true,
+		"json": data,
+		"raw_text": _redact(assembler.model_text()),
+		"error": "",
+		"retry_after_s": 0.0,
+		"message": "",
+		"finish": assembler.finish_reason,
+		"tail_lost": lost,
+	}
+
+
+func _emit_stream(model: String, thinking_sent: String, status: int, response_ms: int, total_ms: int, assembler: ReplyStream, retry: String) -> void:
+	var synthetic := JSON.stringify({
+		"usageMetadata": assembler.usage,
+		"candidates": [{"finishReason": assembler.finish_reason}],
+	})
+	_emit_request(model, thinking_sent, status, response_ms, total_ms, synthetic, retry)
+
+
+func _unsafe_finish(finish: String) -> bool:
+	return finish == "SAFETY" or finish == "PROHIBITED_CONTENT" or finish == "BLOCKLIST"
 
 
 func _timeout_for(request: Dictionary) -> float:
@@ -562,7 +649,17 @@ class Transport:
 	extends Node
 
 	func request(url: String, headers: Dictionary, body: String, timeout_s: float, byte_mark: String = "") -> Dictionary:
+		var lines := _header_lines(headers)
+		return await HttpSession.exchange(self, url, lines, body, timeout_s, byte_mark)
+
+
+	func stream_request(url: String, headers: Dictionary, body: String, timeout_s: float, on_chunk: Callable, stop: Dictionary) -> Dictionary:
+		var lines := _header_lines(headers)
+		return await HttpSession.exchange(self, url, lines, body, timeout_s, "", on_chunk, stop)
+
+
+	func _header_lines(headers: Dictionary) -> PackedStringArray:
 		var lines: PackedStringArray = PackedStringArray()
 		for key in headers:
 			lines.append("%s: %s" % [str(key), str(headers[key])])
-		return await HttpSession.exchange(self, url, lines, body, timeout_s, byte_mark)
+		return lines

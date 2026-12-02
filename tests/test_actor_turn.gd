@@ -370,7 +370,110 @@ func _subsets(ids: Array) -> Array:
 	return sets
 
 
+func test_stream_keeps_the_reply_when_the_tail_is_lost() -> void:
+	_begin()
+	SettingsStore.save_value("llm", "actor_stream", true)
+	var rules := RulesEngine.load_path(PATH)
+	var case_data := _case()
+	var state := rules.fresh_state()
+	var turn := rules.apply(state, "malone", {})
+	var chunk := "{\"tactic\":\"question\",\"impact\":0,\"emotion\":\"neutral\",\"reply\":\"Я стоял у стойки и молчал.\""
+	var client := StreamClient.new()
+	client.chunks = PackedStringArray([chunk])
+	var session := TurnSession.new()
+	session.instant = true
+	var shown: Array = []
+	session.on_reply = func(data: Dictionary) -> void:
+		shown.append(str(data.get("reply", "")))
+	var result: Dictionary = await session.play(client, rules, case_data, state, "malone", {}, "Где ты был?", turn)
+	assert_true(result.get("ok"))
+	assert_true(result.get("tail_lost"))
+	assert_eq(shown.size(), 1)
+	assert_true(str(shown[0]).contains("стойки"))
+	assert_true(str(result.get("reply", "")).contains("стойки"))
+	assert_eq(client.calls.size(), 1)
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "developer", false)
+	LLMConfig.invalidate_cache()
+	LLM.reload_client()
+	assert_true(Game.start_case(PATH))
+	var live := StreamClient.new()
+	live.chunks = PackedStringArray([chunk])
+	var parked := LLM.client
+	LLM.client = live
+	var screen := await _open()
+	var field := screen.find_child("QuestionField", true, false) as TextEdit
+	field.text = "Где ты был?"
+	assert_true(screen._submit())
+	var reply := ""
+	var tail := false
+	for entry in Game.log_lines("malone"):
+		if entry is Dictionary and str((entry as Dictionary).get("kind", "")) == "reply":
+			reply = str((entry as Dictionary).get("text", ""))
+		if entry is Dictionary and str((entry as Dictionary).get("text", "")) == UiStrings.TAIL_LOST:
+			tail = true
+	assert_true(reply.contains("стойки"))
+	assert_true(tail)
+	assert_false(Game.is_busy)
+	screen.free()
+	LLM.client = parked
+	client.free()
+	live.free()
+	_end()
+
+
+func test_repeated_remark_is_asked_once() -> void:
+	_begin()
+	var rules := RulesEngine.load_path(PATH)
+	var case_data := _case()
+	var state := rules.fresh_state()
+	rules.append_log(state, "malone", {"kind": "reply", "text": "Я был внизу.", "remark": "Трёт затылок."})
+	var turn := rules.apply(state, "malone", {})
+	var client := MockLLMClient.new()
+	client.enqueue(_reply_with("Я стоял у стойки и молчал.", "Трёт затылок."))
+	client.enqueue(_reply_with("Бармен я, и всё тут.", "вертит спичку"))
+	var session := TurnSession.new()
+	session.instant = true
+	var result: Dictionary = await session.play(client, rules, case_data, state, "malone", {}, "Где ты был?", turn)
+	assert_true(result.get("ok"))
+	assert_eq(client.calls.size(), 2)
+	assert_true(str(client.calls[1].get("system", "")).contains("Эта ремарка повторяет"))
+	assert_eq(str(result.get("remark", "")), "вертит спичку")
+	client.free()
+	_end()
+
+
+func test_remarks_and_life_talk_stay_outside_the_stable_prefix() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var case_data := _case()
+	var state := rules.fresh_state()
+	rules.append_log(state, "agnes", {"kind": "reply", "text": "Я вяжу.", "remark": "Перебирает спицы."})
+	var about := ActorPrompt.build(case_data, rules, state, "agnes", "Где ты была в антракте?", [], [])
+	var life := ActorPrompt.build(case_data, rules, state, "agnes", "Откуда ты родом?", [], [])
+	assert_eq(about.get("stable"), life.get("stable"))
+	var stable := str(about.get("stable", ""))
+	assert_false(stable.contains("Перебирает спицы"))
+	assert_false(stable.contains("Похоже, вопрос не о вечере"))
+	assert_true(str(about.get("system", "")).contains("Перебирает спицы"))
+	assert_false(str(about.get("system", "")).contains("Похоже, вопрос не о вечере"))
+	assert_true(str(life.get("system", "")).contains("Похоже, вопрос не о вечере"))
+	assert_false(str(life.get("stable", "")).contains("Похоже, вопрос не о вечере"))
+	TurnSession.remember(state, "agnes", "player", "Расскажи про канарейку")
+	TurnSession.remember(state, "agnes", "player", "А про бокс?")
+	var third := ActorPrompt.build(case_data, rules, state, "agnes", "Какой город родной?", [], [])
+	assert_true(str(third.get("system", "")).contains("несколько реплик подряд"))
+	assert_eq(third.get("stable"), about.get("stable"))
+	assert_eq(ReplyCheck.shown_remark("Трёт шрамы."), "трёт шрамы")
+	assert_eq(ReplyCheck.shown_remark("медленно выпускает дым"), "медленно выпускает дым")
+	assert_true(ReplyCheck.remark_repeats("Трёт шрамы.", PackedStringArray(["трёт шрамы"])))
+	assert_false(ReplyCheck.remark_repeats("", PackedStringArray(["трёт шрамы"])))
+
+
 func _reply(text: String) -> Dictionary:
+	return _reply_with(text, "")
+
+
+func _reply_with(text: String, remark: String) -> Dictionary:
 	return {
 		"ok": true,
 		"json": {
@@ -378,7 +481,7 @@ func _reply(text: String) -> Dictionary:
 			"impact": 0,
 			"emotion": "angry",
 			"reply": text,
-			"remark": "",
+			"remark": remark,
 			"voiced": [],
 			"gives_evidence": [],
 		},
@@ -448,3 +551,23 @@ func _end() -> void:
 class HungrySession extends TurnSession:
 	func _network_retries() -> int:
 		return 30
+
+
+class StreamClient extends LLMClient:
+	var chunks: PackedStringArray = PackedStringArray()
+	var calls: Array = []
+
+	func generate_stream(request: Dictionary) -> Dictionary:
+		calls.append({"system": str(request.get("system", ""))})
+		var reset: Variant = request.get("on_reset")
+		if reset is Callable and (reset as Callable).is_valid():
+			(reset as Callable).call()
+		var piece := ""
+		if calls.size() <= chunks.size():
+			piece = chunks[calls.size() - 1]
+		var callback: Variant = request.get("on_delta")
+		if piece != "" and callback is Callable and (callback as Callable).is_valid():
+			var mid := maxi(1, int(piece.length() / 2))
+			(callback as Callable).call(piece.substr(0, mid))
+			(callback as Callable).call(piece.substr(mid))
+		return {"ok": true, "json": {}, "raw_text": "", "error": ""}

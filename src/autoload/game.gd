@@ -241,10 +241,14 @@ func cancel_turn() -> void:
 	if not is_busy:
 		return
 	_turn_token += 1
+	var published := _session != null and _session.published
 	if _session != null:
-		_session.cancelled = true
-	var restore := str(pending.get("restore", ""))
-	pending = {"restore": restore} if restore != "" else {}
+		_session.halt()
+	if published:
+		pending = {}
+	else:
+		var restore := str(pending.get("restore", ""))
+		pending = {"restore": restore} if restore != "" else {}
 	is_busy = false
 	_session = null
 	turn_settled.emit()
@@ -403,11 +407,30 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 	var draft: Dictionary = turn.get("state")
 	TurnSession.note_memory(draft, id, action, turn)
 	var data: Dictionary = case_data if case_data is Dictionary else {}
+	var box := {"logged": false}
+	_session.on_reply = func(partial: Dictionary) -> void:
+		if box["logged"] or token != _turn_token:
+			return
+		_write_turn(draft, id, trimmed, turn, partial)
+		box["logged"] = true
+		pending["typing"] = false
+		_party = draft
+		state = _party
+		turn_settled.emit()
 	var result: Dictionary = await _session.play(LLM.client, _rules, data, draft, id, action, trimmed, turn)
 	if token != _turn_token:
+		if box["logged"]:
+			save_now()
 		return
 	_session = null
 	if not result.get("ok", false):
+		if box["logged"]:
+			is_busy = false
+			pending = {}
+			state = _party
+			save_now()
+			turn_settled.emit()
+			return
 		if result.get("cancelled", false):
 			is_busy = false
 			pending = {}
@@ -423,6 +446,21 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		is_busy = false
 		turn_settled.emit()
 		return
+	if box["logged"]:
+		_patch_reply(draft, id, result)
+	else:
+		_write_turn(draft, id, trimmed, turn, result)
+		if bool(result.get("tail_lost", false)):
+			_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
+	_party = draft
+	is_busy = false
+	pending = {}
+	state = _party
+	save_now()
+	turn_settled.emit()
+
+
+func _write_turn(draft: Dictionary, id: String, trimmed: String, turn: Dictionary, result: Dictionary) -> void:
 	_clear_notebook_badges()
 	if trimmed != "":
 		_rules.append_log(draft, id, {"kind": "player", "text": trimmed})
@@ -431,17 +469,31 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		if row is Dictionary:
 			_rules.append_log(draft, id, row)
 	var reply := str(result.get("reply", "")).strip_edges()
-	var remark := str(result.get("remark", "")).strip_edges()
+	var remark := ReplyCheck.shown_remark(str(result.get("remark", "")))
 	if reply != "":
 		_rules.append_log(draft, id, {"kind": "reply", "text": reply, "remark": remark})
 		TurnSession.remember(draft, id, "character", reply)
 	TurnSession.commit_shown(draft, id, str(result.get("emotion", "")))
-	_party = draft
-	is_busy = false
-	pending = {}
-	state = _party
-	save_now()
-	turn_settled.emit()
+
+
+func _patch_reply(draft: Dictionary, id: String, result: Dictionary) -> void:
+	var remark := ReplyCheck.shown_remark(str(result.get("remark", "")))
+	var characters: Dictionary = draft.get("characters", {}) if draft.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(id, {}) if characters.get(id) is Dictionary else {}
+	var log: Array = card.get("log", []) if card.get("log") is Array else []
+	for index in range(log.size() - 1, -1, -1):
+		var entry: Variant = log[index]
+		if entry is Dictionary and str((entry as Dictionary).get("kind", "")) == "reply":
+			(entry as Dictionary)["remark"] = remark
+			break
+	card["log"] = log
+	characters[id] = card
+	draft["characters"] = characters
+	var emotion := str(result.get("emotion", ""))
+	if emotion != "":
+		TurnSession.commit_shown(draft, id, emotion)
+	if bool(result.get("tail_lost", false)):
+		_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
 
 
 func evidence_audience(evidence_id: String) -> Array:
