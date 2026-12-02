@@ -5,6 +5,7 @@ var _place := "menu"
 var _exit: Control
 var _scale_factor := -1.0
 var _case_path := ""
+var _return_to_case := false
 
 
 func _ready() -> void:
@@ -30,13 +31,21 @@ func handle_back() -> void:
 	if _screen != null and _screen.has_method("consume_back") and _screen.consume_back():
 		return
 	match _place:
-		"settings", "service", "cases", "finale":
+		"settings":
+			if _return_to_case:
+				_show_investigation()
+			else:
+				show_menu()
+		"service", "cases", "finale":
 			show_menu()
 		"briefing":
-			show_cases()
+			if _return_to_case:
+				_show_investigation()
+			else:
+				show_cases()
 		"investigation":
-			Game.save_if_dirty()
-			show_menu()
+			if _screen != null and _screen.has_method("open_menu"):
+				_screen.open_menu()
 		"damaged":
 			show_menu()
 		_:
@@ -63,6 +72,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func show_menu() -> void:
 	if _place == "investigation":
 		Game.save_if_dirty()
+	_return_to_case = false
 	_place = "menu"
 	var screen := preload("res://ui/screens/main_menu.tscn").instantiate()
 	_swap(screen)
@@ -86,13 +96,21 @@ func show_cases() -> void:
 	_swap(screen)
 
 
-func show_briefing(path: String) -> void:
+func show_briefing(path: String, from_case: bool = false) -> void:
+	if _place == "investigation":
+		Game.save_if_dirty()
 	_case_path = path
+	_return_to_case = from_case
 	_place = "briefing"
 	var screen := preload("res://ui/screens/briefing.tscn").instantiate()
 	screen.case_path = path
-	screen.back_pressed.connect(show_cases)
-	screen.start_pressed.connect(_start_case)
+	screen.from_case = from_case
+	if from_case:
+		screen.back_pressed.connect(_show_investigation)
+		screen.return_pressed.connect(_show_investigation)
+	else:
+		screen.back_pressed.connect(show_cases)
+		screen.start_pressed.connect(_start_case)
 	_swap(screen)
 
 
@@ -117,14 +135,14 @@ func show_damaged(path: String, reason: String, slot: int = 0) -> void:
 	screen.restarted.connect(func() -> void: show_briefing(path))
 	screen.force_pressed.connect(func() -> void:
 		if Game.force_load(path, slot):
-			_show_stub()
+			_show_investigation()
 	)
 	_swap(screen)
 
 
 func _start_case() -> void:
 	if Game.start_case(_case_path):
-		_show_stub()
+		_show_investigation()
 
 
 func _continue_last() -> void:
@@ -136,24 +154,38 @@ func _continue_last() -> void:
 
 
 func _continue_path(path: String) -> void:
+	_case_path = path
 	var opened := Game.open_case(path)
 	if opened.get("ok"):
-		_show_stub()
+		_show_investigation()
 		return
 	show_damaged(path, str(opened.get("reason", "corrupt")))
 
 
-func _show_stub() -> void:
+func _show_investigation() -> void:
 	_place = "investigation"
-	var screen := preload("res://ui/screens/investigation_stub.tscn").instantiate()
+	_return_to_case = false
+	var screen := preload("res://ui/screens/investigation.tscn").instantiate()
 	screen.menu_pressed.connect(show_menu)
+	screen.briefing_pressed.connect(func() -> void: show_briefing(_case_path, true))
+	screen.settings_pressed.connect(func() -> void: _open_settings(true))
 	_swap(screen)
 
 
 func show_settings() -> void:
+	_open_settings(false)
+
+
+func _open_settings(from_case: bool) -> void:
+	if _place == "investigation":
+		Game.save_if_dirty()
+	_return_to_case = from_case
 	_place = "settings"
 	var screen := preload("res://ui/screens/settings.tscn").instantiate()
-	screen.back_pressed.connect(show_menu)
+	if from_case:
+		screen.back_pressed.connect(_show_investigation)
+	else:
+		screen.back_pressed.connect(show_menu)
 	screen.saved.connect(_apply_theme)
 	_swap(screen)
 

@@ -73,9 +73,15 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-godot-4.7.2-
 
+      - name: Номер сборки
+        run: python3 tools/write_build_info.py "$GITHUB_RUN_NUMBER" "$GITHUB_SHA"
+
       - name: Тесты
         run: |
           set -euo pipefail
+          # build_info.cfg уже записан: all_resources кладёт в APK только ресурсы
+          # и include_filter, а cfg — не ресурс. До импорта, чтобы файл был на диске
+          # к первому скану проекта.
           godot --headless --path . --import
           godot --headless --path . -s res://tests/run_tests.gd
 
@@ -137,9 +143,6 @@ jobs:
           echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=${alias}" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=${keystore}" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=${alias}" >> "$GITHUB_ENV"
-
-      - name: Номер сборки
-        run: python3 tools/write_build_info.py "$GITHUB_RUN_NUMBER" "$GITHUB_SHA"
 
       - name: Экспорт
         run: |

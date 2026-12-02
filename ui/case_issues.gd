@@ -60,6 +60,7 @@ func _ready() -> void:
 	_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rows.add_theme_constant_override("separation", 8)
 	scroll.add_child(_rows)
+	UiWidgets.follow_width(scroll, _rows)
 	var close := UiWidgets.button(UiStrings.CLOSE, "CloseButton")
 	close.pressed.connect(hide_issues)
 	box.add_child(close)

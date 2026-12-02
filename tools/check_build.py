@@ -69,6 +69,12 @@ def check_paths(label: str, paths: list[str], blobs: list[bytes]) -> None:
         if forbidden(packed):
             fail(f"в сборку попал запрещённый путь: {packed}")
     normalized = [packed.replace("\\", "/") for packed in paths]
+    if not any(packed.endswith("build_info.cfg") for packed in normalized):
+        fail(
+            f"{label}: в пакете нет build_info.cfg. "
+            "Godot кладёт в APK ресурсы и include_filter; cfg сам по себе не ресурс, "
+            "поэтому без фильтра номер сборки остаётся «— · локально»."
+        )
     cases = [packed for packed in normalized if "cases/" in packed and packed.endswith(".json")]
     if not cases:
         sample = [packed for packed in normalized if "json" in packed.lower() or "case" in packed.lower()][:8]

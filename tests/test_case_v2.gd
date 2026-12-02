@@ -253,6 +253,87 @@ func _collect_named(node: Node, prefix: String, found: Array) -> void:
 		_collect_named(child, prefix, found)
 
 
+func test_case_title_keeps_a_sane_width() -> void:
+	_wipe_case()
+	var tree := Engine.get_main_loop() as SceneTree
+	var root := tree.root
+	root.size = Vector2i(1280, 800)
+	var picker: Node = load("res://ui/screens/case_picker.tscn").instantiate()
+	root.add_child(picker)
+	await tree.process_frame
+	await tree.process_frame
+	var card := picker.find_child("Case_blue_siren", true, false) as Control
+	var title := card.find_child("CaseTitle", true, false) as Label
+	var status := card.find_child("StatusLabel", true, false) as Label
+	assert_true(title.size.x >= 200.0, "ширина названия %s" % title.size.x)
+	assert_true(title.size.y < 80.0, "высота названия %s" % title.size.y)
+	assert_eq(status.text, "не начато")
+	assert_true(status.size.x >= 40.0, "ширина статуса %s" % status.size.x)
+	assert_true(status.global_position.x > title.global_position.x)
+	assert_true(_inside(title, card), "название вне карточки")
+	assert_true(_inside(status, card), "статус вне карточки")
+	var heading := picker.find_child("TitleLabel", true, false) as Label
+	_assert_title(heading, "выбор дела")
+	picker.free()
+	await _screen_title("res://ui/screens/briefing.tscn", "CaseTitle", "брифинг")
+	var briefing: Node = load("res://ui/screens/briefing.tscn").instantiate()
+	root.add_child(briefing)
+	await tree.process_frame
+	await tree.process_frame
+	var body := briefing.find_child("BriefingText", true, false) as Label
+	assert_true(body.size.x >= 200.0, "текст брифинга %s" % body.size.x)
+	briefing.free()
+	var finale: Node = load("res://ui/screens/finale.tscn").instantiate()
+	finale.set("case_path", "res://cases/blue_siren.json")
+	root.add_child(finale)
+	await tree.process_frame
+	await tree.process_frame
+	_assert_title(finale.find_child("TitleLabel", true, false) as Label, "финал")
+	var ending := finale.find_child("FinalText", true, false) as Label
+	assert_true(ending.size.x >= 200.0, "текст финала %s" % ending.size.x)
+	finale.free()
+	var damaged: Node = load("res://ui/screens/damaged_save.tscn").instantiate()
+	damaged.set("reason", "corrupt")
+	root.add_child(damaged)
+	await tree.process_frame
+	await tree.process_frame
+	_assert_title(damaged.find_child("TitleLabel", true, false) as Label, "битое сохранение")
+	var reason := damaged.find_child("ReasonLabel", true, false) as Label
+	assert_true(reason.size.x >= 200.0, "причина %s" % reason.size.x)
+	assert_true(reason.size.y < 160.0, "причина столбиком %s" % reason.size.y)
+	damaged.free()
+	await _screen_title("res://ui/screens/settings.tscn", "TitleLabel", "настройки")
+	await _screen_title("res://ui/screens/service.tscn", "TitleLabel", "служебное")
+	_wipe_case()
+
+
+func _screen_title(path: String, node_name: String, where: String) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var screen: Node = load(path).instantiate()
+	tree.root.add_child(screen)
+	await tree.process_frame
+	await tree.process_frame
+	_assert_title(screen.find_child(node_name, true, false) as Label, where)
+	screen.free()
+
+
+func _assert_title(label: Label, where: String) -> void:
+	assert_true(label != null, where)
+	assert_true(label.size.x >= 120.0, "%s ширина %s" % [where, label.size.x])
+	assert_true(label.size.y < 100.0, "%s высота %s" % [where, label.size.y])
+
+
+func _inside(inner: Control, outer: Control) -> bool:
+	var area := inner.get_global_rect()
+	var host := outer.get_global_rect()
+	return area.position.x >= host.position.x - 2.0 and area.position.y >= host.position.y - 2.0 and area.end.x <= host.end.x + 2.0 and area.end.y <= host.end.y + 2.0
+
+
+func _wipe_case() -> void:
+	Game.clear_party()
+	SaveState.discard("blue_siren")
+
+
 func _blob(node: Node) -> String:
 	var text := ""
 	if node is Label or node is Button:

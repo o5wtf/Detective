@@ -1,0 +1,773 @@
+extends Control
+## Экран расследования: три колонки, лента реплик, заглушка вместо актёра.
+## Улики, блокнот, доска времени и микрофон — следующие шаги.
+
+signal menu_pressed
+signal briefing_pressed
+signal settings_pressed
+
+var _body: HBoxContainer
+var _people: VBoxContainer
+var _list: VBoxContainer
+var _chat: VBoxContainer
+var _right: VBoxContainer
+var _tabs: HBoxContainer
+var _side_body: Control
+var _feed_scroll: ScrollContainer
+var _feed: VBoxContainer
+var _field: ChatInput
+var _send: Button
+var _news: Button
+var _header: Label
+var _drawer: Control
+var _drawer_bar: HBoxContainer
+var _drawer_host: Control
+var _panels: Button
+var _menu: Control
+var _card: Control
+var _card_title: Label
+var _card_role: Label
+var _card_text: Label
+var _accuse: Control
+var _wide := true
+var _tab := "evidence"
+var _stick := true
+var _pinning := false
+var _keyboard := -1
+
+
+func _ready() -> void:
+	UiWidgets.fill(self)
+	var backdrop := ColorRect.new()
+	backdrop.color = NoirTheme.INK
+	UiWidgets.fill(backdrop)
+	add_child(backdrop)
+	var margin := MarginContainer.new()
+	margin.name = "SafeMargin"
+	UiWidgets.fill(margin)
+	add_child(margin)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 8)
+	margin.add_child(column)
+	column.add_child(_top_bar())
+	_body = HBoxContainer.new()
+	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_body.add_theme_constant_override("separation", 12)
+	column.add_child(_body)
+	_build_people()
+	_build_chat()
+	_build_side()
+	_build_drawer()
+	_build_menu()
+	_build_card()
+	_build_accuse()
+	_body.add_child(_people)
+	_body.add_child(_chat)
+	_body.add_child(_right)
+	if Game.case_id != "":
+		Game.ensure_greeting()
+		_refresh(true)
+	_sync_send()
+	resized.connect(_apply_layout)
+	call_deferred("_apply_layout")
+	_field.call_deferred("grab_focus")
+
+
+func _process(_delta: float) -> void:
+	var keyboard := _keyboard_height()
+	if keyboard != _keyboard:
+		_keyboard = keyboard
+		_apply_safe(keyboard)
+
+
+func consume_back() -> bool:
+	if _card != null and _card.visible:
+		_card.visible = false
+		_focus_field()
+		return true
+	if _accuse != null and _accuse.visible:
+		_accuse.visible = false
+		_focus_field()
+		return true
+	if _menu != null and _menu.visible:
+		_menu.visible = false
+		_focus_field()
+		return true
+	if _drawer != null and _drawer.visible:
+		_drawer.visible = false
+		_focus_field()
+		return true
+	open_menu()
+	return true
+
+
+func open_menu() -> void:
+	if _menu != null:
+		_menu.visible = true
+
+
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not is_visible_in_tree():
+		return
+	var key := event as InputEventKey
+	if not key.pressed or key.echo:
+		return
+	if key.ctrl_pressed and not key.alt_pressed and not key.shift_pressed:
+		var dialog := (_card != null and _card.visible) or (_menu != null and _menu.visible) or (_accuse != null and _accuse.visible)
+		if dialog:
+			get_viewport().set_input_as_handled()
+			return
+		if key.keycode == KEY_UP:
+			_shift_person(-1)
+			get_viewport().set_input_as_handled()
+		elif key.keycode == KEY_DOWN:
+			_shift_person(1)
+			get_viewport().set_input_as_handled()
+		elif key.keycode == KEY_1 or key.keycode == KEY_KP_1:
+			_show_tab("evidence")
+			get_viewport().set_input_as_handled()
+		elif key.keycode == KEY_2 or key.keycode == KEY_KP_2:
+			_show_tab("notebook")
+			get_viewport().set_input_as_handled()
+		return
+	if key.keycode != KEY_SPACE or key.ctrl_pressed or key.alt_pressed:
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is Button:
+		get_viewport().set_input_as_handled()
+	elif focus == _field and _field.text.strip_edges() == "":
+		get_viewport().set_input_as_handled()
+
+
+func _top_bar() -> HBoxContainer:
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 8)
+	var title := Label.new()
+	title.name = "CaseTitle"
+	title.text = Game.case_title
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
+	var serif := NoirTheme.serif()
+	if serif != null:
+		title.add_theme_font_override("font", serif)
+	bar.add_child(title)
+	var time_board := UiWidgets.button(UiStrings.TIME_BOARD, "TimeBoardButton")
+	time_board.disabled = true
+	time_board.focus_mode = Control.FOCUS_NONE
+	bar.add_child(time_board)
+	var accuse := UiWidgets.button(UiStrings.ACCUSE, "AccuseButton")
+	accuse.pressed.connect(func() -> void: _accuse.visible = true)
+	bar.add_child(accuse)
+	_panels = UiWidgets.button(UiStrings.PANELS, "PanelsButton")
+	_panels.visible = false
+	_panels.pressed.connect(func() -> void: _show_tab("people"))
+	bar.add_child(_panels)
+	var menu := UiWidgets.button(UiStrings.MENU, "MenuButton")
+	menu.tooltip_text = UiStrings.MENU_HINT
+	menu.pressed.connect(open_menu)
+	bar.add_child(menu)
+	return bar
+
+
+func _build_people() -> void:
+	_people = VBoxContainer.new()
+	_people.name = "PeopleColumn"
+	_people.custom_minimum_size = Vector2(240, 0)
+	_people.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_people.add_theme_constant_override("separation", 8)
+	var heading := Label.new()
+	heading.name = "PeopleHeading"
+	heading.text = UiStrings.PEOPLE
+	heading.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_people.add_child(heading)
+	_list = VBoxContainer.new()
+	_list.name = "PeopleList"
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 6)
+	var scroll := UiWidgets.scrolling(_list)
+	_people.add_child(scroll)
+
+
+func _build_chat() -> void:
+	_chat = VBoxContainer.new()
+	_chat.name = "ChatColumn"
+	_chat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_chat.add_theme_constant_override("separation", 8)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	_header = Label.new()
+	_header.name = "HeaderLabel"
+	_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_header.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_header.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_header.gui_input.connect(_on_header_click)
+	head.add_child(_header)
+	var info := UiWidgets.button("ⓘ", "InfoButton")
+	info.tooltip_text = "Карточка"
+	info.pressed.connect(func() -> void: _open_card(Game.current_character_id()))
+	head.add_child(info)
+	_chat.add_child(head)
+	var host := Control.new()
+	host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_chat.add_child(host)
+	_feed = VBoxContainer.new()
+	_feed.name = "Feed"
+	_feed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_feed.add_theme_constant_override("separation", 10)
+	_feed_scroll = UiWidgets.scrolling(_feed)
+	_feed_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	host.add_child(_feed_scroll)
+	_feed_scroll.get_v_scroll_bar().value_changed.connect(_remember_scroll)
+	_news = UiWidgets.button(UiStrings.NEWS_BELOW, "NewsButton")
+	_news.visible = false
+	_news.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_news.offset_top = -56
+	_news.offset_bottom = -8
+	_news.pressed.connect(func() -> void: _pin_bottom())
+	host.add_child(_news)
+	var input := HBoxContainer.new()
+	input.add_theme_constant_override("separation", 8)
+	_field = ChatInput.new()
+	_field.name = "QuestionField"
+	input.add_child(_field)
+	_field.submit_pressed.connect(_submit)
+	_field.text_changed.connect(func() -> void: _sync_send())
+	_send = UiWidgets.button(UiStrings.SEND, "SendButton")
+	_send.tooltip_text = UiStrings.SEND_HINT
+	_send.pressed.connect(_submit)
+	input.add_child(_send)
+	_chat.add_child(input)
+
+
+func _build_side() -> void:
+	_right = VBoxContainer.new()
+	_right.name = "SideColumn"
+	_right.custom_minimum_size = Vector2(340, 0)
+	_right.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_right.add_theme_constant_override("separation", 8)
+	_tabs = HBoxContainer.new()
+	_tabs.name = "SideTabs"
+	_tabs.add_theme_constant_override("separation", 8)
+	var evidence := UiWidgets.button(UiStrings.EVIDENCE, "EvidenceTab")
+	evidence.tooltip_text = UiStrings.TAB_EVIDENCE_HINT
+	evidence.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	evidence.pressed.connect(func() -> void: _show_tab("evidence"))
+	_tabs.add_child(evidence)
+	var notebook := UiWidgets.button(UiStrings.NOTEBOOK, "NotebookTab")
+	notebook.tooltip_text = UiStrings.TAB_NOTEBOOK_HINT
+	notebook.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	notebook.pressed.connect(func() -> void: _show_tab("notebook"))
+	_tabs.add_child(notebook)
+	_right.add_child(_tabs)
+	_side_body = Control.new()
+	_side_body.name = "SideBody"
+	_side_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_side_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_right.add_child(_side_body)
+
+
+func _build_drawer() -> void:
+	_drawer = PanelContainer.new()
+	_drawer.name = "Drawer"
+	_drawer.visible = false
+	_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
+	UiWidgets.fill(_drawer)
+	add_child(_drawer)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 8)
+	_drawer.add_child(box)
+	var margin := MarginContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	box.add_child(margin)
+	var inner := VBoxContainer.new()
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inner.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	inner.add_theme_constant_override("separation", 8)
+	margin.add_child(inner)
+	_drawer_bar = HBoxContainer.new()
+	_drawer_bar.add_theme_constant_override("separation", 8)
+	var people := UiWidgets.button(UiStrings.PEOPLE, "DrawerPeople")
+	people.pressed.connect(func() -> void: _show_tab("people"))
+	_drawer_bar.add_child(people)
+	var close := UiWidgets.button(UiStrings.TO_CHAT, "CloseDrawerButton")
+	close.pressed.connect(func() -> void: _drawer.visible = false)
+	_drawer_bar.add_child(close)
+	inner.add_child(_drawer_bar)
+	_drawer_host = MarginContainer.new()
+	_drawer_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	inner.add_child(_drawer_host)
+
+
+func _build_menu() -> void:
+	_menu = _overlay("GameMenu")
+	var box := _overlay_box(_menu, 420)
+	var briefing := UiWidgets.button(UiStrings.BRIEFING, "BriefingButton")
+	briefing.pressed.connect(func() -> void: briefing_pressed.emit())
+	box.add_child(briefing)
+	var settings := UiWidgets.button(UiStrings.SETTINGS, "SettingsButton")
+	settings.pressed.connect(func() -> void: settings_pressed.emit())
+	box.add_child(settings)
+	var leave := UiWidgets.button(UiStrings.TO_MAIN_MENU, "ToMenuButton")
+	leave.pressed.connect(func() -> void: menu_pressed.emit())
+	box.add_child(leave)
+
+
+func _build_card() -> void:
+	_card = _overlay("CharacterCard")
+	var box := _overlay_box(_card, 640)
+	_card_title = _serif_label("", "CardTitle")
+	box.add_child(_card_title)
+	_card_role = Label.new()
+	_card_role.name = "CardRole"
+	_card_role.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_card_role.add_theme_color_override("font_color", NoirTheme.MUTED)
+	box.add_child(_card_role)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 220)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_card_text = Label.new()
+	_card_text.name = "CardText"
+	_card_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_card_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_card_text)
+	UiWidgets.follow_width(scroll, _card_text)
+	box.add_child(scroll)
+	var close := UiWidgets.button(UiStrings.CLOSE, "CardClose")
+	close.pressed.connect(func() -> void: _card.visible = false)
+	box.add_child(close)
+
+
+func _build_accuse() -> void:
+	_accuse = _overlay("AccuseStub")
+	var box := _overlay_box(_accuse, 520)
+	box.add_child(_serif_label(UiStrings.ACCUSE, "AccuseTitle"))
+	var note := UiWidgets.label(UiStrings.ACCUSE_LATER, "AccuseNote")
+	box.add_child(note)
+	var back := UiWidgets.button(UiStrings.RETURN_CASE, "AccuseBack")
+	back.pressed.connect(func() -> void: _accuse.visible = false)
+	box.add_child(back)
+
+
+func _overlay(node_name: String) -> Control:
+	var layer := PanelContainer.new()
+	layer.name = node_name
+	layer.visible = false
+	layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	UiWidgets.fill(layer)
+	add_child(layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiWidgets.fill(dim)
+	layer.add_child(dim)
+	return layer
+
+
+func _overlay_box(layer: Control, width: float) -> VBoxContainer:
+	var center := CenterContainer.new()
+	UiWidgets.fill(center)
+	layer.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(width, 0)
+	center.add_child(panel)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_bottom", 16)
+	panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	margin.add_child(box)
+	return box
+
+
+func _serif_label(text: String, node_name: String) -> Label:
+	var label := Label.new()
+	label.name = node_name
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", 26)
+	label.add_theme_color_override("font_color", NoirTheme.GOLD)
+	var serif := NoirTheme.serif()
+	if serif != null:
+		label.add_theme_font_override("font", serif)
+	return label
+
+
+func _refresh(pin: bool) -> void:
+	_fill_people()
+	_fill_header()
+	_refresh_feed(pin)
+	_mark_tabs()
+
+
+func _fill_people() -> void:
+	for child in _list.get_children():
+		child.free()
+	for person in Game.people():
+		if not (person is Dictionary):
+			continue
+		var body: Dictionary = person
+		var id := str(body.get("id", ""))
+		var line := HBoxContainer.new()
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_theme_constant_override("separation", 6)
+		var button := Button.new()
+		button.name = "Person_%s" % id
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size = Vector2(0, 64)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var emotion := UiStrings.emotion_word(str(body.get("emotion", "")), str(body.get("gender", "male")))
+		button.text = "%s\n%s · %s" % [str(body.get("name", id)), str(body.get("role", "")), emotion]
+		if body.get("current") == true:
+			_mark_current(button)
+		button.pressed.connect(_on_person.bind(id))
+		line.add_child(button)
+		var info := UiWidgets.button("ⓘ", "Info_%s" % id)
+		info.pressed.connect(_open_card.bind(id))
+		line.add_child(info)
+		_list.add_child(line)
+
+
+func _mark_current(button: Button) -> void:
+	var box := StyleBoxFlat.new()
+	box.bg_color = NoirTheme.BUTTON_HOVER
+	box.border_color = NoirTheme.GOLD
+	box.set_border_width_all(1)
+	box.border_width_left = 3
+	box.set_corner_radius_all(6)
+	box.content_margin_left = 10
+	box.content_margin_top = 8
+	box.content_margin_right = 8
+	box.content_margin_bottom = 8
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	button.add_theme_color_override("font_color", NoirTheme.PAPER)
+
+
+func _fill_header() -> void:
+	var current := _current_person()
+	if current.is_empty():
+		_header.text = ""
+		return
+	var emotion := UiStrings.emotion_word(str(current.get("emotion", "")), str(current.get("gender", "male")))
+	_header.text = "%s · %s · %s" % [str(current.get("name", "")), str(current.get("role", "")), emotion]
+
+
+func _current_person() -> Dictionary:
+	for person in Game.people():
+		if person is Dictionary and (person as Dictionary).get("current") == true:
+			return person
+	return {}
+
+
+func _refresh_feed(pin: bool) -> void:
+	for child in _feed.get_children():
+		child.free()
+	for entry in Game.log_lines():
+		if entry is Dictionary:
+			_add_entry(entry)
+	if pin or _stick:
+		_pin_bottom()
+	else:
+		_news.visible = true
+
+
+func _add_entry(entry: Dictionary) -> void:
+	var kind := str(entry.get("kind", ""))
+	var text := str(entry.get("text", ""))
+	if text == "":
+		return
+	if kind == "player":
+		_bubble(text, true, "")
+	elif kind == "reply":
+		_bubble(text, false, str(entry.get("remark", "")))
+	else:
+		var note := _wrap(text)
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		note.add_theme_color_override("font_color", NoirTheme.MUTED)
+		note.add_theme_font_size_override("font_size", 15)
+		_feed.add_child(note)
+
+
+func _bubble(text: String, player: bool, remark: String) -> void:
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gap.size_flags_stretch_ratio = 0.28
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bubble := PanelContainer.new()
+	bubble.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bubble.size_flags_stretch_ratio = 0.72
+	bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bubble.add_theme_stylebox_override("panel", _bubble_style(player))
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 4)
+	var line := _wrap(text)
+	if player:
+		line.add_theme_color_override("font_color", NoirTheme.INK)
+	box.add_child(line)
+	if remark.strip_edges() != "":
+		var aside := _wrap(remark)
+		aside.add_theme_color_override("font_color", NoirTheme.MUTED)
+		var italic := NoirTheme.italic()
+		if italic != null:
+			aside.add_theme_font_override("font", italic)
+		box.add_child(aside)
+	bubble.add_child(box)
+	if player:
+		row.add_child(gap)
+		row.add_child(bubble)
+	else:
+		row.add_child(bubble)
+		row.add_child(gap)
+	_feed.add_child(row)
+
+
+func _wrap(text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.custom_minimum_size.x = 220
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+
+func _bubble_style(player: bool) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = NoirTheme.GOLD if player else NoirTheme.PANEL
+	box.set_corner_radius_all(8)
+	box.content_margin_left = 12
+	box.content_margin_top = 8
+	box.content_margin_right = 12
+	box.content_margin_bottom = 8
+	return box
+
+
+func _on_person(character_id: String) -> void:
+	if Game.is_busy or not Game.select_character(character_id):
+		return
+	if not _wide:
+		_drawer.visible = false
+	call_deferred("_refresh", true)
+
+
+func _on_header_click(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
+			_open_card(Game.current_character_id())
+
+
+func _open_card(character_id: String) -> void:
+	var person := {}
+	for item in Game.people():
+		if item is Dictionary and str((item as Dictionary).get("id", "")) == character_id:
+			person = item
+			break
+	if person.is_empty():
+		return
+	_card_title.text = str(person.get("name", ""))
+	_card_role.text = str(person.get("role", ""))
+	var appearance := str(person.get("appearance", "")).strip_edges()
+	var behavior := str(person.get("behavior", "")).strip_edges()
+	_card_text.text = "%s\n\n%s" % [appearance, behavior]
+	_card.visible = true
+
+
+func _submit() -> bool:
+	var text := _field.text
+	var stick := _stick
+	if not Game.submit_line(text):
+		return false
+	_field.text = ""
+	_sync_send()
+	_stick = stick
+	_refresh_feed(false)
+	return true
+
+
+func _sync_send() -> void:
+	if _send == null or _field == null:
+		return
+	_send.disabled = _field.text.strip_edges() == "" or Game.is_busy
+
+
+func _shift_person(step: int) -> void:
+	if Game.is_busy or (not _wide and _drawer.visible):
+		return
+	var ids: Array = []
+	var index := -1
+	for person in Game.people():
+		if not (person is Dictionary):
+			continue
+		ids.append(str((person as Dictionary).get("id", "")))
+		if (person as Dictionary).get("current") == true:
+			index = ids.size() - 1
+	if index < 0 or ids.is_empty():
+		return
+	var next := clampi(index + step, 0, ids.size() - 1)
+	if next == index:
+		return
+	_on_person(str(ids[next]))
+
+
+func _show_tab(tab: String) -> void:
+	_tab = tab
+	_mark_tabs()
+	if _wide:
+		return
+	_fill_drawer()
+	_drawer.visible = true
+
+
+func _mark_tabs() -> void:
+	var evidence := find_child("EvidenceTab", true, false) as Button
+	var notebook := find_child("NotebookTab", true, false) as Button
+	var people := find_child("DrawerPeople", true, false) as Button
+	_paint_tab(evidence, _tab == "evidence")
+	_paint_tab(notebook, _tab == "notebook")
+	_paint_tab(people, _tab == "people")
+
+
+func _paint_tab(button: Button, on: bool) -> void:
+	if button == null:
+		return
+	button.add_theme_color_override("font_color", NoirTheme.GOLD if on else NoirTheme.PAPER)
+
+
+func _apply_layout() -> void:
+	if _body == null:
+		return
+	var wide := size.x < 2.0 or UiLayout.mode_for_size(size) == "wide"
+	_panels.visible = not wide
+	_people.custom_minimum_size = Vector2(240 if wide else 0, 0)
+	_right.custom_minimum_size = Vector2(340 if wide else 0, 0)
+	if wide:
+		_drawer.visible = false
+		_right.visible = true
+		_park(_tabs, _right, 0)
+		_park(_side_body, _right, 1)
+		_park(_people, _body, 0)
+		_park(_chat, _body, 1)
+		_park(_right, _body, 2)
+		_people.visible = true
+		_side_body.visible = true
+	else:
+		_right.visible = false
+		_park(_chat, _body, 0)
+		_park(_tabs, _drawer_bar, 1)
+		_fill_drawer()
+	_wide = wide
+	_apply_safe(_keyboard if _keyboard > 0 else 0)
+	_mark_tabs()
+
+
+func _fill_drawer() -> void:
+	var page := _people if _tab == "people" else _side_body
+	var other := _side_body if page == _people else _people
+	_park(page, _drawer_host, 0)
+	page.visible = true
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_park(other, _drawer_host, 1)
+	other.visible = false
+
+
+func _park(node: Control, parent: Node, index: int) -> void:
+	if parent == null or node == null:
+		return
+	if node.get_parent() != parent:
+		if node.get_parent() == null:
+			parent.add_child(node)
+		else:
+			node.reparent(parent)
+	var last := parent.get_child_count() - 1
+	var target := clampi(index, 0, last)
+	if node.get_index() != target:
+		parent.move_child(node, target)
+
+
+func _remember_scroll(_value: float) -> void:
+	if _pinning:
+		return
+	var near := _near_bottom()
+	_stick = near
+	if near:
+		_news.visible = false
+
+
+func _near_bottom() -> bool:
+	var bar := _feed_scroll.get_v_scroll_bar()
+	return bar.max_value - bar.page - bar.value < 24.0
+
+
+func _pin_bottom() -> void:
+	_stick = true
+	_news.visible = false
+	_pinning = true
+	await get_tree().process_frame
+	if not is_inside_tree() or _feed_scroll == null:
+		_pinning = false
+		return
+	var bar := _feed_scroll.get_v_scroll_bar()
+	bar.value = bar.max_value
+	_pinning = false
+
+
+func _focus_field() -> void:
+	if _field != null:
+		_field.grab_focus()
+
+
+func _keyboard_height() -> int:
+	if OS.get_name() != "Android":
+		return 0
+	return DisplayServer.virtual_keyboard_get_height()
+
+
+func _apply_safe(keyboard: int) -> void:
+	var margin := get_node_or_null("SafeMargin") as MarginContainer
+	if margin == null:
+		return
+	var left := 12
+	var top := 12
+	var right := 12
+	var bottom := 12 + maxi(keyboard, 0)
+	var screen := DisplayServer.screen_get_size()
+	if screen.x > 0 and screen.y > 0:
+		var safe := DisplayServer.get_display_safe_area()
+		left = maxi(left, safe.position.x)
+		top = maxi(top, safe.position.y)
+		right = maxi(right, screen.x - safe.position.x - safe.size.x)
+		bottom = maxi(bottom, screen.y - safe.position.y - safe.size.y + maxi(keyboard, 0))
+	margin.add_theme_constant_override("margin_left", left)
+	margin.add_theme_constant_override("margin_top", top)
+	margin.add_theme_constant_override("margin_right", right)
+	margin.add_theme_constant_override("margin_bottom", bottom)

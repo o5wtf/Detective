@@ -6,6 +6,18 @@ var queue: Array[Dictionary] = []
 var calls: Array[Dictionary] = []
 
 
+## Пока нет актёра (шаг 6а): реплика-заглушка, без сети.
+static func stub_result(player_text: String) -> Dictionary:
+	var line := "[заглушка] %s" % player_text.strip_edges()
+	return {
+		"ok": true,
+		"json": {"reply": line, "remark": ""},
+		"raw_text": line,
+		"error": "",
+		"retry_after_s": 0.0,
+	}
+
+
 func enqueue(result: Dictionary) -> void:
 	queue.append(result.duplicate(true))
 
