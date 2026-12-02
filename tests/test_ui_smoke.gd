@@ -28,7 +28,7 @@ func test_scenes_instantiate_and_buttons_exist() -> void:
 			assert_true(pick != null)
 			assert_true(pick.get_index() < settings.get_index())
 			var version := node.find_child("VersionLabel", true, false) as Label
-			assert_true(version.text.contains("шаг 5а"))
+			assert_true(version.text.contains("шаг 5б"))
 		node.free()
 
 
@@ -47,6 +47,21 @@ func test_layout_modes_skip_phone() -> void:
 	assert_eq(UiLayout.mode_for_size(Vector2(800, 1280)), "medium")
 	assert_eq(UiLayout.mode_for_size(Vector2(999, 700)), "medium")
 	assert_eq(UiLayout.mode_for_size(Vector2(640, 400)), "medium")
+
+
+func test_checkbox_theme_keeps_hover_layout() -> void:
+	var theme := NoirTheme.make(1.0)
+	var normal := theme.get_stylebox("normal", "CheckBox") as StyleBoxFlat
+	var hover := theme.get_stylebox("hover", "CheckBox") as StyleBoxFlat
+	var pressed := theme.get_stylebox("pressed", "CheckBox") as StyleBoxFlat
+	var focus := theme.get_stylebox("focus", "CheckBox") as StyleBoxFlat
+	assert_eq(int(theme.get_constant("h_separation", "CheckBox")), 10)
+	for box in [normal, hover, pressed, focus]:
+		assert_true(box != null)
+		assert_eq(box.content_margin_left, normal.content_margin_left)
+		assert_eq(box.content_margin_top, normal.content_margin_top)
+		assert_eq(box.content_margin_right, normal.content_margin_right)
+		assert_eq(box.content_margin_bottom, normal.content_margin_bottom)
 
 
 func test_developer_pressure_sits_next_to_the_remark() -> void:

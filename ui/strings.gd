@@ -128,6 +128,17 @@ const QUESTION_PLACEHOLDER := "Ваш вопрос…"
 const ALL_AGENTS := "все"
 const NO_EVIDENCE := "Открытых улик пока нет."
 const NO_NOTES := "Пока ничего не услышано."
+const NO_INCONSISTENCIES := "Несостыковок пока нет."
+const EVIDENCE_ACTION := "Улика"
+const STATEMENT_ACTION := "Показание"
+const INCONSISTENCY_ACTION := "Несостыковка"
+const TESTIMONY_LATER := "Показания из блокнота появятся на шаге 11."
+const INCONSISTENCY_LATER := "Несостыковки появятся на шаге 11."
+const EVIDENCE_MENTIONED := "Уже называли"
+const EVIDENCE_OPEN_ALL := "Открыть все улики"
+const EVIDENCE_ALL_OPEN := "Все улики уже открыты."
+const NOTEBOOK_STATEMENTS := "Показания"
+const MENTIONED_OR_SHOWN := "Упоминали или показывали: "
 const SHOWN_TO := "Кому показана: "
 const NOBODY := "пока никому"
 const PRESENT := "Предъявить"
@@ -368,6 +379,14 @@ static func also_broken(names: String) -> String:
 
 static func evidence_opened(title: String) -> String:
 	return "Открыта улика: %s" % title
+
+
+static func evidence_opened_count(count: int) -> String:
+	return "Открыто улик: %d" % count
+
+
+static func present_to(name_dat: String) -> String:
+	return "%s %s" % [PRESENT, name_dat]
 
 
 static func contradiction_line(description: String) -> String:

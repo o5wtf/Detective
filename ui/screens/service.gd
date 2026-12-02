@@ -63,6 +63,7 @@ func _ready() -> void:
 	_check = UiWidgets.label("", "CheckStatus")
 	box.add_child(_check)
 	box.add_child(_action(UiStrings.PLAY_MIDPOINT, "PlayMidpointButton", _play_midpoint))
+	box.add_child(_action(UiStrings.EVIDENCE_OPEN_ALL, "OpenAllEvidenceButton", _open_all_evidence))
 	box.add_child(_action(UiStrings.SPOIL_SAVE, "SpoilSaveButton", _spoil.bind(false)))
 	box.add_child(_action(UiStrings.SPOIL_BOTH, "SpoilBothButton", _spoil.bind(true)))
 	for slot in [1, 2, 3]:
@@ -101,6 +102,10 @@ func _action(text: String, node_name: String, handler: Callable) -> Button:
 
 func _play_midpoint() -> void:
 	_save.text = Game.play_midpoint()
+
+
+func _open_all_evidence() -> void:
+	_save.text = Game.dev_open_all_evidence()
 
 
 func _spoil(both: bool) -> void:
