@@ -180,7 +180,7 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 		"ok": true,
 		"status": status,
 		"body": buf.get_string_from_utf8(),
-		"headers": {},
+		"headers": _response_headers(http),
 		"error": "",
 		"reused": reused,
 	}
@@ -216,6 +216,20 @@ static func _connect(node: Node, http: Object, deadline: int) -> bool:
 		else:
 			break
 	return _status(http) == HTTPClient.STATUS_CONNECTED
+
+
+static func _response_headers(http: Object) -> Dictionary:
+	var found := {}
+	if http == null or not http.has_method("get_response_headers"):
+		return found
+	var lines: PackedStringArray = http.call("get_response_headers")
+	for line in lines:
+		var text := str(line)
+		var colon := text.find(":")
+		if colon <= 0:
+			continue
+		found[text.substr(0, colon).strip_edges()] = text.substr(colon + 1).strip_edges()
+	return found
 
 
 static func _halted(stop: Dictionary) -> bool:

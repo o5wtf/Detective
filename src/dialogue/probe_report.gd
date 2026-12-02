@@ -3,7 +3,8 @@ extends RefCounted
 ## Отчёт проверки живости: оценка, худшие реплики, сравнение с прошлым. Без сети и без ключа.
 
 
-const CATEGORIES: PackedStringArray = ["case", "life", "anachronism", "pressure", "trap", "memory"]
+const CATEGORIES: PackedStringArray = ["case", "life", "anachronism", "pressure", "trap", "memory", "guarded"]
+const RATE_CAP_S := 60.0
 
 
 static func questions_for(pack: Dictionary, character_id: String) -> Array:
@@ -55,7 +56,38 @@ static func assess(name: String, turns: Array, verdict: Dictionary) -> Dictionar
 	return {"name": name, "score": _score(verdict, issues), "issues": issues}
 
 
-static func document(model: String, requests: int, usd: float, characters: Array, previous: Dictionary) -> String:
+static func rate_wait(attempt: int, retry_after: float) -> float:
+	if retry_after > 0.0:
+		return minf(retry_after, RATE_CAP_S)
+	var pause := 2.0
+	for _step in maxi(attempt, 0):
+		pause = minf(pause * 2.0, RATE_CAP_S)
+	return pause
+
+
+static func parse_args(args: PackedStringArray) -> Dictionary:
+	var character_id := ""
+	var pause := 1.0
+	var index := 0
+	while index < args.size():
+		var token := str(args[index]).strip_edges()
+		if token == "--character" or token == "--who":
+			index += 1
+			if index < args.size():
+				character_id = str(args[index]).strip_edges()
+		elif token.begins_with("--character="):
+			character_id = token.trim_prefix("--character=").strip_edges()
+		elif token == "--pause":
+			index += 1
+			if index < args.size() and str(args[index]).is_valid_float():
+				pause = float(args[index])
+		elif token.begins_with("--pause=") and token.trim_prefix("--pause=").is_valid_float():
+			pause = float(token.trim_prefix("--pause="))
+		index += 1
+	return {"character": character_id, "pause": maxf(pause, 0.0)}
+
+
+static func document(model: String, requests: int, usd: float, characters: Array, previous: Dictionary, note: String = "") -> String:
 	var lines: PackedStringArray = [
 		"# Проверка живости диалогов",
 		"",
@@ -64,6 +96,9 @@ static func document(model: String, requests: int, usd: float, characters: Array
 		"Стоимость прогона: %s" % SpendMeter.format_usd(usd),
 		"",
 	]
+	if note.strip_edges() != "":
+		lines.append(note.strip_edges())
+		lines.append("")
 	for row in characters:
 		if row is not Dictionary:
 			continue

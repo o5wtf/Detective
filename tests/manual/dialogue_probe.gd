@@ -17,5 +17,5 @@ func _initialize() -> void:
 		print("Не удалось загрузить проверку диалогов.")
 		quit(1)
 		return
-	var code: int = await script.new().run(self, key)
+	var code: int = await script.new().run(self, key, OS.get_cmdline_user_args())
 	quit(code)
