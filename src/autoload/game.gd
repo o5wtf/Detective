@@ -247,6 +247,17 @@ func last_turn_line() -> String:
 	return TurnLog.last_ready_line()
 
 
+func tension_line() -> String:
+	if not _playing or _rules == null:
+		return ""
+	var id := current_character_id()
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(id, {}) if characters.get(id) is Dictionary else {}
+	if card.is_empty():
+		return ""
+	return Tension.developer_line(card, id)
+
+
 func cancel_turn() -> void:
 	if not is_busy:
 		return
@@ -402,12 +413,14 @@ func _apply_stub(action: Dictionary, trimmed: String) -> bool:
 	for row in turn.get("feed", []):
 		if row is Dictionary:
 			_rules.append_log(_party, id, row)
+	var phase := Tension.opening(_rules, case_data if case_data is Dictionary else {}, _party, id, action, turn)
 	var prompt := trimmed if trimmed != "" else _present_prompt(turn)
 	var reply := _stub_line(prompt)
 	if reply != "":
 		_rules.append_log(_party, id, {"kind": "reply", "text": reply, "remark": ""})
 		TurnSession.remember(_party, id, "character", reply)
-		TurnSession.commit_shown(_party, id, _emotion_of(id))
+	TurnSession.commit_shown(_party, id, _emotion_of(id), str(phase.get("prompt_step", "")))
+	Tension.closing(case_data if case_data is Dictionary else {}, _party, id, {"marks_ok": false}, trimmed, phase, {}, [])
 	_stub_record_voiced(id)
 	is_busy = false
 	state = _party
@@ -581,7 +594,10 @@ func _write_turn(draft: Dictionary, id: String, trimmed: String, turn: Dictionar
 	if reply != "":
 		_rules.append_log(draft, id, {"kind": "reply", "text": reply, "remark": remark})
 		TurnSession.remember(draft, id, "character", reply)
-	TurnSession.commit_shown(draft, id, str(result.get("emotion", "")))
+	var step := str(result.get("prompt_step", ""))
+	if step == "" and _session != null:
+		step = _session.prompt_step
+	TurnSession.commit_shown(draft, id, str(result.get("emotion", "")), step)
 
 
 func _patch_reply(draft: Dictionary, id: String, result: Dictionary) -> void:
@@ -599,7 +615,7 @@ func _patch_reply(draft: Dictionary, id: String, result: Dictionary) -> void:
 	draft["characters"] = characters
 	var emotion := str(result.get("emotion", ""))
 	if emotion != "":
-		TurnSession.commit_shown(draft, id, emotion)
+		TurnSession.commit_shown(draft, id, emotion, "")
 	if bool(result.get("tail_lost", false)):
 		_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
 

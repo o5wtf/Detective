@@ -433,9 +433,9 @@ func test_broken_tail_with_marks_is_not_applied_or_repeated() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
 	var label := _label_of(rules, state, "malone", _important_id(rules, state, "malone"))
-	assert_true(label != "")
-	var chunk := "{\"tactic\":\"question\",\"impact\":0,\"emotion\":\"scared\",\"reply\":\"Я стоял у стойки и молчал.\",\"remark\":\"жмёт кулаки\",\"voiced\":[\"%s\"],\"gives_evidence\":[" % label
-	assert_true(Game.start_case(PATH))
+	assert_true(label != "", "нет метки")
+	var chunk := "{\"tactic\":\"question\",\"impact\":0,\"emotion\":\"confused\",\"reply\":\"Я стоял у стойки и молчал.\",\"remark\":\"жмёт кулаки\",\"voiced\":[\"%s\"],\"gives_evidence\":[" % label
+	assert_true(Game.start_case(PATH), "дело не стартовало")
 	var live := StreamClient.new()
 	live.chunks = PackedStringArray([chunk])
 	var parked := LLM.client
@@ -443,14 +443,14 @@ func test_broken_tail_with_marks_is_not_applied_or_repeated() -> void:
 	var screen := await _open()
 	var field := screen.find_child("QuestionField", true, false) as TextEdit
 	field.text = "Где ты был?"
-	assert_true(screen._submit())
+	assert_true(screen._submit(), "ход не ушёл")
 	assert_eq(live.calls.size(), 1)
 	assert_eq(Game.notebook_rows().size(), 0)
 	var header := screen.find_child("HeaderLabel", true, false) as Label
-	assert_true(header != null and header.text.contains("напуган"))
+	assert_true(header != null and header.text.contains("растерян"), header.text if header != null else "нет шапки")
 	var blob := _feed_text(screen)
-	assert_true(blob.contains("жмёт кулаки"))
-	assert_true(blob.contains(UiStrings.TAIL_LOST))
+	assert_true(blob.contains("жмёт кулаки"), blob)
+	assert_true(blob.contains(UiStrings.TAIL_LOST), blob)
 	assert_false(blob.contains("Новая улика"))
 	screen.free()
 	LLM.client = parked
@@ -458,7 +458,7 @@ func test_broken_tail_with_marks_is_not_applied_or_repeated() -> void:
 	_end()
 
 
-func test_any_emotion_and_remark_reach_the_header_and_feed() -> void:
+func test_allowed_emotion_reaches_the_header_and_feed() -> void:
 	_begin()
 	SettingsStore.save_value("llm", "provider", "mock")
 	SettingsStore.save_value("llm", "developer", false)
@@ -468,20 +468,21 @@ func test_any_emotion_and_remark_reach_the_header_and_feed() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var built := ActorPrompt.build(_case(), rules, rules.fresh_state(), "malone", "Где ты был?", [], [])
 	var emotions: Array = (built.get("schema") as Dictionary).get("properties", {}).get("emotion", {}).get("enum", [])
-	assert_eq(emotions.size(), 11)
-	assert_true(emotions.has("scared"))
+	assert_eq(emotions.size(), 10)
+	assert_false(emotions.has("scared"))
 	assert_true(emotions.has("confused"))
 	assert_true(emotions.has("pleased"))
-	assert_true(str(built.get("system", "")).contains("scared (напуган)"))
+	assert_true(str(built.get("system", "")).contains("confused (растерян)"))
+	assert_false(str(built.get("system", "")).contains("самообладан"))
 	var client := LLM.client as MockLLMClient
-	client.enqueue(_reply_marked("Я был у стойки, коп.", "Скрещивает руки.", "scared", [], []))
+	client.enqueue(_reply_marked("Я был у стойки, коп.", "Скрещивает руки.", "confused", [], []))
 	assert_true(Game.start_case(PATH))
 	var screen := await _open()
 	var field := screen.find_child("QuestionField", true, false) as TextEdit
 	field.text = "Где ты был?"
 	assert_true(screen._submit())
 	var header := screen.find_child("HeaderLabel", true, false) as Label
-	assert_true(header.text.contains("напуган"))
+	assert_true(header.text.contains("растерян"))
 	assert_true(_feed_text(screen).contains("скрещивает руки"))
 	screen.free()
 	_end()
@@ -501,9 +502,9 @@ func test_repeated_remark_is_asked_once() -> void:
 	session.instant = true
 	var result: Dictionary = await session.play(client, rules, case_data, state, "malone", {}, "Где ты был?", turn)
 	assert_true(result.get("ok"))
-	assert_eq(client.calls.size(), 2)
-	assert_true(str(client.calls[1].get("system", "")).contains("Эта ремарка повторяет"))
-	assert_eq(str(result.get("remark", "")), "вертит спичку")
+	assert_eq(client.calls.size(), 1)
+	assert_eq(str(result.get("remark", "")), "")
+	assert_true(str(client.calls[0].get("system", "")).contains("Трёт затылок"))
 	client.free()
 	_end()
 
@@ -518,16 +519,24 @@ func test_remarks_and_life_talk_stay_outside_the_stable_prefix() -> void:
 	assert_eq(about.get("stable"), life.get("stable"))
 	var stable := str(about.get("stable", ""))
 	assert_false(stable.contains("Перебирает спицы"))
+	assert_true(stable.contains("по существу"))
+	assert_true(stable.contains("свои дети"))
 	assert_false(stable.contains("Похоже, вопрос не о вечере"))
 	assert_true(str(about.get("system", "")).contains("Перебирает спицы"))
 	assert_false(str(about.get("system", "")).contains("Похоже, вопрос не о вечере"))
-	assert_true(str(life.get("system", "")).contains("Похоже, вопрос не о вечере"))
-	assert_false(str(life.get("stable", "")).contains("Похоже, вопрос не о вечере"))
-	TurnSession.remember(state, "agnes", "player", "Расскажи про канарейку")
-	TurnSession.remember(state, "agnes", "player", "А про бокс?")
-	var third := ActorPrompt.build(case_data, rules, state, "agnes", "Какой город родной?", [], [])
-	assert_true(str(third.get("system", "")).contains("несколько реплик подряд"))
-	assert_eq(third.get("stable"), about.get("stable"))
+	assert_false(str(life.get("system", "")).contains("Похоже, вопрос не о вечере"))
+	assert_eq(about.get("stable"), life.get("stable"))
+	var people: Dictionary = state.get("characters")
+	var agnes: Dictionary = people.get("agnes")
+	agnes["tension"] = 70
+	agnes["emotion"] = "angry"
+	people["agnes"] = agnes
+	state["characters"] = people
+	var pressed := ActorPrompt.build(case_data, rules, state, "agnes", "Какой город родной?", [], [])
+	assert_true(str(pressed.get("system", "")).contains("коротко и неохотно"))
+	assert_true(str(pressed.get("system", "")).contains("в этом ответе"))
+	assert_eq(pressed.get("stable"), about.get("stable"))
+	assert_false(str(pressed.get("stable", "")).contains("коротко и неохотно"))
 	assert_eq(ReplyCheck.shown_remark("Трёт шрамы."), "трёт шрамы")
 	assert_eq(ReplyCheck.shown_remark("медленно выпускает дым"), "медленно выпускает дым")
 	assert_true(ReplyCheck.remark_repeats("Трёт шрамы.", PackedStringArray(["трёт шрамы"])))

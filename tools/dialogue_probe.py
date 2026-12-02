@@ -5,6 +5,12 @@
 Ключ в вывод не попадает.
 
     GEMINI_API_KEY=ключ python3 tools/dialogue_probe.py
+    python3 tools/dialogue_probe.py --character malone --pause 2
+
+--character — id одного персонажа (malone, vivian, pratt, agnes).
+--pause — пауза в секундах между запросами, по умолчанию 1.
+При лимите Gemini скрипт ждёт и продолжает. Если запросы всё же кончились,
+в builds/dialogue_probe/latest.md остаётся отчёт по тому, что успело.
 """
 
 import os

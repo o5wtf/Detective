@@ -5,6 +5,8 @@ extends RefCounted
 const EMOTIONS := ["calm", "neutral", "nervous", "scared", "sad", "angry", "controlled", "contemptuous", "confused", "guilty", "pleased"]
 const STEPS := ["relaxed", "wary", "wound_up", "on_edge", "breakdown"]
 const COMPOSURE := ["iron", "firm", "medium", "fragile"]
+const OPENNESS := ["closed", "reserved", "ordinary", "talkative", "chatty"]
+const OPENNESS_HINT := "Открытость задана не из списка. Замкнутый — о себе не говорит, отрезает. Сдержанный — коротко и неохотно, сам переводит тему. Обычный — по существу, без лишних подробностей. Разговорчивый — охотно, с историями, к делу сам не сворачивает. Болтливый — сам уходит в свои истории даже на вопросы о деле, коротко."
 
 var issues: Array = []
 var skipped := false
@@ -228,6 +230,7 @@ func _character(ch: Dictionary) -> void:
 	_name_forms(ch, where)
 	_speech(ch, where)
 	_temperament(ch, where)
+	_openness(ch, where)
 	_voice(ch, where)
 	_relationships(ch, where)
 	_stories(ch, where)
@@ -314,6 +317,22 @@ func _temperament(ch: Dictionary, where: String) -> void:
 				_add("signs", spot, "Признак напряжения назван не ступенью")
 			elif not _nonempty(value):
 				_add("signs_empty", spot, "Признак напряжения пустой")
+
+
+func _openness(ch: Dictionary, where: String) -> void:
+	if ch.has("openness") and not OPENNESS.has(str(ch.get("openness", ""))):
+		_add("openness", where, OPENNESS_HINT)
+	if not ch.has("closed_topics"):
+		return
+	var topics = ch.get("closed_topics")
+	if not (topics is Array):
+		_add("closed_topics", where, "Поле «закрытые темы» другого типа")
+		return
+	if (topics as Array).size() > 2:
+		_add("closed_topics", where, "Закрытых тем биографии не больше двух")
+	for item in topics:
+		if not _nonempty(item):
+			_add("closed_topics", where, "Закрытая тема пустая")
 
 
 func _voice(ch: Dictionary, where: String) -> void:

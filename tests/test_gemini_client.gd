@@ -168,6 +168,27 @@ func test_rate_limit_exhausted_is_rate_limited() -> void:
 	client.free()
 
 
+func test_rate_limit_reports_the_retry_delay() -> void:
+	var client := await _client()
+	var transport: FakeTransport = client._transport
+	var body := "{\"error\":{\"message\":\"quota\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"12s\"}]}}"
+	transport.push(_status(429, body, {"Retry-After": "3"}))
+	var request := _request("dialogue")
+	request["no_transport_retry"] = true
+	var result: Dictionary = await client.generate(request)
+	assert_eq(result["error"], "rate_limited")
+	assert_eq(result["retry_after_s"], 12.0)
+	assert_eq(transport.seen.size(), 1)
+	transport.push(_status(429, "{}", {"Retry-After": "7"}))
+	result = await client.generate(request)
+	assert_eq(result["retry_after_s"], 7.0)
+	transport.push(_status(429, "{}"))
+	result = await client.generate(request)
+	assert_eq(result["retry_after_s"], 0.0)
+	assert_eq(transport.seen.size(), 3)
+	client.free()
+
+
 func test_server_error_retries_twice() -> void:
 	var client := await _client()
 	var transport: FakeTransport = client._transport

@@ -2,7 +2,7 @@ class_name ActorPrompt
 extends RefCounted
 ## Промпт актёра. Порядок блоков — AI_PROTOCOL §2.1. Постоянное начало не меняется от хода к ходу.
 
-## До шага 7в эмоция выбирается из всех одиннадцати, без рамок ступени.
+## Полный список одиннадцати. В схеме хода — только эмоции текущей ступени.
 const ALL_EMOTIONS := ["calm", "neutral", "nervous", "scared", "sad", "angry", "controlled", "contemptuous", "confused", "guilty", "pleased"]
 const EMOTIONS := {
 	"relaxed": ["calm", "neutral", "controlled", "contemptuous", "sad", "guilty", "pleased"],
@@ -15,15 +15,7 @@ const TACTICS := ["question", "accusation", "threat", "rudeness", "sympathy", "f
 
 
 static func step_of(tension: int) -> String:
-	if tension >= 81:
-		return "breakdown"
-	if tension >= 61:
-		return "on_edge"
-	if tension >= 41:
-		return "wound_up"
-	if tension >= 21:
-		return "wary"
-	return "relaxed"
+	return Tension.step_of(tension)
 
 
 static func allowed_emotions(step: String) -> Array:
@@ -123,6 +115,11 @@ static func _card(case_data: Dictionary, character: Dictionary) -> String:
 		var sign := str(signs.get(step, "")).strip_edges()
 		if sign != "":
 			lines.append(PromptCopy.format("sign_line", [_step_name(step), sign]))
+	lines.append(PromptCopy.text("openness_title"))
+	lines.append(Openness.phrase(Openness.grade_of(character)))
+	var closed := Openness.topics(character)
+	if not closed.is_empty():
+		lines.append(PromptCopy.format("closed_topics", [", ".join(closed)]))
 	return "\n".join(lines)
 
 
@@ -329,7 +326,7 @@ static func own_lines(state: Dictionary, character_id: String, limit: int = 4) -
 	return found
 
 
-static func _turn(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character: Dictionary, player_text: String, turn_lines: Array, extra_lines: Array) -> String:
+static func _turn(_case_data: Dictionary, rules: RulesEngine, state: Dictionary, character: Dictionary, player_text: String, turn_lines: Array, extra_lines: Array) -> String:
 	var lines: PackedStringArray = [PromptCopy.text("turn_title")]
 	for row in turn_lines:
 		var text := str(row).strip_edges()
@@ -343,21 +340,24 @@ static func _turn(case_data: Dictionary, rules: RulesEngine, state: Dictionary, 
 	var step := step_of(int(card.get("tension", 10)))
 	var previous := str(card.get("emotion", "neutral"))
 	var allowed := PackedStringArray()
-	for emotion in every_emotion():
+	for emotion in allowed_emotions(step):
 		allowed.append("%s (%s)" % [str(emotion), _emotion_name(str(emotion))])
 	lines.append(PromptCopy.format("state", [_step_name(step), _emotion_name(previous), ", ".join(allowed)]))
-	if str(card.get("shown_step", "")) != step:
-		lines.append("Ты стал(а) на другой ступени: был(а) %s, теперь %s. Покажи это ремаркой." % [_step_name(str(card.get("shown_step", "relaxed"))), _step_name(step)])
+	var shown := str(card.get("shown_step", ""))
+	if shown != "" and shown != step:
+		var direction := "step_up" if _step_rank(step) > _step_rank(shown) else "step_down"
+		lines.append(PromptCopy.format(direction, [_step_name(shown), _step_name(step)]))
 	if card.get("returned") == true and step != "relaxed":
 		lines.append("Тебя снова позвали в допросную. Ты всё ещё %s: покажи это первой ремаркой." % _step_name(step))
+	var base := Openness.grade_of(character)
+	var shifted := Openness.effective(base, step, previous)
+	if shifted != base:
+		lines.append(PromptCopy.format("openness_now", [Openness.phrase(shifted)]))
 	for evidence_id in _as_array(card.get("pending_gives")):
 		var title := str(rules.evidence_info(str(evidence_id)).get("title", "")).strip_edges()
 		if title == "":
 			title = str(evidence_id)
 		lines.append("В прошлой реплике ты, похоже, согласился(ась) показать или отдать „%s“. Если так — отметь это сейчас; если нет — не отмечай." % title)
-	var life := _life_line(case_data, state, str(character.get("id", "")), player_text)
-	if life != "":
-		lines.append(life)
 	var said := player_text.strip_edges()
 	if said == "":
 		lines.append(PromptCopy.text("no_player"))
@@ -385,7 +385,7 @@ static func _schema(character: Dictionary, _state: Dictionary, labels: Dictionar
 		"properties": {
 			"tactic": {"type": "string", "enum": tactics},
 			"impact": {"type": "integer"},
-			"emotion": {"type": "string", "enum": every_emotion()},
+			"emotion": {"type": "string", "enum": allowed_emotions(step_of(int(_card_state(_state, str(character.get("id", ""))).get("tension", 10))))},
 			"reply": {"type": "string"},
 			"remark": {"type": "string"},
 			"voiced": {"type": "array", "items": mark},
@@ -516,99 +516,19 @@ static func _emotion_name(emotion: String) -> String:
 	return named if named != "" else emotion
 
 
-static func _life_line(case_data: Dictionary, state: Dictionary, character_id: String, player_text: String) -> String:
-	var streak := _life_streak(case_data, state, character_id, player_text)
-	if streak <= 0:
-		return ""
-	if streak < 3:
-		return PromptCopy.text("life_hold")
-	return PromptCopy.text("life_return")
-
-
-static func _life_streak(case_data: Dictionary, state: Dictionary, character_id: String, player_text: String) -> int:
-	var lines := _player_lines(state, character_id)
-	var said := player_text.strip_edges()
-	if said != "":
-		lines.append(said)
-	var streak := 0
-	for index in range(lines.size() - 1, -1, -1):
-		if _about_case(case_data, lines[index]):
-			break
-		streak += 1
-	return streak
-
-
-static func _player_lines(state: Dictionary, character_id: String) -> PackedStringArray:
-	var found: PackedStringArray = []
-	var card := _card_state(state, character_id)
-	var memory: Dictionary = card.get("memory", {}) if card.get("memory") is Dictionary else {}
-	for key in ["unsummarized", "recent"]:
-		for row in _as_array(memory.get(key)):
-			if row is Dictionary and str((row as Dictionary).get("speaker", "")) == "player":
-				var text := str((row as Dictionary).get("text", "")).strip_edges()
-				if text != "":
-					found.append(text)
-	return found
-
-
-static func _about_case(case_data: Dictionary, text: String) -> bool:
-	var norm := text.to_lower()
-	if norm.strip_edges() == "":
-		return true
-	if _clock().search(norm) != null:
-		return true
-	for anchor in _anchors(case_data):
-		if anchor != "" and norm.contains(anchor):
-			return true
-	return false
-
-
-static func _anchors(case_data: Dictionary) -> PackedStringArray:
-	var found: PackedStringArray = _CASE_TALK.duplicate()
-	for raw in _as_array(case_data.get("characters")):
-		if raw is not Dictionary:
-			continue
-		_anchor_words(found, str((raw as Dictionary).get("name", "")))
-		var forms: Dictionary = (raw as Dictionary).get("name_forms", {}) if (raw as Dictionary).get("name_forms") is Dictionary else {}
-		for key in forms.keys():
-			_anchor_words(found, str(forms[key]))
-	for raw in _as_array(case_data.get("evidence")):
-		if raw is Dictionary:
-			_anchor_words(found, str((raw as Dictionary).get("title", "")))
-	return found
-
-
-static func _anchor_words(found: PackedStringArray, text: String) -> void:
-	for word in text.to_lower().split(" ", false):
-		var clean := ""
-		for index in word.length():
-			var ch := word.substr(index, 1)
-			if ch.to_lower() != ch.to_upper() or ch.is_valid_int():
-				clean += ch
-		if clean.length() >= 4 and not found.has(clean):
-			found.append(clean)
-
-
-static func _clock() -> RegEx:
-	if _CLOCK == null:
-		_CLOCK = RegEx.new()
-		_CLOCK.compile("\\d{1,2}[:.]\\d{2}")
-	return _CLOCK
+static func _step_rank(step: String) -> int:
+	match step:
+		"wary":
+			return 1
+		"wound_up":
+			return 2
+		"on_edge":
+			return 3
+		"breakdown":
+			return 4
+		_:
+			return 0
 
 
 static func _as_array(value: Variant) -> Array:
 	return value if value is Array else []
-
-
-static var _CLOCK: RegEx = null
-
-
-const _CASE_TALK: PackedStringArray = [
-	"вечером", "вечера", "вечер", "ночью", "ночи", "антракт",
-	"убий", "выстрел", "пальто", "плащ", "кольт", "пистолет",
-	"катуш", "гроссбух", "гардероб", "труп", "хозяин", "алиби",
-	"лестниц", "гример", "гримёр", "контор", "сейф",
-	"где ты", "где вы", "что ты делал", "что вы делал",
-	"что случил", "кто убил", "кто стрелял", "наверху", "кабинет",
-	"в баре", "вэйл", "артур",
-]

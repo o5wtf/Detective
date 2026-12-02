@@ -6,6 +6,9 @@ const ALLOWED: PackedStringArray = [
 	"t", "model", "role", "reply_ready_s", "requests", "retries", "ceiling",
 	"error", "fact_check", "actor_repeat", "invented", "fact_check_failed",
 	"rejected_marks",
+	"character", "tension_before", "tension_after", "step_before", "step_after",
+	"shield_before", "shield_after", "tactic", "impact", "code_hit", "mark_hit",
+	"repeat", "cap", "decay", "emotion", "strength",
 ]
 
 static var path := "user://logs/turns.log"

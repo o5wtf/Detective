@@ -151,6 +151,7 @@ func _generate_body(request: Dictionary) -> Dictionary:
 			var code := "rate_limited" if limited else "overloaded"
 			_emit_request(model, thinking_sent, status, response_ms, total_ms, body, code)
 			last = _failure(code, _with_reason("Слишком много запросов к «%s»." % model if limited else "Модель «%s» перегружена." % model, reason))
+			last["retry_after_s"] = _retry_after(body, outcome)
 			if probe or _stop_transport_retry(request, transient_retries, NET_RETRIES):
 				return _with_meta(last, model, started)
 			var transient_pause := _network_pause(transient_retries)
@@ -464,6 +465,19 @@ func _normalize_reply(data: Dictionary) -> Dictionary:
 	if copy.has("emotion") and copy["emotion"] is String:
 		copy["emotion"] = str(copy["emotion"]).strip_edges().to_lower()
 	return copy
+
+
+func _retry_after(body: String, outcome: Dictionary) -> float:
+	var from_body := _retry_info_seconds(body)
+	if from_body > 0.0:
+		return from_body
+	var headers: Dictionary = outcome.get("headers", {})
+	for key in headers:
+		if str(key).to_lower() == "retry-after":
+			var seconds := float(str(headers[key]))
+			if seconds > 0.0:
+				return seconds
+	return 0.0
 
 
 func _retry_delay(outcome: Dictionary, _attempt: int) -> float:

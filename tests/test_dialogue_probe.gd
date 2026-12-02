@@ -65,6 +65,23 @@ func test_prepared_talk_is_scored_and_compared() -> void:
 	assert_eq(int(parsed.get("Джо Мэлоун", 0)), 4)
 	var first := ProbeReport.document("gemini-3.5-flash-lite", 1, 0.0, [character], {})
 	assert_true(first.contains("Прошлого отчёта нет"))
+	var partial := ProbeReport.document("gemini-3.5-flash-lite", 2, 0.0, [], {}, "Запрос оборвался на вопросе 3.")
+	assert_true(partial.contains("Запрос оборвался на вопросе 3."))
+
+
+func test_rate_wait_grows_and_honors_retry_after() -> void:
+	assert_eq(ProbeReport.rate_wait(0, 0.0), 2.0)
+	assert_eq(ProbeReport.rate_wait(1, 0.0), 4.0)
+	assert_eq(ProbeReport.rate_wait(2, 0.0), 8.0)
+	assert_eq(ProbeReport.rate_wait(5, 0.0), 60.0)
+	assert_eq(ProbeReport.rate_wait(0, 12.0), 12.0)
+	assert_eq(ProbeReport.rate_wait(4, 90.0), 60.0)
+	var one := ProbeReport.parse_args(PackedStringArray(["--character", "pratt", "--pause", "2.5"]))
+	assert_eq(str(one.get("character", "")), "pratt")
+	assert_eq(float(one.get("pause", 0.0)), 2.5)
+	var short := ProbeReport.parse_args(PackedStringArray(["--character=agnes"]))
+	assert_eq(str(short.get("character", "")), "agnes")
+	assert_eq(float(short.get("pause", 0.0)), 1.0)
 
 
 func _pack() -> Dictionary:

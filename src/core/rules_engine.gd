@@ -22,8 +22,6 @@ var _methods: Array = []
 var _starting := ""
 
 const LOG_LIMIT := 300
-const TENSION_OF := {"relaxed": 10, "wary": 30, "wound_up": 50, "on_edge": 70}
-const SHIELD_OF := {"iron": 85, "firm": 70, "medium": 55, "fragile": 40}
 
 
 static func load_path(path: String = CASE_PATH) -> RulesEngine:
@@ -142,7 +140,7 @@ func _fresh_character(character_id: String) -> Dictionary:
 	var character: Dictionary = _rules.chars.get(character_id, {})
 	var temper: Dictionary = character.get("temperament", {}) if character.get("temperament") is Dictionary else {}
 	var step := str(temper.get("start", "relaxed"))
-	if not TENSION_OF.has(step):
+	if not Tension.START.has(step):
 		step = "relaxed"
 	var shield := str(temper.get("composure", "medium"))
 	var emotion := str(character.get("starting_emotion", "neutral"))
@@ -151,8 +149,8 @@ func _fresh_character(character_id: String) -> Dictionary:
 	return {
 		"greeted": false,
 		"emotion": emotion,
-		"tension": int(TENSION_OF[step]),
-		"composure": int(SHIELD_OF.get(shield, 55)),
+		"tension": int(Tension.START[step]),
+		"composure": int(Tension.SHIELD.get(shield, 55)),
 		"recent_tags": [],
 		"shown_step": step,
 		"returned": false,
@@ -456,6 +454,70 @@ func apply(state: Dictionary, character_id: String, action: Dictionary) -> Dicti
 		if _needs_show(draft, character_id, str(evidence_id)):
 			demand.append(str(evidence_id))
 	return _result(draft, character_id, active_at_start, removed_now, caught, shown, retold, oral_statements, demand)
+
+
+## Сколько слоёв снято и сколько предъявлений бьют по ещё живой лжи (DATA_MODEL §4.4, шаг 1).
+func pressure_counts(state: Dictionary, character_id: String, turn: Dictionary, action: Dictionary) -> Dictionary:
+	var removed := _as_array(turn.get("removed"))
+	var active := active_before(state, character_id, removed)
+	var broke := {}
+	var caught: Dictionary = turn.get("caught", {}) if turn.get("caught") is Dictionary else {}
+	for layer_id in caught.keys():
+		for key in _as_array(caught[layer_id]):
+			broke[str(key)] = true
+	var demand := {}
+	for evidence_id in _as_array(turn.get("demand_show")):
+		demand[str(evidence_id)] = true
+	var presentations := 0
+	for evidence_id in _as_array(action.get("show")):
+		presentations += _presentation_hit(active, "evidence", str(evidence_id), broke)
+	for evidence_id in _as_array(action.get("oral_evidence")):
+		if demand.has(str(evidence_id)):
+			continue
+		presentations += _presentation_hit(active, "evidence", str(evidence_id), broke)
+	for statement_id in _as_array(action.get("retell")):
+		presentations += _presentation_hit(active, "statement", str(statement_id), broke)
+	for statement_id in _as_array(action.get("oral_statements")):
+		presentations += _presentation_hit(active, "statement", str(statement_id), broke)
+	return {"layers": removed.size(), "presentations": presentations}
+
+
+func active_before(state: Dictionary, character_id: String, removed_now: Array) -> Array:
+	var dropped := {}
+	for layer_id in removed_now:
+		dropped[str(layer_id)] = true
+	var before: Array = []
+	for layer_id in _removed(state, character_id):
+		if not dropped.has(str(layer_id)):
+			before.append(layer_id)
+	var found: Array = []
+	for layer_id in _as_array(_order.get(character_id)):
+		if before.has(layer_id):
+			continue
+		if _ancestors_clear(str(layer_id), before):
+			found.append(layer_id)
+	return found
+
+
+func unremovable_layer_ids(character_id: String) -> Array:
+	var found: Array = []
+	for layer_id in layer_ids(character_id):
+		var body := _layer(str(layer_id))
+		if not body.is_empty() and body.get("lock") == null:
+			found.append(str(layer_id))
+	return found
+
+
+func _presentation_hit(active: Array, field: String, id: String, broke: Dictionary) -> int:
+	if id == "":
+		return 0
+	var key := "%s:%s" % [field, id]
+	if broke.has(key):
+		return 0
+	for layer_id in active:
+		if _mentions(_layer(str(layer_id)), field, id):
+			return 1
+	return 0
 
 
 func active_layers(state: Dictionary, character_id: String) -> Array:
@@ -1214,6 +1276,7 @@ func _result(state: Dictionary, character_id: String, active_at_start: Array, re
 		"world": world(state, character_id),
 		"active_layers": active_layers(state, character_id),
 		"needs_actor_repeat": not removed_active.is_empty() or not demand.is_empty(),
+		"caught": caught,
 	}
 
 

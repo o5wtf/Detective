@@ -30,6 +30,7 @@ static func soften(data: Dictionary, allowed: Array, previous: String) -> Dictio
 	var tactic := str(copy.get("tactic", "")).strip_edges()
 	var impact: Variant = _impact(copy.get("impact"))
 	var known := tactic == "question" or tactic == "accusation" or tactic == "threat" or tactic == "rudeness" or tactic == "sympathy" or tactic == "flattery" or tactic.begins_with("topic:")
+	copy["marks_ok"] = known and impact != null
 	if not known or impact == null:
 		copy["tactic"] = "question"
 		copy["impact"] = 0

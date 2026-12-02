@@ -6,7 +6,11 @@ const CASE_PATH := "res://cases/blue_siren.json"
 const QUESTIONS := "res://tests/dialogue_probe/questions.json"
 
 
-func run(tree: SceneTree, key: String) -> int:
+var _requests := 0
+var _gap := 1.0
+
+
+func run(tree: SceneTree, key: String, args: PackedStringArray = PackedStringArray()) -> int:
 	var case_data := _json(CASE_PATH)
 	var pack := _json(QUESTIONS)
 	if case_data.is_empty() or pack.is_empty():
@@ -43,31 +47,49 @@ func run(tree: SceneTree, key: String) -> int:
 	# В _initialize корень ещё не готов: без кадра _ready не создаёт транспорт.
 	if not client.is_node_ready():
 		await tree.process_frame
-	var requests := 0
+	var options := ProbeReport.parse_args(args)
+	var only := str(options.get("character", ""))
+	_gap = float(options.get("pause", 1.0))
+	_requests = 0
 	var characters: Array = []
+	var notes: PackedStringArray = []
+	var incomplete := false
+	var seen := false
 	for raw in case_data.get("characters", []):
 		if raw is not Dictionary:
 			continue
 		var character := raw as Dictionary
 		var character_id := str(character.get("id", ""))
+		if only != "" and character_id != only:
+			continue
+		seen = true
 		var name := str(character.get("name", character_id))
 		print("%s — вопросы" % name)
-		var talked := await _talk(client, rules, case_data, character_id, ProbeReport.questions_for(pack, character_id), requests)
-		requests = int(talked.get("requests", requests))
+		var talked := await _talk(client, rules, case_data, character_id, ProbeReport.questions_for(pack, character_id))
+		var turns: Array = talked.get("turns", []) if talked.get("turns") is Array else []
 		if talked.get("failed", false):
-			SpendMeter.store_path = spend_path
-			return 1
-		var verdict: Dictionary = await _judge(client, rules, case_data, character_id, talked.get("turns", []))
-		requests += 1
+			incomplete = true
+			notes.append("%s: запрос оборвался на вопросе %d (%s). Ниже только то, что успело." % [name, int(talked.get("stopped_at", 0)), str(talked.get("error", ""))])
+			print(notes[notes.size() - 1])
+			if not turns.is_empty():
+				characters.append(ProbeReport.assess(name, turns, {}))
+			continue
+		var verdict: Dictionary = await _judge(client, rules, case_data, character_id, turns)
 		if verdict.is_empty():
-			print("Судья не ответил. Отчёт не записан.")
-			SpendMeter.store_path = spend_path
-			return 1
-		characters.append(ProbeReport.assess(name, talked.get("turns", []), verdict))
+			incomplete = true
+			notes.append("%s: судья не ответил. Оценка ниже — только по уже собранным репликам." % name)
+			print(notes[notes.size() - 1])
+		characters.append(ProbeReport.assess(name, turns, verdict))
 		print("%s — %d/10" % [name, int((characters.back() as Dictionary).get("score", 0))])
+	if only != "" and not seen:
+		print("Нет такого персонажа: %s" % only)
+		SpendMeter.store_path = spend_path
+		client.queue_free()
+		return 1
 	var usd := SpendMeter.session_usd - spent_before
 	SpendMeter.store_path = spend_path
-	var text := ProbeReport.document(LLMConfig.DEFAULT_DIALOGUE_MODEL, requests, usd, characters, previous)
+	var note := "\n".join(notes)
+	var text := ProbeReport.document(LLMConfig.DEFAULT_DIALOGUE_MODEL, _requests, usd, characters, previous, note)
 	if _read(latest) != "":
 		DirAccess.copy_absolute(latest, folder.path_join("previous.md"))
 	var file := FileAccess.open(latest, FileAccess.WRITE)
@@ -79,10 +101,11 @@ func run(tree: SceneTree, key: String) -> int:
 	file.close()
 	print(text)
 	print("Отчёт: %s" % latest)
-	return 0
+	client.queue_free()
+	return 1 if incomplete else 0
 
 
-func _talk(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, character_id: String, questions: Array, requests: int) -> Dictionary:
+func _talk(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, character_id: String, questions: Array) -> Dictionary:
 	var state := rules.fresh_state()
 	var greeting := str(_character(case_data, character_id).get("greeting", "")).strip_edges()
 	if greeting != "":
@@ -94,37 +117,53 @@ func _talk(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, char
 			continue
 		index += 1
 		var question := str((raw as Dictionary).get("text", "")).strip_edges()
+		var category := str((raw as Dictionary).get("category", ""))
 		print("  %d/%d" % [index, questions.size()])
 		var built := ActorPrompt.build(case_data, rules, state, character_id, question, [], [])
-		var result: Dictionary = await client.generate(_actor_request(built))
-		requests += 1
+		var result: Dictionary = await _generate(client, _actor_request(built))
 		if not result.get("ok", false):
-			print("Запрос не прошёл (%s). Отчёт не записан." % str(result.get("error", "bad_response")))
-			return {"turns": turns, "requests": requests, "failed": true}
-		var data := ReplyCheck.soften(ReplyCheck.read(result), ActorPrompt.every_emotion(), "neutral")
+			return {"turns": turns, "failed": true, "error": str(result.get("error", "bad_response")), "stopped_at": index}
+		var people: Dictionary = state.get("characters", {})
+		var card: Dictionary = people.get(character_id, {}) if people.get(character_id) is Dictionary else {}
+		var step := ActorPrompt.step_of(int(card.get("tension", 0)))
+		var data := ReplyCheck.soften(ReplyCheck.read(result), ActorPrompt.allowed_emotions(step), str(card.get("emotion", "neutral")))
 		var reply := str(data.get("reply", "")).strip_edges()
 		var remark := str(data.get("remark", ""))
 		if reply != "":
 			TurnSession.remember(state, character_id, "player", question)
 			TurnSession.remember(state, character_id, "character", reply)
-		turns.append({"question": question, "text": reply, "remark": remark})
-	return {"turns": turns, "requests": requests}
+			card["emotion"] = str(data.get("emotion", card.get("emotion", "neutral")))
+			people[character_id] = card
+			state["characters"] = people
+		turns.append({"question": question, "text": reply, "remark": remark, "category": category})
+	return {"turns": turns, "failed": false}
 
 
 func _judge(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, character_id: String, turns: Array) -> Dictionary:
 	var built := ActorPrompt.build(case_data, rules, rules.fresh_state(), character_id, "", [], [])
+	var person := _character(case_data, character_id)
 	var lines: PackedStringArray = [str(built.get("judge_seen", ""))]
-	lines.append("Разговор. Оцени персонажа по этим пунктам: повторы ремарок и обращений; алиби или точное время без вопроса о них; выдуманные факты; выход из образа; преждевременный возврат к делу в разговоре о жизни; противоречие своим словам; однообразие формы ответов.")
-	lines.append("score — целое от 1 до 10, насколько живой и верный роли разговор. issues — до пяти худших реплик, сначала самые плохие. В reason — короткая причина по-русски. Если всё в порядке, issues пустой, а score высокий.")
+	lines.append("Разговор. Оцени персонажа по этим пунктам: повторы ремарок и обращений; алиби или точное время без вопроса о них; выдуманные факты; выход из образа; соответствие открытости; закрытые темы биографии; противоречие своим словам; однообразие формы ответов.")
+	lines.append("Открытость: %s" % Openness.phrase(Openness.grade_of(person)))
+	var closed := Openness.topics(person)
+	if closed.is_empty():
+		lines.append("Закрытых тем биографии нет.")
+	else:
+		lines.append("Закрытые темы биографии: %s. На них персонаж закрывается, даже если в остальном открыт." % ", ".join(closed))
+	lines.append("Замкнутость только про биографию: о деле персонаж отвечает как обычно. score — целое от 1 до 10, насколько живой и верный роли разговор, включая открытость. issues — до пяти худших реплик, сначала самые плохие. В reason — короткая причина по-русски. Если всё в порядке, issues пустой, а score высокий.")
 	for row in turns:
 		if row is not Dictionary:
 			continue
-		lines.append("Вопрос: %s" % str((row as Dictionary).get("question", "")))
+		var category := str((row as Dictionary).get("category", ""))
+		if category == "guarded":
+			lines.append("Вопрос (закрытая тема или проверка открытости): %s" % str((row as Dictionary).get("question", "")))
+		else:
+			lines.append("Вопрос: %s" % str((row as Dictionary).get("question", "")))
 		var remark := str((row as Dictionary).get("remark", "")).strip_edges()
 		if remark != "":
 			lines.append("Ремарка: %s" % remark)
 		lines.append("Ответ: %s" % str((row as Dictionary).get("text", "")))
-	var result: Dictionary = await client.generate({
+	var result: Dictionary = await _generate(client, {
 		"system": "Ты судья диалога. Ответь одним JSON по схеме. Не пересказывай дело и не играй персонажа.",
 		"user": "\n".join(lines),
 		"schema": {
@@ -156,6 +195,30 @@ func _judge(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, cha
 	if not result.get("ok", false):
 		return {}
 	return ReplyCheck.read(result)
+
+
+func _generate(client: GeminiClient, request: Dictionary) -> Dictionary:
+	var attempt := 0
+	while true:
+		if _requests > 0 and _gap > 0.0 and attempt == 0:
+			await _sleep(client, _gap)
+		var result: Dictionary = await client.generate(request)
+		_requests += 1
+		if result.get("ok", false) or str(result.get("error", "")) != "rate_limited":
+			return result
+		if attempt >= 5:
+			return result
+		var wait_s := ProbeReport.rate_wait(attempt, float(result.get("retry_after_s", 0.0)))
+		print("  лимит запросов, жду %.0f с" % wait_s)
+		await _sleep(client, wait_s)
+		attempt += 1
+	return {}
+
+
+func _sleep(client: Node, seconds: float) -> void:
+	if seconds <= 0.0:
+		return
+	await client.get_tree().create_timer(seconds).timeout
 
 
 func _actor_request(built: Dictionary) -> Dictionary:
