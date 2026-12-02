@@ -377,6 +377,55 @@ func present_inconsistency(conflict_id: String, player_text: String = "") -> boo
 	return apply_turn({"inconsistency": [conflict_id]}, player_text)
 
 
+func accusation_view() -> Dictionary:
+	var view := {
+		"title": case_title,
+		"killers": [],
+		"motives": [],
+		"methods": [],
+		"locked_killer": "",
+		"locked_motive": "",
+		"locked_method": "",
+	}
+	if _rules == null or not _playing:
+		return view
+	var card := _rules.finale()
+	var killers: Array = []
+	for person in people():
+		killers.append({
+			"id": str(person.get("id", "")),
+			"name": str(person.get("name", "")),
+		})
+	view["killers"] = killers
+	view["motives"] = _option_texts(card.get("motive_options"))
+	view["methods"] = _option_texts(card.get("method_options"))
+	var flags := _accusation_flags()
+	if flags.get("killer_found") == true:
+		view["locked_killer"] = str(card.get("killer_id", ""))
+	if flags.get("motive_found") == true:
+		view["locked_motive"] = _correct_option(card.get("motive_options"))
+	if flags.get("method_found") == true:
+		view["locked_method"] = _correct_option(card.get("method_options"))
+	return view
+
+
+func accuse(killer_id: String, motive: String, method: String) -> Dictionary:
+	if not _playing or _rules == null:
+		return {"ok": false, "saved": false, "solved": false, "killer_ok": false, "motive_ok": false, "method_ok": false}
+	var result := _rules.accuse(_party, killer_id, motive, method)
+	_party = result.get("state", _party)
+	state = _party
+	var saved := save_now()
+	return {
+		"ok": true,
+		"saved": saved,
+		"killer_ok": result.get("killer_ok") == true,
+		"motive_ok": result.get("motive_ok") == true,
+		"method_ok": result.get("method_ok") == true,
+		"solved": result.get("solved") == true,
+	}
+
+
 func assemble_inconsistency(left: String, right: String) -> Dictionary:
 	if not _playing or _rules == null:
 		return {"status": "none", "message": "", "description": "", "id": ""}
@@ -497,6 +546,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		box["logged"] = true
 		pending["typing"] = false
 		pending["restore"] = ""
+		_carry_accusation(draft)
 		_party = draft
 		state = _party
 		turn_settled.emit()
@@ -543,6 +593,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 			_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
 		_start_check(id, str(result.get("reply", "")), str(result.get("remark", "")), trimmed)
 	_apply_actor_marks(draft, id, result)
+	_carry_accusation(draft)
 	_party = draft
 	is_busy = false
 	pending = {}
@@ -1176,6 +1227,48 @@ func _bind_path(path: String) -> bool:
 	case_data = data
 	_rules = RulesEngine.load_path(path)
 	return _rules.ok and case_id != ""
+
+
+func _option_texts(options) -> Array:
+	var texts: Array = []
+	if options is not Array:
+		return texts
+	for option in options:
+		if option is Dictionary:
+			texts.append(str((option as Dictionary).get("text", "")))
+	return texts
+
+
+func _correct_option(options) -> String:
+	if options is not Array:
+		return ""
+	for option in options:
+		if option is Dictionary and (option as Dictionary).get("correct") == true:
+			return str((option as Dictionary).get("text", ""))
+	return ""
+
+
+func _accusation_flags() -> Dictionary:
+	var flags = _party.get("accusation", {})
+	if flags is Dictionary:
+		return (flags as Dictionary).duplicate(true)
+	return {}
+
+
+## Флаги обвинения только включаются. Ход, который начался раньше попытки,
+## не должен затереть их своим черновиком.
+func _carry_accusation(draft: Dictionary) -> Dictionary:
+	var current := _accusation_flags()
+	var next := {"killer_found": false, "motive_found": false, "method_found": false}
+	var incoming = draft.get("accusation", {})
+	if incoming is Dictionary:
+		for key in next.keys():
+			next[key] = (incoming as Dictionary).get(key) == true
+	for key in next.keys():
+		if current.get(key) == true:
+			next[key] = true
+	draft["accusation"] = next
+	return draft
 
 
 func _solved(raw) -> bool:

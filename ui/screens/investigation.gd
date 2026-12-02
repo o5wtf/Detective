@@ -4,6 +4,7 @@ extends Control
 signal menu_pressed
 signal briefing_pressed
 signal settings_pressed
+signal solved
 
 var _body: HBoxContainer
 var _people: VBoxContainer
@@ -264,7 +265,7 @@ func _top_bar() -> HBoxContainer:
 	_board_button.add_child(_board_dot)
 	bar.add_child(_board_button)
 	var accuse := UiWidgets.button(UiStrings.ACCUSE, "AccuseButton")
-	accuse.pressed.connect(func() -> void: _accuse.visible = true)
+	accuse.pressed.connect(_open_accuse)
 	bar.add_child(accuse)
 	_panels = UiWidgets.button(UiStrings.PANELS, "PanelsButton")
 	_panels.visible = false
@@ -482,14 +483,29 @@ func _build_card() -> void:
 
 
 func _build_accuse() -> void:
-	_accuse = _overlay("AccuseStub")
-	var box := _overlay_box(_accuse, 520)
-	box.add_child(_serif_label(UiStrings.ACCUSE, "AccuseTitle"))
-	var note := UiWidgets.label(UiStrings.ACCUSE_LATER, "AccuseNote")
-	box.add_child(note)
-	var back := UiWidgets.button(UiStrings.RETURN_CASE, "AccuseBack")
-	back.pressed.connect(func() -> void: _accuse.visible = false)
-	box.add_child(back)
+	var view := preload("res://ui/screens/accusation.gd").new() as AccusationView
+	view.name = "Accusation"
+	view.visible = false
+	UiWidgets.fill(view)
+	add_child(view)
+	view.closed.connect(_close_accuse)
+	view.solved.connect(func() -> void: solved.emit())
+	_accuse = view
+
+
+func _open_accuse() -> void:
+	var view := _accuse as AccusationView
+	if view == null:
+		return
+	move_child(view, get_child_count() - 1)
+	view.open_view()
+
+
+func _close_accuse() -> void:
+	if _accuse == null:
+		return
+	_accuse.visible = false
+	_focus_field()
 
 
 func _overlay(node_name: String) -> Control:
