@@ -87,6 +87,17 @@ static func set_lock_parts(data: Dictionary, layer_id: String, statement_id: Str
 	return ""
 
 
+static func set_reveal_note(data: Dictionary, layer_id: String, text: String) -> String:
+	var layer = _layer(data, layer_id)
+	if layer == null:
+		return "нет такого слоя"
+	var note := text.strip_edges()
+	if note == "":
+		return "пустая пометка"
+	layer["reveal_note"] = note
+	return ""
+
+
 static func set_conflict_parts(data: Dictionary, conflict_id: String, letter: String, parts: Array, exact_time: bool) -> String:
 	if letter != "a" and letter != "b":
 		return "сторона должна быть a или b"

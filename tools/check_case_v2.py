@@ -553,6 +553,8 @@ def _walk_layers(ctx, ch, layers, parent, parent_cov):
 		ctx.need_string(layer, "lie_motive", where, "мотив лжи")
 		if "break_note" in layer and not nonempty(layer.get("break_note", "")):
 			ctx.add("break_note", where, "Пометка о снятой лжи пустая")
+		if "reveal_note" in layer and not nonempty(layer.get("reveal_note", "")):
+			ctx.add("reveal_note", where, "Пометка «улика раскрыла» пустая")
 		target_ok, cov = _target(ctx, ch, layer, where)
 		if parent_cov is not None and target_ok and not cov <= parent_cov:
 			ctx.add("coverage", where, "Охват подслоя выходит за слой выше")

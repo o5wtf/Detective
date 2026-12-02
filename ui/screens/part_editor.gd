@@ -19,6 +19,8 @@ var _part_type: LineEdit
 var _part_value: LineEdit
 var _lock_layer: LineEdit
 var _lock_parts: LineEdit
+var _reveal_layer: LineEdit
+var _reveal_note: LineEdit
 var _exact: CheckBox
 
 
@@ -81,6 +83,12 @@ func _ready() -> void:
 	lock.add_child(_exact)
 	box.add_child(lock)
 	box.add_child(_button("Записать нужные части в замок", "SaveLockButton", _save_lock))
+	var reveal := HBoxContainer.new()
+	reveal.add_theme_constant_override("separation", 6)
+	_reveal_layer = _field(reveal, "RevealLayer", "слой")
+	_reveal_note = _field(reveal, "RevealNote", "улика раскрыла: правда, без «выдумал»")
+	box.add_child(reveal)
+	box.add_child(_button("Записать строку «улика раскрыла»", "SaveRevealButton", _save_reveal))
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 8)
 	tools.add_child(_button("Разбить на части", "SplitButton", _split_local))
@@ -158,6 +166,11 @@ func _save_lock() -> void:
 			parts.append(piece)
 	var error := PartEditor.set_lock_parts(_data, _lock_layer.text.strip_edges(), _current_id(), parts, _exact.button_pressed)
 	_status.text = error if error != "" else "Замок записан."
+
+
+func _save_reveal() -> void:
+	var error := PartEditor.set_reveal_note(_data, _reveal_layer.text.strip_edges(), _reveal_note.text)
+	_status.text = error if error != "" else "Строка «улика раскрыла» записана."
 
 
 func _split_local() -> void:

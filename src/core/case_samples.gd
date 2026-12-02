@@ -35,7 +35,7 @@ static func broken() -> Array:
 		"holder_fact", "shared_holder", "no_starting", "evidence_type", "open_condition",
 		"mark_label", "mark_shape", "mark_outside", "mark_order", "mark_midnight",
 		"investigator", "investigator_gender", "investigator_description", "investigator_name",
-		"break_note", "composure", "temperament_start", "exposure", "sore_text", "sore_strength", "openness",
+		"break_note", "reveal_note", "composure", "temperament_start", "exposure", "sore_text", "sore_strength", "openness",
 		"signs", "signs_empty", "quiet_breakdown", "world", "story", "story_type", "name_form",
 		"short_names", "relationships", "relationships_dup", "relationships_missing",
 		"conflict_side", "conflict_statement", "conflict_same", "dup_conflict", "killer",
@@ -183,6 +183,8 @@ static func _touch(code: String, data: Dictionary) -> void:
 			data["investigator"]["name"] = 1
 		"break_note":
 			_layer(malone, "malone_l_quarrel")["break_note"] = ""
+		"reveal_note":
+			_layer(malone, "malone_l_quarrel")["reveal_note"] = ""
 		"composure":
 			_temper(malone)["composure"] = "steel"
 		"temperament_start":

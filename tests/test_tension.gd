@@ -256,6 +256,46 @@ func test_three_styles_print_a_tension_journal() -> void:
 	assert_true(text.contains("сразу улики"))
 
 
+func test_a_minus_on_a_threat_does_not_calm_and_a_stronger_plus_hits_harder() -> void:
+	var threatened := _fresh(30, 40)
+	var threat := _blow(threatened, "threat", -3)
+	assert_eq(_tension(threatened), 30)
+	assert_eq(int(threat.get("decay", 0)), 0)
+	var accused := _fresh(30, 40)
+	var rude := _blow(accused, "rudeness", -2)
+	assert_eq(_tension(accused), 30)
+	assert_eq(int(rude.get("decay", 0)), 0)
+	var strong := _fresh(10, 10)
+	var mild := _fresh(10, 10)
+	var big := _blow(strong, "accusation", 5)
+	var small := _blow(mild, "accusation", 3)
+	assert_true(int(big.get("mark_hit", 0)) > int(small.get("mark_hit", 0)))
+	var asked := _fresh(30, 40)
+	_blow(asked, "question", 0)
+	assert_true(_tension(asked) < 30)
+
+
+func test_pratt_reaches_the_edge_under_pressure_and_keeps_it() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var case_data := _case()
+	var state := rules.fresh_state()
+	var saw_edge := false
+	for _index in 12:
+		var done := Tension.mark_phase(case_data, state, "pratt", _mark("accusation", 3), "вопрос", Tension.code_phase(state, "pratt", 0, 0), {}, [])
+		assert_true(int(done.get("tension_after", 0)) <= 80)
+		if str(done.get("step_after", "")) == "on_edge":
+			saw_edge = true
+	assert_true(saw_edge)
+	var kept := int(_card_of(state, "pratt").get("tension", 0))
+	Tension.mark_phase(case_data, state, "malone", _mark("question", 0), "вопрос", Tension.code_phase(state, "malone", 0, 0), {}, [])
+	assert_eq(int(_card_of(state, "pratt").get("tension", 0)), kept)
+	var calm := _fresh(30, 40)
+	for _index in 6:
+		_blow(calm, "sympathy", -2)
+	assert_true(_tension(calm) < 30)
+	assert_true(Tension.step_of(_tension(calm)) != "on_edge")
+
+
 func _style(title: String, tactic: String, impact: int, turns: int) -> String:
 	var state := _fresh(30, 55)
 	var rows: PackedStringArray = ["## %s" % title]

@@ -4,6 +4,34 @@ extends RefCounted
 
 
 const CONTEXT_LIMIT := 6
+const HOUR_WORDS := {
+	"час": [1, 13],
+	"первого": [1, 13],
+	"два": [2, 14],
+	"двух": [2, 14],
+	"три": [3, 15],
+	"трех": [3, 15],
+	"трёх": [3, 15],
+	"четыре": [4, 16],
+	"четырех": [4, 16],
+	"четырёх": [4, 16],
+	"пять": [5, 17],
+	"пяти": [5, 17],
+	"шесть": [6, 18],
+	"шести": [6, 18],
+	"семь": [7, 19],
+	"семи": [7, 19],
+	"восемь": [8, 20],
+	"восьми": [8, 20],
+	"девять": [9, 21],
+	"девяти": [9, 21],
+	"десять": [10, 22],
+	"десяти": [10, 22],
+	"одиннадцать": [11, 23],
+	"одиннадцати": [11, 23],
+	"двенадцать": [0, 12],
+	"двенадцати": [0, 12],
+}
 
 
 static func request(rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, reply: String, remark: String, player_text: String, model: String, only_ids: Array = []) -> Dictionary:
@@ -188,7 +216,7 @@ static func sanitize(rules: RulesEngine, entry: String, reply: String) -> String
 	if text == "":
 		return ""
 	var clock := RegEx.new()
-	clock.compile("\\d{1,2}[:.]\\d{2}")
+	clock.compile("(\\d{1,2})[:.](\\d{2})")
 	var from := 0
 	var cuts: Array = []
 	while true:
@@ -196,7 +224,7 @@ static func sanitize(rules: RulesEngine, entry: String, reply: String) -> String
 		if hit == null:
 			break
 		var mark := hit.get_string()
-		if not reply.contains(mark):
+		if not _clock_allowed(mark, int(hit.get_string(1)), reply):
 			cuts.append(mark)
 		from = hit.get_end()
 	for mark in cuts:
@@ -205,12 +233,11 @@ static func sanitize(rules: RulesEngine, entry: String, reply: String) -> String
 	for name in rules.known_names():
 		names.append(name)
 	names.sort_custom(func(a, b): return str(a).length() > str(b).length())
-	var reply_lower := reply.to_lower()
 	for name in names:
 		var word := str(name).strip_edges()
 		if word.length() < 3:
 			continue
-		if text.to_lower().contains(word.to_lower()) and not reply_lower.contains(word.to_lower()):
+		if text.to_lower().contains(word.to_lower()) and not _name_allowed(rules, word, reply):
 			text = _drop_word(text, word)
 	return _spaces(text)
 
@@ -435,6 +462,83 @@ static func _jaccard(left: Dictionary, right: Dictionary) -> float:
 	if total <= 0:
 		return 0.0
 	return float(shared) / float(total)
+
+
+static func _clock_allowed(mark: String, hour: int, reply: String) -> bool:
+	if reply.contains(mark):
+		return true
+	var wanted := hour % 24
+	for spelled in _spelled_hours(reply):
+		if int(spelled) == wanted:
+			return true
+	return false
+
+
+static func _spelled_hours(reply: String) -> Array:
+	var found: Array = []
+	var words := _letter_words(reply.to_lower())
+	for word in words:
+		if HOUR_WORDS.has(word):
+			for hour in HOUR_WORDS[word]:
+				found.append(int(hour))
+	return found
+
+
+static func _letter_words(text: String) -> Array:
+	var found: Array = []
+	var current := ""
+	for index in text.length() + 1:
+		var ch := "" if index == text.length() else text.substr(index, 1)
+		if ch != "" and ch.to_lower() != ch.to_upper():
+			current += ch
+		elif current != "":
+			found.append(current)
+			current = ""
+	return found
+
+
+static func _name_allowed(rules: RulesEngine, name: String, reply: String) -> bool:
+	if _has_word(reply, name) or reply.to_lower().contains(name.to_lower()):
+		return true
+	var needle := name.to_lower()
+	for group in rules.alias_groups():
+		if not (group is Array):
+			continue
+		var mine := false
+		for alias in group:
+			var word := str(alias).to_lower()
+			if word == needle or word.contains(needle):
+				mine = true
+				break
+		if not mine:
+			continue
+		for alias in group:
+			if _has_word(reply, str(alias)):
+				return true
+	return false
+
+
+static func _has_word(text: String, word: String) -> bool:
+	var needle := word.strip_edges().to_lower()
+	if needle == "":
+		return false
+	var lower := text.to_lower()
+	var from := 0
+	while true:
+		var at := lower.find(needle, from)
+		if at < 0:
+			return false
+		var before_ok := at == 0 or not _is_letter(lower.substr(at - 1, 1))
+		var after := at + needle.length()
+		var after_ok := after >= lower.length() or not _is_letter(lower.substr(after, 1))
+		if before_ok and after_ok:
+			return true
+		from = at + needle.length()
+	return false
+
+
+static func _is_letter(ch: String) -> bool:
+	return ch != "" and ch.to_lower() != ch.to_upper()
 
 
 static func _drop_word(text: String, word: String) -> String:
