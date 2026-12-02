@@ -116,9 +116,10 @@ func test_escape_chain_stays_on_the_investigation() -> void:
 	assert_true(screen.consume_back())
 	assert_false(card.visible)
 	(screen.find_child("AccuseButton", true, false) as Button).pressed.emit()
-	var accuse := screen.find_child("AccuseStub", true, false) as Control
+	var accuse := screen.find_child("Accusation", true, false) as Control
 	assert_true(accuse.visible)
-	assert_true(_blob(accuse).contains("позже"))
+	assert_true(_blob(accuse).contains(UiStrings.KILLER))
+	assert_true(_blob(accuse).contains(UiStrings.SUBMIT_ACCUSATION))
 	main.handle_back()
 	assert_false(accuse.visible)
 	assert_eq(main._place, "investigation")

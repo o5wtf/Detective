@@ -138,6 +138,9 @@ func show_briefing(path: String, from_case: bool = false) -> void:
 
 
 func show_finale(path: String) -> void:
+	if _place == "investigation":
+		Game.cancel_turn()
+		Game.save_if_dirty()
 	_case_path = path
 	_place = "finale"
 	var screen := preload("res://ui/screens/finale.tscn").instantiate()
@@ -192,6 +195,10 @@ func _show_investigation() -> void:
 	screen.menu_pressed.connect(show_menu)
 	screen.briefing_pressed.connect(func() -> void: show_briefing(_case_path, true))
 	screen.settings_pressed.connect(func() -> void: _open_settings(true))
+	screen.solved.connect(func() -> void:
+		var path := Game.case_path if Game.case_path != "" else _case_path
+		show_finale(path)
+	)
 	_swap(screen)
 
 
