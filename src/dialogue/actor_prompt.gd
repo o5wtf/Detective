@@ -190,6 +190,13 @@ static func _picture_line(rules: RulesEngine, item: Dictionary, label: String) -
 			extra.append(PromptCopy.format("motive", [motive]))
 		if weak != "":
 			extra.append(PromptCopy.format("weak", [weak]))
+	if not hiding:
+		for part in rules.statement_parts(str(item.get("id", ""))):
+			if part is Dictionary:
+				var value := str((part as Dictionary).get("value", "")).strip_edges()
+				var title := str((part as Dictionary).get("name", "")).strip_edges()
+				if value != "":
+					extra.append("%s: %s" % [title if title != "" else str((part as Dictionary).get("id", "")), value])
 	return "\n".join(extra)
 
 
@@ -353,11 +360,6 @@ static func _turn(_case_data: Dictionary, rules: RulesEngine, state: Dictionary,
 	var shifted := Openness.effective(base, step, previous)
 	if shifted != base:
 		lines.append(PromptCopy.format("openness_now", [Openness.phrase(shifted)]))
-	for evidence_id in _as_array(card.get("pending_gives")):
-		var title := str(rules.evidence_info(str(evidence_id)).get("title", "")).strip_edges()
-		if title == "":
-			title = str(evidence_id)
-		lines.append("В прошлой реплике ты, похоже, согласился(ась) показать или отдать „%s“. Если так — отметь это сейчас; если нет — не отмечай." % title)
 	var said := player_text.strip_edges()
 	if said == "":
 		lines.append(PromptCopy.text("no_player"))
@@ -366,7 +368,7 @@ static func _turn(_case_data: Dictionary, rules: RulesEngine, state: Dictionary,
 	return "\n".join(lines)
 
 
-static func _schema(character: Dictionary, _state: Dictionary, labels: Dictionary, unremovable: Array) -> Dictionary:
+static func _schema(character: Dictionary, _state: Dictionary, _labels: Dictionary, unremovable: Array) -> Dictionary:
 	var tactics: Array = TACTICS.duplicate()
 	var temper: Dictionary = character.get("temperament", {}) if character.get("temperament") is Dictionary else {}
 	var index := 1
@@ -376,10 +378,6 @@ static func _schema(character: Dictionary, _state: Dictionary, labels: Dictionar
 			index += 1
 	for label in unremovable:
 		tactics.append("topic:%s" % str(label))
-	var label_names: Array = labels.keys()
-	var mark := {"type": "string"}
-	if not label_names.is_empty():
-		mark["enum"] = label_names
 	return {
 		"type": "object",
 		"properties": {
@@ -388,11 +386,9 @@ static func _schema(character: Dictionary, _state: Dictionary, labels: Dictionar
 			"emotion": {"type": "string", "enum": allowed_emotions(step_of(int(_card_state(_state, str(character.get("id", ""))).get("tension", 10))))},
 			"reply": {"type": "string"},
 			"remark": {"type": "string"},
-			"voiced": {"type": "array", "items": mark},
-			"gives_evidence": {"type": "array", "items": mark},
 		},
-		"required": ["tactic", "impact", "emotion", "reply", "remark", "voiced", "gives_evidence"],
-		"propertyOrdering": ["tactic", "impact", "emotion", "reply", "remark", "voiced", "gives_evidence"],
+		"required": ["tactic", "impact", "emotion", "reply", "remark"],
+		"propertyOrdering": ["tactic", "impact", "emotion", "reply", "remark"],
 	}
 
 

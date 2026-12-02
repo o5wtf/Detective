@@ -15,6 +15,8 @@ static func text() -> String:
 	blocks.append("Расходы сегодня: %s" % SpendMeter.format_usd(float(spend.get("usd", 0.0))))
 	var fold := SpendMeter.fold_today()
 	blocks.append(UiStrings.SPEND_FOLD % [int(fold.get("requests", 0)), SpendMeter.format_usd(float(fold.get("usd", 0.0)))])
+	var check := SpendMeter.check_today()
+	blocks.append(UiStrings.SPEND_CHECK % [int(check.get("requests", 0)), SpendMeter.format_usd(float(check.get("usd", 0.0)))])
 	blocks.append("")
 	blocks.append("Ошибки:")
 	var errors := _tail(ErrorLog.read_text())

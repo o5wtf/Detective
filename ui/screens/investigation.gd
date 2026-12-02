@@ -668,6 +668,10 @@ func _bubble(text: String, player: bool, remark: String) -> void:
 		if italic != null:
 			aside.add_theme_font_override("font", italic)
 		box.add_child(aside)
+	if not player:
+		var note := UiWidgets.button(UiStrings.RECORD_NOTE, "RecordNoteButton")
+		note.pressed.connect(_ask_note.bind(text))
+		box.add_child(note)
 	bubble.add_child(box)
 	if player:
 		row.add_child(gap)
@@ -730,6 +734,48 @@ func _open_card(character_id: String) -> void:
 	_card.visible = true
 
 
+func _ask_note(reply: String) -> void:
+	var popup := find_child("NotePopup", true, false) as PanelContainer
+	if popup == null:
+		popup = PanelContainer.new()
+		popup.name = "NotePopup"
+		popup.set_anchors_preset(Control.PRESET_CENTER)
+		popup.custom_minimum_size = Vector2(420, 160)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 8)
+		var title := UiWidgets.label(UiStrings.NOTE_PROMPT, "NotePrompt")
+		box.add_child(title)
+		var field := LineEdit.new()
+		field.name = "NoteField"
+		box.add_child(field)
+		var row := HBoxContainer.new()
+		var save := UiWidgets.button(UiStrings.RECORD_NOTE, "SaveNoteButton")
+		save.pressed.connect(_save_note)
+		var cancel := UiWidgets.button(UiStrings.BACK, "CancelNoteButton")
+		cancel.pressed.connect(func() -> void: popup.visible = false)
+		row.add_child(save)
+		row.add_child(cancel)
+		box.add_child(row)
+		popup.add_child(box)
+		add_child(popup)
+	popup.set_meta("reply", reply)
+	var field := popup.find_child("NoteField", true, false) as LineEdit
+	if field != null:
+		field.text = ""
+	popup.visible = true
+
+
+func _save_note() -> void:
+	var popup := find_child("NotePopup", true, false) as PanelContainer
+	if popup == null:
+		return
+	var field := popup.find_child("NoteField", true, false) as LineEdit
+	var note := "" if field == null else field.text
+	var reply := str(popup.get_meta("reply", ""))
+	popup.visible = false
+	_show_notice(Game.record_manual_note(Game.current_character_id(), note, reply))
+
+
 func _submit() -> bool:
 	var text := _field.text
 	var stick := _stick
@@ -754,6 +800,8 @@ func _on_turn() -> void:
 
 func _restore_field() -> void:
 	if _field == null:
+		return
+	if str(Game.pending.get("notice", "")).strip_edges() == "":
 		return
 	var restore := str(Game.pending.get("restore", ""))
 	if restore != "" and not bool(Game.pending.get("typing", false)) and _field.text.strip_edges() == "":
@@ -1069,8 +1117,14 @@ func _fill_notebook(host: VBoxContainer) -> void:
 		for row in groups[id]:
 			var body: Dictionary = row
 			var text := str(body.get("text", ""))
+			var mark := str(body.get("mark", "")).strip_edges()
+			var source := str(body.get("source", "")).strip_edges()
 			if badges.has(str(body.get("id", ""))):
 				text = "%s · %s" % [UiStrings.NEWS, text]
+			if source != "":
+				text = "%s · %s" % [text, source]
+			if mark != "":
+				text = "%s · %s" % [text, mark]
 			var line := Label.new()
 			line.name = "Note_%s" % str(body.get("id", ""))
 			line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
