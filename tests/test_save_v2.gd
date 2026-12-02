@@ -329,7 +329,9 @@ func test_investigation_replaces_the_stub() -> void:
 	assert_true((screen.find_child("CaseTitle", true, false) as Label).text.contains("Синей сирены"))
 	assert_eq((screen.find_child("ToMenuButton", true, false) as Button).text, UiStrings.TO_MAIN_MENU)
 	assert_true(screen.find_child("StubNote", true, false) == null)
-	assert_true((screen.find_child("TimeBoardButton", true, false) as Button).disabled)
+	var time_board := screen.find_child("TimeBoardButton", true, false) as Button
+	assert_false(time_board.disabled)
+	assert_eq(time_board.text, UiStrings.TIME_BOARD)
 	screen.free()
 	_end()
 
