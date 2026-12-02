@@ -5,6 +5,9 @@ extends RefCounted
 
 const CASE_PATH := "res://cases/blue_siren.json"
 const MARK_REFUTED := "опровергнуто"
+const MARK_VAGUE := "время неточное"
+const MARK_NOTE := "ваша запись"
+const HEARSAY := "с чужих слов"
 const ALREADY_FOUND := "Эта несостыковка уже собрана"
 const NOT_FOUND := "Противоречия не найдено"
 
@@ -20,6 +23,8 @@ var _killer := ""
 var _motives: Array = []
 var _methods: Array = []
 var _starting := ""
+var _exact_ready := false
+var _exact_ids := {}
 
 const LOG_LIMIT := 300
 
@@ -63,6 +68,8 @@ func fresh_state() -> Dictionary:
 		"current_character_id": _default_character(),
 		"opened_evidence": _starter_evidence(),
 		"heard_statements": [],
+		"notebook": {},
+		"player_notes": [],
 		"inconsistencies": [],
 		"characters": characters,
 		"accusation": _fresh_accusation(),
@@ -87,6 +94,8 @@ func normalize(raw: Dictionary) -> Dictionary:
 		"current_character_id": current,
 		"opened_evidence": _strings(raw.get("opened_evidence", fresh.get("opened_evidence"))),
 		"heard_statements": _strings(raw.get("heard_statements", fresh.get("heard_statements"))),
+		"notebook": _copy_notebook(raw.get("notebook")),
+		"player_notes": _copy_notes(raw.get("player_notes")),
 		"inconsistencies": _strings(raw.get("inconsistencies", fresh.get("inconsistencies"))),
 		"characters": characters,
 		"accusation": _merge_accusation(raw.get("accusation")),
@@ -101,6 +110,8 @@ func reconcile(raw: Dictionary) -> Dictionary:
 	var state := normalize(raw)
 	state["opened_evidence"] = _known(state.get("opened_evidence"), _rules.evidence)
 	state["heard_statements"] = _known(state.get("heard_statements"), _rules.statements)
+	state["notebook"] = _known_notebook(state.get("notebook"))
+	state["player_notes"] = _known_notes(state.get("player_notes"))
 	state["inconsistencies"] = _known(state.get("inconsistencies"), _conflict_ids())
 	var badges: Dictionary = state.get("badges")
 	badges["evidence"] = _known(badges.get("evidence"), _rules.evidence)
@@ -157,6 +168,8 @@ func _fresh_character(character_id: String) -> Dictionary:
 		"removed_layers": [],
 		"lock_progress": {},
 		"pending_gives": [],
+		"pending_check": {},
+		"confessed": [],
 		"memory": _fresh_memory(),
 		"log": [],
 	}
@@ -219,6 +232,10 @@ func _merge_character(base: Dictionary, got: Dictionary) -> Dictionary:
 		card["lock_progress"] = _copy_progress(got.get("lock_progress"))
 	if got.has("pending_gives"):
 		card["pending_gives"] = _strings(got.get("pending_gives"))
+	if got.has("pending_check") and got.get("pending_check") is Dictionary:
+		card["pending_check"] = (got.get("pending_check") as Dictionary).duplicate(true)
+	if got.has("confessed"):
+		card["confessed"] = _strings(got.get("confessed"))
 	if got.has("memory"):
 		card["memory"] = _merge_memory(card.get("memory"), got.get("memory"))
 	if got.has("log"):
@@ -579,7 +596,10 @@ func candidates(state: Dictionary, character_id: String) -> Array:
 					var statement_id := str(card.get("statement"))
 					if not heard.has(statement_id):
 						continue
-					if progress.has("statement:%s" % statement_id):
+					var key := _cond_key(card)
+					if key == "" or progress.has(key):
+						continue
+					if not _statement_satisfies(state, statement_id, card):
 						continue
 					_push_candidate(found, index, "statement", statement_id, false)
 	return found
@@ -630,25 +650,204 @@ func hear(state: Dictionary, character_id: String, statement_ids: Array) -> Dict
 
 
 func notebook(state: Dictionary) -> Array:
+	var book := _notebook_map(state)
 	var rows: Array = []
 	for statement_id in _id_list(state, "heard_statements"):
 		var id := str(statement_id)
+		var entry: Dictionary = book.get(id, {}) if book.get(id) is Dictionary else {}
+		var text := str(entry.get("text", "")).strip_edges()
+		if entry.is_empty():
+			text = statement_quote(id)
+		elif text == "":
+			continue
 		var refuted := _refuted(state, id)
+		var mark := ""
+		if refuted:
+			mark = MARK_REFUTED
+		elif _vague_mark(id, entry):
+			mark = MARK_VAGUE
 		rows.append({
 			"id": id,
 			"character_id": _statement_owner(id),
-			"text": statement_quote(id),
+			"text": text,
 			"refuted": refuted,
-			"mark": MARK_REFUTED if refuted else "",
+			"mark": mark,
+			"source": _hearsay_label(id, entry),
+			"player_note": false,
+		})
+	for note in _copy_notes(state.get("player_notes")):
+		rows.append({
+			"id": str(note.get("id", "")),
+			"character_id": str(note.get("character_id", "")),
+			"text": str(note.get("text", "")),
+			"refuted": false,
+			"mark": MARK_NOTE,
+			"source": "",
+			"player_note": true,
+			"reply": str(note.get("reply", "")),
 		})
 	return rows
+
+
+## Запись проверки: ядро, части и текст своими словами. Покрытие только растёт.
+## Чужое время в реплике часть «время» не засчитывает. Старый id без записи — полное показание.
+func record_statement(state: Dictionary, character_id: String, statement_id: String, core: String, part_coverages: Dictionary, entry_text: String, reply_text: String) -> Dictionary:
+	var visible := {}
+	for item in _visible_ids(state, character_id):
+		visible[str(item)] = true
+	if not _can_hear(character_id, statement_id, visible):
+		return {"state": state, "added": false, "reason": "нет в картине"}
+	var ranks := {"none": 0, "partial": 1, "full": 2}
+	var heard := hear(state, character_id, [statement_id])
+	var next: Dictionary = heard.get("state", state)
+	var book := _notebook_map(next)
+	var prev: Dictionary = book.get(statement_id, {}) if book.get(statement_id) is Dictionary else {}
+	var parts_now: Dictionary = (prev.get("parts", {}) as Dictionary).duplicate(true) if prev.get("parts") is Dictionary else {}
+	var known := {}
+	for part in statement_parts(statement_id):
+		if part is Dictionary:
+			known[str((part as Dictionary).get("id", ""))] = part
+	var time_exact: bool = prev.get("time_exact") == true
+	var core_now := core if ranks.has(core) else "none"
+	for part_id in part_coverages.keys():
+		var pid := str(part_id)
+		if not known.has(pid):
+			continue
+		var coverage := str(part_coverages[part_id])
+		if not ranks.has(coverage):
+			coverage = "none"
+		var part: Dictionary = known[pid]
+		if str(part.get("type", "")) == "time":
+			var verdict := _time_verdict(str(part.get("value", "")), reply_text)
+			if verdict == "exact":
+				time_exact = true
+			elif verdict == "wrong" or verdict == "absent":
+				coverage = "none"
+		var old := str(parts_now.get(pid, "none"))
+		if int(ranks.get(coverage, 0)) > int(ranks.get(old, 0)):
+			parts_now[pid] = coverage
+	var old_core := str(prev.get("core", "none"))
+	if int(ranks.get(core_now, 0)) < int(ranks.get(old_core, 0)):
+		core_now = old_core
+	var text := str(prev.get("text", "")).strip_edges()
+	var fragment := entry_text.strip_edges()
+	if fragment != "" and not text.contains(fragment):
+		text = ("%s %s" % [text, fragment]).strip_edges()
+	var any := core_now != "none" or text != ""
+	if not any:
+		for coverage in parts_now.values():
+			if str(coverage) != "none":
+				any = true
+	if not any:
+		return {"state": state, "added": false, "reason": "пусто"}
+	book[statement_id] = {
+		"core": core_now,
+		"parts": parts_now,
+		"time_exact": time_exact,
+		"text": text,
+	}
+	next["notebook"] = book
+	return {"state": next, "added": true, "text": text, "time_exact": time_exact}
+
+
+func add_player_note(state: Dictionary, character_id: String, text: String, reply: String) -> Dictionary:
+	var note := text.strip_edges()
+	if note == "":
+		return state
+	var notes := _copy_notes(state.get("player_notes"))
+	notes.append({
+		"id": "note_%d" % (notes.size() + 1),
+		"character_id": character_id,
+		"text": note,
+		"reply": reply.strip_edges(),
+	})
+	state["player_notes"] = notes
+	return state
+
+
+func statement_parts(statement_id: String) -> Array:
+	if not _rules.statements.has(statement_id):
+		return []
+	var parts = (_rules.statements[statement_id] as Dictionary).get("parts", [])
+	return parts if parts is Array else []
+
+
+func known_names() -> PackedStringArray:
+	var found := PackedStringArray()
+	for character in _rules.chars.values():
+		if not (character is Dictionary):
+			continue
+		var body := character as Dictionary
+		var name := str(body.get("name", "")).strip_edges()
+		if name != "":
+			found.append(name)
+		var forms = body.get("name_forms")
+		if forms is Dictionary:
+			for form in (forms as Dictionary).values():
+				var word := str(form).strip_edges()
+				if word != "":
+					found.append(word)
+	return found
+
+
+func lie_spoken(state: Dictionary, layer_id: String) -> bool:
+	var body := _layer(layer_id)
+	var legend: Dictionary = body.get("legend", {}) if body.get("legend") is Dictionary else {}
+	if legend.get("hide") == true:
+		return false
+	if not _rules.statements.has(layer_id):
+		return false
+	if not _id_list(state, "heard_statements").has(layer_id):
+		return false
+	var book := _notebook_map(state)
+	if not book.has(layer_id):
+		return true
+	var entry: Dictionary = book[layer_id]
+	var core := str(entry.get("core", "none"))
+	return core == "full" or core == "partial"
+
+
+func confess(state: Dictionary, character_id: String, layer_ids: Array) -> Dictionary:
+	var lines: Array = []
+	var removed := _removed(state, character_id)
+	var card := _card(state, character_id)
+	var done: Array = card.get("confessed", []) if card.get("confessed") is Array else []
+	for layer_id in layer_ids:
+		var id := str(layer_id)
+		if id == "" or done.has(id) or not removed.has(id) or not lie_spoken(state, id):
+			continue
+		done.append(id)
+		var note := _break_note(id)
+		if note == "":
+			note = _changed_line(character_id)
+		lines.append({"kind": "lie_broken", "text": note, "layer_id": id})
+	card["confessed"] = done
+	var characters: Dictionary = state.get("characters")
+	characters[character_id] = card
+	state["characters"] = characters
+	return {"state": state, "feed": lines}
+
+
+static func reveal_line(note: String) -> String:
+	var text := note.strip_edges()
+	if text.begins_with("Улика раскрыла"):
+		return text
+	for pattern in [" признался, что ", " призналась, что ", " признал, что ", " признала, что ", " признался: ", " призналась: ", " признался, ", " призналась, "]:
+		var at := text.find(pattern)
+		if at > 0:
+			var head := text.substr(0, at).strip_edges()
+			var tail := text.substr(at + pattern.length()).strip_edges()
+			if head != "" and tail != "":
+				return "Улика раскрыла: %s %s" % [head, tail]
+	return "Улика раскрыла: %s" % text
 
 
 func assemble(state: Dictionary, left: String, right: String) -> Dictionary:
 	var draft: Dictionary = state.duplicate(true)
 	var id := str(_by_pair.get(_pair_key(left, right), ""))
 	var description := _conflict_text(id)
-	if id == "" or not _side_ready(draft, left) or not _side_ready(draft, right):
+	var row := _conflict_row(id)
+	if id == "" or not _side_ready(draft, left, row, _side_letter(row, left)) or not _side_ready(draft, right, row, _side_letter(row, right)):
 		return _assembly(draft, "none", "", NOT_FOUND, "")
 	if _id_list(draft, "inconsistencies").has(id):
 		return _assembly(draft, "already", id, ALREADY_FOUND, description)
@@ -904,9 +1103,13 @@ func _refuted(state: Dictionary, statement_id: String) -> bool:
 	return _removed(state, str(row.get("char", ""))).has(layer_id)
 
 
-func _side_ready(state: Dictionary, id: String) -> bool:
+func _side_ready(state: Dictionary, id: String, row: Dictionary, letter: String) -> bool:
 	if _rules.statements.has(id):
-		return _id_list(state, "heard_statements").has(id)
+		return _statement_satisfies(state, id, {
+			"statement": id,
+			"parts": row.get("%s_parts" % letter, []),
+			"exact_time": row.get("%s_exact_time" % letter, false) == true,
+		})
 	if _rules.evidence.has(id):
 		return _id_list(state, "opened_evidence").has(id)
 	return false
@@ -990,6 +1193,187 @@ func _pair_key(left: String, right: String) -> String:
 	return "%s\n%s" % [right, left]
 
 
+func _conflict_row(id: String) -> Dictionary:
+	for row in _conflicts:
+		if row is Dictionary and str((row as Dictionary).get("id", "")) == id:
+			return row
+	return {}
+
+
+func _side_letter(row: Dictionary, id: String) -> String:
+	if str(row.get("a", "")) == id:
+		return "a"
+	return "b"
+
+
+func _statement_satisfies(state: Dictionary, statement_id: String, cond: Dictionary) -> bool:
+	if not _id_list(state, "heard_statements").has(statement_id):
+		return false
+	var book := _notebook_map(state)
+	if not book.has(statement_id):
+		return true
+	var entry: Dictionary = book[statement_id] if book[statement_id] is Dictionary else {}
+	if str(entry.get("core", "")) != "full":
+		return false
+	var needed: Array = cond.get("parts", []) if cond.get("parts") is Array else []
+	var parts: Dictionary = entry.get("parts", {}) if entry.get("parts") is Dictionary else {}
+	for part_id in needed:
+		if str(parts.get(str(part_id), "none")) != "full":
+			return false
+	if cond.get("exact_time") == true and entry.get("time_exact") != true:
+		return false
+	return true
+
+
+func _notebook_map(state: Dictionary) -> Dictionary:
+	var value = state.get("notebook")
+	if value is Dictionary:
+		return value
+	var created := {}
+	state["notebook"] = created
+	return created
+
+
+func _copy_notebook(value) -> Dictionary:
+	var copy := {}
+	if value is not Dictionary:
+		return copy
+	for statement_id in (value as Dictionary).keys():
+		var entry = (value as Dictionary)[statement_id]
+		if entry is Dictionary:
+			copy[str(statement_id)] = (entry as Dictionary).duplicate(true)
+	return copy
+
+
+func _known_notebook(value) -> Dictionary:
+	var copy := _copy_notebook(value)
+	var kept := {}
+	for statement_id in copy.keys():
+		if _rules.statements.has(statement_id):
+			kept[statement_id] = copy[statement_id]
+	return kept
+
+
+func _copy_notes(value) -> Array:
+	var notes: Array = []
+	if value is not Array:
+		return notes
+	for row in value:
+		if row is Dictionary and str((row as Dictionary).get("text", "")).strip_edges() != "":
+			notes.append((row as Dictionary).duplicate(true))
+	return notes
+
+
+func _known_notes(value) -> Array:
+	var notes: Array = []
+	for row in _copy_notes(value):
+		var owner := str((row as Dictionary).get("character_id", ""))
+		if _rules.chars.has(owner):
+			notes.append(row)
+	return notes
+
+
+func _vague_mark(statement_id: String, entry: Dictionary) -> bool:
+	if entry.is_empty() or entry.get("time_exact") == true or not _demands_exact(statement_id):
+		return false
+	var parts: Dictionary = entry.get("parts", {}) if entry.get("parts") is Dictionary else {}
+	for part in statement_parts(statement_id):
+		if part is Dictionary and str((part as Dictionary).get("type", "")) == "time" and str(parts.get(str((part as Dictionary).get("id", "")), "none")) != "none":
+			return true
+	return false
+
+
+func _hearsay_label(statement_id: String, entry: Dictionary) -> String:
+	if entry.is_empty():
+		return ""
+	var parts: Dictionary = entry.get("parts", {}) if entry.get("parts") is Dictionary else {}
+	for part in statement_parts(statement_id):
+		if not (part is Dictionary):
+			continue
+		if str((part as Dictionary).get("type", "")) != "source":
+			continue
+		if str(parts.get(str((part as Dictionary).get("id", "")), "none")) != "full":
+			continue
+		if str((part as Dictionary).get("value", "")).to_lower().contains("чуж"):
+			return HEARSAY
+	return ""
+
+
+func _demands_exact(statement_id: String) -> bool:
+	if not _exact_ready:
+		_exact_ready = true
+		_exact_ids = {}
+		for layer_id in _rules.layers.keys():
+			for way in _ways(_layer(str(layer_id))):
+				for cond in way:
+					if cond is Dictionary and (cond as Dictionary).get("exact_time") == true:
+						_exact_ids[str((cond as Dictionary).get("statement", ""))] = true
+		for row in _conflicts:
+			if not (row is Dictionary):
+				continue
+			for letter in ["a", "b"]:
+				if (row as Dictionary).get("%s_exact_time" % letter) == true:
+					_exact_ids[str((row as Dictionary).get(letter, ""))] = true
+	return _exact_ids.has(statement_id)
+
+
+func _time_verdict(case_value: String, reply: String) -> String:
+	var wanted := _clock_minutes(case_value)
+	var found := _clocks_in(reply)
+	if wanted >= 0 and found.has(wanted):
+		return "exact"
+	if not found.is_empty():
+		return "wrong"
+	var lower := reply.to_lower()
+	for cue in ["около", "примерно", "вроде", "ближе", "полноч", "полден", "вечер", "ноч", "после", "перед", "район", "часу", "часа", "часам"]:
+		if lower.contains(cue):
+			return "vague"
+	return "absent"
+
+
+func _clock_minutes(text: String) -> int:
+	var pattern := RegEx.new()
+	pattern.compile("(\\d{1,2})[:.](\\d{2})")
+	var hit := pattern.search(text)
+	if hit == null:
+		return -1
+	var hour := int(hit.get_string(1))
+	var minute := int(hit.get_string(2))
+	if hour > 23 or minute > 59:
+		return -1
+	return hour * 60 + minute
+
+
+func _clocks_in(text: String) -> Array:
+	var found: Array = []
+	var pattern := RegEx.new()
+	pattern.compile("(\\d{1,2})[:.](\\d{2})")
+	var from := 0
+	while true:
+		var hit := pattern.search(text, from)
+		if hit == null:
+			break
+		var hour := int(hit.get_string(1))
+		var minute := int(hit.get_string(2))
+		if hour <= 23 and minute <= 59:
+			var value := hour * 60 + minute
+			if not found.has(value):
+				found.append(value)
+		from = hit.get_end()
+	return found
+
+
+func _bare_statement(text: String) -> String:
+	var id := text
+	var bang := id.find("!")
+	if bang >= 0:
+		id = id.substr(0, bang)
+	var hash := id.find("#")
+	if hash >= 0:
+		id = id.substr(0, hash)
+	return id
+
+
 func _conflict_text(id: String) -> String:
 	for row in _conflicts:
 		if str((row as Dictionary).get("id", "")) == id:
@@ -1007,7 +1391,16 @@ func _index_conflicts() -> void:
 		var left := str(body.get("a", ""))
 		var right := str(body.get("b", ""))
 		var id := str(body.get("id", ""))
-		var packed := {"id": id, "a": left, "b": right, "description": str(body.get("description", ""))}
+		var packed := {
+			"id": id,
+			"a": left,
+			"b": right,
+			"description": str(body.get("description", "")),
+			"a_parts": body.get("a_parts", []) if body.get("a_parts") is Array else [],
+			"b_parts": body.get("b_parts", []) if body.get("b_parts") is Array else [],
+			"a_exact_time": body.get("a_exact_time", false) == true,
+			"b_exact_time": body.get("b_exact_time", false) == true,
+		}
 		_conflicts.append(packed)
 		_by_pair[_pair_key(left, right)] = id
 
@@ -1260,6 +1653,7 @@ func _result(state: Dictionary, character_id: String, active_at_start: Array, re
 			refuted.append({
 				"layer_id": layer_id,
 				"caught_by": caught.get(layer_id, []),
+				"spoken": lie_spoken(state, str(layer_id)),
 			})
 		else:
 			cascade_only.append(layer_id)
@@ -1272,7 +1666,7 @@ func _result(state: Dictionary, character_id: String, active_at_start: Array, re
 		"refuted_legends": refuted,
 		"demand_show": demand,
 		"turn_event": _turn_lines(shown, button_retold + oral_statements, demand, refuted),
-		"feed": _feed_lines(character_id, shown, button_retold, removed_active),
+		"feed": _feed_lines(state, character_id, shown, button_retold, removed_active),
 		"world": world(state, character_id),
 		"active_layers": active_layers(state, character_id),
 		"needs_actor_repeat": not removed_active.is_empty() or not demand.is_empty(),
@@ -1280,7 +1674,7 @@ func _result(state: Dictionary, character_id: String, active_at_start: Array, re
 	}
 
 
-func _feed_lines(character_id: String, shown: Array, retold: Array, removed_active: Array) -> Array:
+func _feed_lines(state: Dictionary, character_id: String, shown: Array, retold: Array, removed_active: Array) -> Array:
 	var lines: Array = []
 	for evidence_id in shown:
 		lines.append({
@@ -1301,7 +1695,9 @@ func _feed_lines(character_id: String, shown: Array, retold: Array, removed_acti
 		if note == "":
 			plain = true
 			continue
-		lines.append({"kind": "lie_broken", "text": note, "layer_id": str(layer_id)})
+		if lie_spoken(state, str(layer_id)):
+			continue
+		lines.append({"kind": "lie_broken", "text": reveal_line(note), "layer_id": str(layer_id)})
 	if plain:
 		lines.append({"kind": "lie_broken", "text": _changed_line(character_id), "layer_id": ""})
 	return lines
@@ -1319,17 +1715,21 @@ func _turn_lines(shown: Array, retold: Array, demand: Array, refuted: Array) -> 
 	for row in refuted:
 		if not (row is Dictionary):
 			continue
-		lines.append(_refuted_line(str((row as Dictionary).get("layer_id", "")), _as_array((row as Dictionary).get("caught_by"))))
+		lines.append(_refuted_line(str((row as Dictionary).get("layer_id", "")), _as_array((row as Dictionary).get("caught_by")), (row as Dictionary).get("spoken") == true))
 	return lines
 
 
-func _refuted_line(layer_id: String, keys: Array) -> String:
+func _refuted_line(layer_id: String, keys: Array, spoken: bool) -> String:
 	var body := _layer(layer_id)
 	var legend: Dictionary = body.get("legend", {}) if body.get("legend") is Dictionary else {}
 	var caught := _caught_phrase(keys)
+	if spoken:
+		if legend.get("hide") == true:
+			return "Ты скрывал то, что теперь известно: тебя поймали на %s. Теперь ты знаешь о себе то, что в картине мира. Перейди к новой версии естественно, помня, что раньше об этом молчал." % caught
+		return "Твоя версия „%s“ опровергнута: тебя поймали на %s. Теперь ты знаешь о себе то, что в картине мира. Перейди к новой версии естественно, помня, что раньше говорил другое." % [str(legend.get("text", "")), caught]
 	if legend.get("hide") == true:
-		return "Ты скрывал то, что теперь известно: тебя поймали на %s. Теперь ты знаешь о себе то, что в картине мира. Перейди к новой версии естественно, помня, что раньше об этом молчал." % caught
-	return "Твоя версия „%s“ опровергнута: тебя поймали на %s. Теперь ты знаешь о себе то, что в картине мира. Перейди к новой версии естественно, помня, что раньше говорил другое." % [str(legend.get("text", "")), caught]
+		return "Ты скрывал то, что теперь известно. Следователь знает правду об этом, не ври. Ты этого вслух не говорил. Отреагируй на улику и не оправдывайся. Речь о %s." % caught
+	return "Следователь знает правду вместо твоей версии „%s“, не ври об этом. Ты этого вслух не говорил — не оправдывайся и не признавайся в словах, которых не было. Речь о %s." % [str(legend.get("text", "")), caught]
 
 
 func _caught_phrase(keys: Array) -> String:
@@ -1339,7 +1739,7 @@ func _caught_phrase(keys: Array) -> String:
 		if text.begins_with("evidence:"):
 			parts.append("улике „%s“" % _evidence_title(text.trim_prefix("evidence:")))
 		elif text.begins_with("statement:"):
-			var statement_id := text.trim_prefix("statement:")
+			var statement_id := _bare_statement(text.trim_prefix("statement:"))
 			var owner := _statement_owner(statement_id)
 			parts.append("словах %s: „%s“" % [_character_name(owner), statement_quote(statement_id)])
 	var packed := PackedStringArray()
@@ -1378,9 +1778,18 @@ func _grant_statement(state: Dictionary, character_id: String, statement_id: Str
 	for layer_id in _as_array(_order.get(character_id)):
 		if _removed(state, character_id).has(layer_id):
 			continue
-		if _mentions(_layer(str(layer_id)), "statement", statement_id):
-			if _add_key(state, character_id, str(layer_id), "statement:%s" % statement_id):
-				added = true
+		var body := _layer(str(layer_id))
+		for way in _ways(body):
+			for cond in way:
+				if not (cond is Dictionary):
+					continue
+				var card := cond as Dictionary
+				if not card.has("statement") or str(card.get("statement", "")) != statement_id:
+					continue
+				if not _statement_satisfies(state, statement_id, card):
+					continue
+				if _add_key(state, character_id, str(layer_id), _cond_key(card)):
+					added = true
 	return added
 
 
@@ -1446,7 +1855,19 @@ func _cond_key(cond: Dictionary) -> String:
 	if cond.has("evidence"):
 		return "evidence:%s" % str(cond.get("evidence"))
 	if cond.has("statement"):
-		return "statement:%s" % str(cond.get("statement"))
+		var parts: Array = []
+		if cond.get("parts") is Array:
+			for part in cond.get("parts"):
+				var part_id := str(part).strip_edges()
+				if part_id != "" and not parts.has(part_id):
+					parts.append(part_id)
+		parts.sort()
+		var key := "statement:%s" % str(cond.get("statement"))
+		if not parts.is_empty():
+			key += "#" + "+".join(parts)
+		if cond.get("exact_time") == true:
+			key += "!"
+		return key
 	return ""
 
 

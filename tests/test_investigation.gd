@@ -31,8 +31,13 @@ func test_screen_opens_with_greeting() -> void:
 
 func test_switch_stub_reply_and_restored_feed() -> void:
 	_begin()
-	_developer()
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "developer", true)
+	LLMConfig.invalidate_cache()
+	LLM.reload_client()
+	assert_false(Game.uses_stub())
 	assert_true(Game.start_case(PATH))
+	(LLM.client as MockLLMClient).enqueue(MockLLMClient.stub_result("Где ты был?"))
 	var screen := await _open()
 	var tension := screen.find_child("TensionLabel", true, false) as Label
 	assert_true(tension != null and tension.visible)
@@ -69,6 +74,8 @@ func test_switch_stub_reply_and_restored_feed() -> void:
 	assert_eq(str((lines[1] as Dictionary).get("text")), "Где ты был?")
 	assert_eq(str((lines[2] as Dictionary).get("text")), "[заглушка] Где ты был?")
 	assert_true(_feed(screen).contains("[заглушка] Где ты был?"))
+	assert_eq(field.text, "")
+	assert_eq(Game.notebook_rows().size(), 0)
 	var snapshot: Array = lines.duplicate(true)
 	var vivian: Array = Game.log_lines("vivian").duplicate(true)
 	screen.free()
@@ -216,17 +223,23 @@ func _wipe() -> void:
 func test_present_evidence_updates_feed_and_badges() -> void:
 	_begin()
 	_developer()
+	SettingsStore.save_value("llm", "provider", "mock")
+	LLMConfig.invalidate_cache()
+	LLM.reload_client()
 	assert_true(Game.start_case(PATH))
 	Game.dev_open_all_evidence()
 	assert_true(Game.evidence_badges().has("ev_cloakbook"))
+	(LLM.client as MockLLMClient).enqueue(MockLLMClient.stub_result("Книга моя."))
 	assert_true(Game.present_evidence("ev_cloakbook"))
+	await _frames(4)
 	var feed := Game.log_lines("malone")
 	var texts: Array = []
 	for entry in feed:
 		if entry is Dictionary:
 			texts.append(str((entry as Dictionary).get("text", "")))
 	assert_true(texts.has("Вы показали: Гардеробная книга"))
-	assert_true(texts.has("Мэлоун признал, что уходил из бара"))
+	assert_true(texts.has("Улика раскрыла: Мэлоун уходил из бара"))
+	assert_false(texts.has("Мэлоун признал, что уходил из бара"))
 	var screen := await _open()
 	(screen.find_child("EvidenceTab", true, false) as Button).pressed.emit()
 	await _frames(2)
@@ -239,12 +252,15 @@ func test_present_evidence_updates_feed_and_badges() -> void:
 	_end()
 
 
-func test_stub_fills_notebook_badges() -> void:
+func test_developer_mode_does_not_dump_the_notebook() -> void:
 	_begin()
 	_developer()
+	assert_false(Game.uses_stub())
 	assert_true(Game.start_case(PATH))
+	var before := Game.notebook_rows().size()
 	assert_true(Game.submit_line("Что ты знаешь?"))
-	assert_true(Game.notebook_badges().size() > 0 or Game.notebook_rows().size() > 0)
+	assert_eq(Game.notebook_rows().size(), before)
+	assert_eq(Game.notebook_badges().size(), 0)
 	_end()
 
 
@@ -267,7 +283,12 @@ func test_side_tabs_show_cards_and_notes_at_tablet_size() -> void:
 	assert_true(card.visible)
 	assert_true(card.size.x > 80.0, str(card.size))
 	assert_true(card.size.y > 20.0, str(card.size))
-	assert_true(Game.submit_line("Что ты знаешь?"))
+	Game.apply_statement_check("malone", "Я стоял за стойкой и никуда не отлучался.", {
+		"statements": [{"id": "malone_l_bar", "core": "full", "parts": [], "entry": "стоял за стойкой и никуда не отлучался"}],
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
 	screen._show_tab("notebook")
 	await _frames(3)
 	var note := _find_prefix(screen, "Note_")

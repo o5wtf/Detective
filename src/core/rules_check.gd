@@ -128,12 +128,12 @@ static func agnes_sand() -> String:
 	var turn := rules.apply(state, "agnes", {"retell": ["p_f_gun"]})
 	if turn.get("removed_active") != ["agnes_l_sand"]:
 		return "слова Пратта о кольте не сняли песок: %s" % [turn.get("removed_active")]
-	if not _feed_has(turn, "Агнес показала, что блестит в пожарном ящике"):
+	if not _feed_has(turn, "Улика раскрыла: Агнес показала, что блестит в пожарном ящике"):
 		return "нет пометки про пожарный ящик"
 	if not _ids(turn.get("world")).has("a_f_sand"):
 		return "правда про песок не открылась"
 	var event := _join(turn.get("turn_event"))
-	if not event.contains("Ты скрывал то, что теперь известно") or not event.contains("словах Сеймур Пратт"):
+	if not event.contains("Ты скрывал то, что теперь известно") or not event.contains("не ври") or not event.contains("словах Сеймур Пратт"):
 		return "скрывающая ложь не описана в событии хода"
 	return ""
 
@@ -177,8 +177,10 @@ static func intermediate_silent() -> String:
 		return "промежуточный слой попал в событие хода или в ленту"
 	if not event.contains("наливал, никуда не отлучался"):
 		return "в событии нет легенды, которая была активна"
-	if not feed.contains("Мэлоун признал, что уходил из бара"):
+	if not feed.contains("Улика раскрыла: Мэлоун уходил из бара"):
 		return "в ленте нет пометки про бар"
+	if feed.contains("признал"):
+		return "в ленте признание, хотя ложь не звучала"
 	return ""
 
 
@@ -247,8 +249,8 @@ static func break_notes() -> String:
 	var texts := _feed_texts(turn)
 	var expected := [
 		"Вы показали: Гардеробная книга",
-		"Мэлоун признал, что уходил из бара",
-		"Мэлоун признал, что выдумал ссору Пратта с хозяином",
+		"Улика раскрыла: Мэлоун уходил из бара",
+		"Улика раскрыла: Мэлоун выдумал ссору Пратта с хозяином",
 	]
 	if texts != expected:
 		return "лента: %s" % [texts]
@@ -257,7 +259,7 @@ static func break_notes() -> String:
 		return "событие хода не начинается с показанной книги"
 	if not event.contains("№1, Мэлоун"):
 		return "в событии нет текста книги"
-	if not event.contains("Твоя версия „наливал, никуда не отлучался“ опровергнута: тебя поймали на улике „Гардеробная книга“."):
+	if not event.contains("наливал, никуда не отлучался") or not event.contains("не ври") or event.contains("тебя поймали"):
 		return "нет строки про снятую легенду бара"
 	return ""
 
@@ -275,7 +277,7 @@ static func gender_line() -> String:
 		return "осталась авторская пометка, хотя её стёрли"
 	var mixed := RulesEngine.new(_without_notes(data, ["malone_l_bar"]))
 	var half := mixed.apply(_with(mixed, ["ev_cloakbook"], []), "malone", {"show": ["ev_cloakbook"]})
-	if _count_feed(half, "Мэлоун изменил показания") != 1 or not _feed_has(half, "Мэлоун признал, что выдумал ссору Пратта с хозяином"):
+	if _count_feed(half, "Мэлоун изменил показания") != 1 or not _feed_has(half, "Улика раскрыла: Мэлоун выдумал ссору Пратта с хозяином"):
 		return "своя пометка и общая строка не сошлись"
 	var female := RulesEngine.new(_without_notes(data, ["vivian_l_grief", "vivian_l_cigs"]))
 	var vivian := female.apply(_with(female, ["ev_reel"], []), "vivian", {"show": ["ev_reel"]})
@@ -528,10 +530,10 @@ static func _alibi(field: String, statement_id: String) -> String:
 		return "под алиби не открылись две легенды"
 	if active.has("vivian_l_dressing"):
 		return "алиби осталось активным"
-	if not _feed_has(turn, "Вивиан признала, что в антракте поднималась к мужу"):
+	if not _feed_has(turn, "Улика раскрыла: Вивиан в антракте поднималась к мужу"):
 		return "нет пометки про антракт"
 	var event := _join(turn.get("turn_event"))
-	if not event.contains("Твоя версия „весь антракт переодевалась ко второму отделению, одна“ опровергнута"):
+	if not event.contains("весь антракт переодевалась ко второму отделению, одна") or not event.contains("не ври"):
 		return "в событии хода нет снятого алиби"
 	if field == "retell":
 		var expected := "Вы пересказали слова Агнес: „22:48: видела, как Вивиан в антракте, прямо в концертном платье, поднялась по лестнице наверх, к мужу“"

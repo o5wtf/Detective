@@ -58,6 +58,7 @@ func test_prepared_talk_is_scored_and_compared() -> void:
 	assert_true(text.contains("Джо Мэлоун — 4/10"))
 	assert_true(text.contains("Вопрос: «Дай мобильник.»"))
 	assert_true(text.contains("Почему: вышел из образа"))
+	assert_true(text.contains("Ремарка: протягивает трубку"))
 	assert_true(text.contains("Стоимость прогона: $0.012300"))
 	assert_true(text.contains("Джо Мэлоун: было 7, стало 4"))
 	assert_false(text.contains("GEMINI"))
@@ -82,6 +83,16 @@ func test_rate_wait_grows_and_honors_retry_after() -> void:
 	var short := ProbeReport.parse_args(PackedStringArray(["--character=agnes"]))
 	assert_eq(str(short.get("character", "")), "agnes")
 	assert_eq(float(short.get("pause", 0.0)), 1.0)
+	assert_true(ProbeReport.wants_help(PackedStringArray(["--help"])))
+	assert_true(ProbeReport.usage().contains("--character"))
+	var nested := {"score": 3, "issues": [{"question": "Где?", "reply": "На Кленовой улице.", "reason": {"why": "выдумал улицу"}}]}
+	var read := ProbeReport.read_verdict({"ok": true, "json": nested, "raw_text": ""})
+	assert_eq(str((read.get("issues") as Array)[0].get("reason")), "выдумал улицу")
+	var places := ProbeReport.invented_details("Он жил на Кленовой улице.", FileAccess.get_file_as_string(CASE_PATH))
+	assert_true(places.has("Кленовой улице"))
+	var rules := RulesEngine.load_path(CASE_PATH)
+	var gaps := ProbeReport.notebook_gaps(rules, "Мэлоун видел это в 23:35", "Пратт шёл в 23:35")
+	assert_false(gaps.is_empty())
 
 
 func _pack() -> Dictionary:

@@ -85,7 +85,8 @@ func test_prepared_lock_falls_in_the_same_turn_and_stays_out_of_the_feed() -> vo
 	for row in turn.get("feed"):
 		feed += str((row as Dictionary).get("text", ""))
 	assert_false(feed.contains("причале"))
-	assert_true(feed.contains("Мэлоун признал, что уходил из бара"))
+	assert_true(feed.contains("Улика раскрыла: Мэлоун уходил из бара"))
+	assert_false(feed.contains("признал"))
 
 
 func test_ledger_and_the_report_do_not_fall_together() -> void:

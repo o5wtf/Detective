@@ -31,10 +31,16 @@ static func note(model: String, prompt_tokens: int, thought_tokens: int, output_
 			_add_named("role_%s_usd" % role, cost)
 	if role == "summary":
 		_add_fold(counted, cost if cost > 0.0 else 0.0)
+	if role == "check":
+		_add_check(counted, cost if cost > 0.0 else 0.0)
 	if cost <= 0.0:
 		return
 	session_usd += cost
 	_add_total(cost)
+
+
+static func check_today() -> Dictionary:
+	return _day_pair("check_day", "check_requests", "check_usd")
 
 
 static func fold_today() -> Dictionary:
@@ -133,17 +139,37 @@ static func _add_today(requests: int, usd: float) -> void:
 
 
 static func _add_fold(requests: int, usd: float) -> void:
+	_add_day("fold_day", "fold_requests", "fold_usd", requests, usd)
+
+
+static func _add_check(requests: int, usd: float) -> void:
+	_add_day("check_day", "check_requests", "check_usd", requests, usd)
+
+
+static func _day_pair(day_key: String, count_key: String, usd_key: String) -> Dictionary:
+	var file := ConfigFile.new()
+	if file.load(store_path) != OK:
+		return {"requests": 0, "usd": 0.0}
+	if str(file.get_value("spend", day_key, "")) != _today_key():
+		return {"requests": 0, "usd": 0.0}
+	return {
+		"requests": int(file.get_value("spend", count_key, 0)),
+		"usd": float(file.get_value("spend", usd_key, 0.0)),
+	}
+
+
+static func _add_day(day_key: String, count_key: String, usd_key: String, requests: int, usd: float) -> void:
 	if requests <= 0 and usd <= 0.0:
 		return
 	var file := ConfigFile.new()
 	file.load(store_path)
 	var day := _today_key()
-	var same := str(file.get_value("spend", "fold_day", "")) == day
-	var count := int(file.get_value("spend", "fold_requests", 0)) if same else 0
-	var amount := float(file.get_value("spend", "fold_usd", 0.0)) if same else 0.0
-	file.set_value("spend", "fold_day", day)
-	file.set_value("spend", "fold_requests", count + requests)
-	file.set_value("spend", "fold_usd", amount + usd)
+	var same := str(file.get_value("spend", day_key, "")) == day
+	var count := int(file.get_value("spend", count_key, 0)) if same else 0
+	var amount := float(file.get_value("spend", usd_key, 0.0)) if same else 0.0
+	file.set_value("spend", day_key, day)
+	file.set_value("spend", count_key, count + requests)
+	file.set_value("spend", usd_key, amount + usd)
 	file.save(store_path)
 
 

@@ -29,6 +29,10 @@ var _fold_epoch := 0
 var _fold_busy := false
 var _fold_pending: Dictionary = {}
 var _summary_client: GeminiClient
+var _check_mock: MockLLMClient
+var _check_epoch := 0
+var _check_wait: Dictionary = {}
+var _check_client: GeminiClient
 
 
 func _ready() -> void:
@@ -77,6 +81,8 @@ func inspect(id: String, expected_hash: String) -> Dictionary:
 	var reason := SaveState.problem(loaded, id, expected_hash)
 	if reason == "missing":
 		return {"status": "new", "reason": "", "from_backup": false}
+	if reason == "version":
+		return {"status": "playing", "reason": "version", "from_backup": false, "restart": true}
 	if reason != "":
 		return {"status": "blocked", "reason": reason, "from_backup": loaded.get("from_backup", false)}
 	var solved := _solved(loaded.get("state"))
@@ -117,6 +123,8 @@ func open_case(path: String) -> Dictionary:
 		return {"ok": false, "reason": "missing"}
 	var loaded := SaveState.read(case_id)
 	var reason := SaveState.problem(loaded, case_id, case_hash)
+	if reason == "version":
+		return _restart_old_save(path)
 	if reason != "":
 		clear_party()
 		return {"ok": false, "reason": reason}
@@ -235,12 +243,13 @@ func load_snapshot(slot: int) -> Dictionary:
 	return {"ok": true, "reason": ""}
 
 
-## Заглушка остаётся только в режиме разработчика.
+## Заглушка только пока живой актёр не включён. Режим разработчика её не включает:
+## в нём те же ответы, плюс числа напряжения.
 const ACTOR_READY := true
 
 
 func uses_stub() -> bool:
-	return not ACTOR_READY or SettingsStore.load_current().developer
+	return not ACTOR_READY
 
 
 func last_turn_line() -> String:
@@ -421,7 +430,6 @@ func _apply_stub(action: Dictionary, trimmed: String) -> bool:
 		TurnSession.remember(_party, id, "character", reply)
 	TurnSession.commit_shown(_party, id, _emotion_of(id), str(phase.get("prompt_step", "")))
 	Tension.closing(case_data if case_data is Dictionary else {}, _party, id, {"marks_ok": false}, trimmed, phase, {}, [])
-	_stub_record_voiced(id)
 	is_busy = false
 	state = _party
 	return save_now()
@@ -433,6 +441,11 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 	var draft: Dictionary = turn.get("state")
 	TurnSession.note_memory(draft, id, action, turn)
 	var data: Dictionary = case_data if case_data is Dictionary else {}
+	_resume_check(id)
+	for line in StatementCheck.denial_lines(draft, id, trimmed):
+		var events: Array = turn.get("turn_event", []) if turn.get("turn_event") is Array else []
+		events.append(line)
+		turn["turn_event"] = events
 	var box := {"logged": false}
 	_session.on_reply = func(partial: Dictionary) -> void:
 		if box["logged"] or token != _turn_token:
@@ -440,9 +453,11 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		_write_turn(draft, id, trimmed, turn, partial)
 		box["logged"] = true
 		pending["typing"] = false
+		pending["restore"] = ""
 		_party = draft
 		state = _party
 		turn_settled.emit()
+		_start_check(id, str(partial.get("reply", "")), str(partial.get("remark", "")), trimmed)
 	var result: Dictionary = await _session.play(LLM.client, _rules, data, draft, id, action, trimmed, turn)
 	if token != _turn_token:
 		if box["logged"]:
@@ -456,6 +471,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 			state = _party
 			save_now()
 			_flush_fold()
+			_flush_check()
 			_fold_memory(id)
 			turn_settled.emit()
 			return
@@ -473,6 +489,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		}
 		is_busy = false
 		_flush_fold()
+		_flush_check()
 		turn_settled.emit()
 		return
 	if box["logged"]:
@@ -481,6 +498,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		_write_turn(draft, id, trimmed, turn, result)
 		if bool(result.get("tail_lost", false)):
 			_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
+		_start_check(id, str(result.get("reply", "")), str(result.get("remark", "")), trimmed)
 	_apply_actor_marks(draft, id, result)
 	_party = draft
 	is_busy = false
@@ -488,6 +506,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 	state = _party
 	save_now()
 	_flush_fold()
+	_flush_check()
 	_fold_memory(id)
 	turn_settled.emit()
 
@@ -559,6 +578,8 @@ func _fold_same(epoch: int, case_now: String) -> bool:
 func _retire_fold() -> void:
 	_fold_epoch += 1
 	_fold_pending = {}
+	_check_epoch += 1
+	_check_wait = {}
 
 
 ## Отдельный клиент, чтобы сжатие не занимало очередь хода.
@@ -579,6 +600,189 @@ func _summary_gemini() -> GeminiClient:
 	else:
 		_summary_client.apply_config(LLMConfig.load_settings())
 	return _summary_client
+
+
+func _restart_old_save(path: String) -> Dictionary:
+	SaveState.discard(case_id)
+	if not start_case(path):
+		return {"ok": false, "reason": "version"}
+	var who := str(_party.get("current_character_id", ""))
+	_rules.append_log(_party, who, {"kind": "notice", "text": UiStrings.SAVE_RESTARTED})
+	if not save_now():
+		return {"ok": false, "reason": "corrupt"}
+	return {"ok": true, "reason": "", "restarted": true, "warning": UiStrings.SAVE_RESTARTED}
+
+
+func _check_job(character_id: String, reply: String, remark: String, player: String, only_ids: Array, note: bool) -> Dictionary:
+	return {
+		"epoch": _check_epoch,
+		"case_id": case_id,
+		"character_id": character_id,
+		"reply": reply,
+		"remark": remark,
+		"player": player,
+		"only_ids": only_ids,
+		"note": note,
+	}
+
+
+func _start_check(character_id: String, reply: String, remark: String, player: String) -> void:
+	if uses_stub() or not _playing or _rules == null or reply.strip_edges() == "":
+		return
+	_run_check(_check_job(character_id, reply, remark, player, [], false))
+
+
+func _resume_check(character_id: String) -> void:
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}
+	var pending_check = card.get("pending_check", {})
+	if pending_check is not Dictionary or (pending_check as Dictionary).is_empty():
+		return
+	card["pending_check"] = {}
+	characters[character_id] = card
+	_party["characters"] = characters
+	var job := _check_job(
+		character_id,
+		str((pending_check as Dictionary).get("reply", "")),
+		str((pending_check as Dictionary).get("remark", "")),
+		str((pending_check as Dictionary).get("player", "")),
+		(pending_check as Dictionary).get("only_ids", []) if (pending_check as Dictionary).get("only_ids") is Array else [],
+		(pending_check as Dictionary).get("note") == true
+	)
+	_run_check(job)
+
+
+func _run_check(job: Dictionary) -> void:
+	var client := _checker_client()
+	if client == null or _rules == null:
+		_store_pending_check(job)
+		return
+	var settings := LLMConfig.load_settings()
+	var request := StatementCheck.request(
+		_rules,
+		case_data if case_data is Dictionary else {},
+		_party,
+		str(job.get("character_id", "")),
+		str(job.get("reply", "")),
+		str(job.get("remark", "")),
+		str(job.get("player", "")),
+		settings.actor_model,
+		job.get("only_ids", []) if job.get("only_ids") is Array else []
+	)
+	var attempt := 0
+	var result: Dictionary = {}
+	while true:
+		result = await client.generate(request)
+		var error := str(result.get("error", ""))
+		if result.get("ok", false) or not StatementCheck.retryable(error) or attempt >= 2:
+			break
+		attempt += 1
+		if not (client is MockLLMClient):
+			var tree := get_tree()
+			if tree != null:
+				await tree.create_timer(1.0 if attempt == 1 else 3.0).timeout
+		if int(job.get("epoch", -1)) != _check_epoch:
+			return
+	if int(job.get("epoch", -1)) != _check_epoch or str(job.get("case_id", "")) != case_id or not _playing:
+		return
+	var payload := StatementCheck.read(result)
+	if payload.is_empty():
+		_store_pending_check(job)
+		return
+	if is_busy:
+		job["payload"] = payload
+		_check_wait = job
+		return
+	_land_check(job, payload)
+
+
+func _flush_check() -> void:
+	if _check_wait.is_empty() or is_busy:
+		return
+	var job := _check_wait.duplicate(true)
+	_check_wait = {}
+	if int(job.get("epoch", -1)) != _check_epoch or str(job.get("case_id", "")) != case_id:
+		return
+	_land_check(job, job.get("payload", {}) if job.get("payload") is Dictionary else {})
+
+
+func _land_check(job: Dictionary, payload: Dictionary) -> void:
+	if _rules == null or not _playing or payload.is_empty():
+		return
+	var character_id := str(job.get("character_id", ""))
+	var spoken := str(job.get("reply", ""))
+	if job.get("note") == true:
+		spoken = "%s\n%s" % [spoken, str(job.get("player", ""))]
+	var applied := StatementCheck.apply(_rules, _party, character_id, spoken, payload)
+	_party = applied.get("state", _party)
+	for statement_id in applied.get("added", []):
+		_badge_on(_party, "notebook", str(statement_id))
+	for evidence_id in applied.get("opened", []):
+		_badge_on(_party, "evidence", str(evidence_id))
+	for row in applied.get("feed", []):
+		if row is Dictionary:
+			_rules.append_log(_party, character_id, row)
+	if job.get("note") == true and (applied.get("added", []) as Array).is_empty():
+		_party = _rules.add_player_note(_party, character_id, str(job.get("player", "")), str(job.get("reply", "")))
+	_clear_pending_check(character_id)
+	state = _party
+	save_now()
+	if not is_busy:
+		turn_settled.emit()
+
+
+func _store_pending_check(job: Dictionary) -> void:
+	if int(job.get("epoch", -1)) != _check_epoch or not _playing:
+		return
+	var character_id := str(job.get("character_id", ""))
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}
+	if card.is_empty():
+		return
+	card["pending_check"] = {
+		"reply": str(job.get("reply", "")),
+		"remark": str(job.get("remark", "")),
+		"player": str(job.get("player", "")),
+		"only_ids": job.get("only_ids", []),
+		"note": job.get("note") == true,
+	}
+	characters[character_id] = card
+	_party["characters"] = characters
+	state = _party
+	save_now()
+
+
+func _clear_pending_check(character_id: String) -> void:
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}
+	if card.is_empty():
+		return
+	card["pending_check"] = {}
+	characters[character_id] = card
+	_party["characters"] = characters
+
+
+func _checker_client() -> LLMClient:
+	var main := LLM.client
+	if main == null:
+		return null
+	if main is GeminiClient:
+		return _checker_gemini()
+	# Заглушка и тестовый клиент не делят очередь с актёром и сжатием.
+	if _check_mock == null or not is_instance_valid(_check_mock):
+		_check_mock = MockLLMClient.new()
+		add_child(_check_mock)
+	return _check_mock
+
+
+func _checker_gemini() -> GeminiClient:
+	if _check_client == null or not is_instance_valid(_check_client):
+		_check_client = GeminiClient.new()
+		_check_client.apply_config(LLMConfig.load_settings())
+		add_child(_check_client)
+	else:
+		_check_client.apply_config(LLMConfig.load_settings())
+	return _check_client
 
 
 func _write_turn(draft: Dictionary, id: String, trimmed: String, turn: Dictionary, result: Dictionary) -> void:
@@ -680,20 +884,41 @@ func mark_evidence_seen(evidence_id: String) -> void:
 
 
 func dev_record_statements() -> String:
+	return UiStrings.RECORD_DISABLED
+
+
+func record_manual_note(character_id: String, note: String, reply: String) -> String:
 	if not _playing or _rules == null:
 		return UiStrings.SPOIL_NONE
-	var count := 0
-	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
-	for character_id in characters.keys():
-		var heard := _rules.hear(_party, str(character_id), _rules.visible_statement_ids(_party, str(character_id)))
-		_party = heard.get("state", _party)
-		for statement_id in heard.get("added", []):
-			_badge_add("notebook", str(statement_id))
-			count += 1
+	var text := note.strip_edges()
+	if text == "":
+		return UiStrings.NOTE_EMPTY
+	var ids: Array = StatementCheck.similar(_rules, _party, character_id, text)
+	if ids.is_empty():
+		_party = _rules.add_player_note(_party, character_id, text, reply)
+		state = _party
+		save_now()
+		turn_settled.emit()
+		return UiStrings.NOTE_KEPT
+	_run_check(_check_job(character_id, reply, "", text, ids, true))
+	return UiStrings.NOTE_CHECKING
+
+
+func apply_statement_check(character_id: String, reply: String, payload: Dictionary) -> Dictionary:
+	if not _playing or _rules == null:
+		return {}
+	var applied := StatementCheck.apply(_rules, _party, character_id, reply, payload)
+	_party = applied.get("state", _party)
+	for statement_id in applied.get("added", []):
+		_badge_on(_party, "notebook", str(statement_id))
+	for evidence_id in applied.get("opened", []):
+		_badge_on(_party, "evidence", str(evidence_id))
+	for row in applied.get("feed", []):
+		if row is Dictionary:
+			_rules.append_log(_party, character_id, row)
 	state = _party
-	if not save_now():
-		return UiStrings.SAVE_FAILED
-	return UiStrings.statements_recorded(count)
+	save_now()
+	return applied
 
 
 func dev_open_all_evidence() -> String:
@@ -804,15 +1029,6 @@ func _touch_character(character_id: String) -> void:
 	card["returned"] = false
 	characters[character_id] = card
 	_party["characters"] = characters
-
-
-func _stub_record_voiced(character_id: String) -> void:
-	if not uses_stub():
-		return
-	var heard := _rules.hear(_party, character_id, _rules.visible_statement_ids(_party, character_id))
-	_party = heard.get("state")
-	for statement_id in heard.get("added", []):
-		_badge_add("notebook", str(statement_id))
 
 
 func _badges() -> Dictionary:

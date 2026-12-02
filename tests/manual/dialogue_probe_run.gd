@@ -73,6 +73,7 @@ func run(tree: SceneTree, key: String, args: PackedStringArray = PackedStringArr
 			print(notes[notes.size() - 1])
 			if not turns.is_empty():
 				characters.append(ProbeReport.assess(name, turns, {}))
+			_write_report(folder, latest, characters, previous, notes, SpendMeter.session_usd - spent_before)
 			continue
 		var verdict: Dictionary = await _judge(client, rules, case_data, character_id, turns)
 		if verdict.is_empty():
@@ -81,6 +82,7 @@ func run(tree: SceneTree, key: String, args: PackedStringArray = PackedStringArr
 			print(notes[notes.size() - 1])
 		characters.append(ProbeReport.assess(name, turns, verdict))
 		print("%s — %d/10" % [name, int((characters.back() as Dictionary).get("score", 0))])
+		_write_report(folder, latest, characters, previous, notes, SpendMeter.session_usd - spent_before)
 	if only != "" and not seen:
 		print("Нет такого персонажа: %s" % only)
 		SpendMeter.store_path = spend_path
@@ -88,17 +90,9 @@ func run(tree: SceneTree, key: String, args: PackedStringArray = PackedStringArr
 		return 1
 	var usd := SpendMeter.session_usd - spent_before
 	SpendMeter.store_path = spend_path
-	var note := "\n".join(notes)
-	var text := ProbeReport.document(LLMConfig.DEFAULT_DIALOGUE_MODEL, _requests, usd, characters, previous, note)
 	if _read(latest) != "":
 		DirAccess.copy_absolute(latest, folder.path_join("previous.md"))
-	var file := FileAccess.open(latest, FileAccess.WRITE)
-	if file == null:
-		print(text)
-		print("Не удалось записать %s" % latest)
-		return 1
-	file.store_string(text)
-	file.close()
+	var text := _write_report(folder, latest, characters, previous, notes, usd)
 	print(text)
 	print("Отчёт: %s" % latest)
 	client.queue_free()
@@ -135,7 +129,19 @@ func _talk(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, char
 			card["emotion"] = str(data.get("emotion", card.get("emotion", "neutral")))
 			people[character_id] = card
 			state["characters"] = people
-		turns.append({"question": question, "text": reply, "remark": remark, "category": category})
+		var invented := ""
+		var places := ProbeReport.invented_details(reply, JSON.stringify(case_data))
+		if not places.is_empty():
+			invented = places[0]
+		var notebook := await _notebook_gap(client, rules, case_data, state, character_id, question, reply, remark)
+		turns.append({
+			"question": question,
+			"text": reply,
+			"remark": remark,
+			"category": category,
+			"invented": invented,
+			"notebook": notebook,
+		})
 	return {"turns": turns, "failed": false}
 
 
@@ -192,9 +198,46 @@ func _judge(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, cha
 		"temperature": 0.0,
 		"max_output_tokens": 2048,
 	})
-	if not result.get("ok", false):
-		return {}
-	return ReplyCheck.read(result)
+	var attempt := 0
+	while attempt < 3:
+		if not result.get("ok", false):
+			return {}
+		var verdict := ProbeReport.read_verdict(result)
+		if not verdict.is_empty() and (verdict.has("score") or not (verdict.get("issues", []) as Array).is_empty()):
+			return verdict
+		attempt += 1
+		if attempt >= 3:
+			break
+		result = await _generate(client, {
+			"system": "Ты судья диалога. Ответь одним JSON по схеме. Не пересказывай дело и не играй персонажа.",
+			"user": "\n".join(lines),
+			"schema": {
+				"type": "object",
+				"properties": {
+					"score": {"type": "integer"},
+					"issues": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"question": {"type": "string"},
+								"reply": {"type": "string"},
+								"reason": {"type": "string"},
+							},
+							"required": ["question", "reply", "reason"],
+						},
+					},
+				},
+				"required": ["score", "issues"],
+			},
+			"model": LLMConfig.DEFAULT_DIALOGUE_MODEL,
+			"model_role": "fact_check",
+			"timeout_s": 45.0,
+			"no_transport_retry": true,
+			"temperature": 0.0,
+			"max_output_tokens": 2048,
+		})
+	return {}
 
 
 func _generate(client: GeminiClient, request: Dictionary) -> Dictionary:
@@ -204,7 +247,8 @@ func _generate(client: GeminiClient, request: Dictionary) -> Dictionary:
 			await _sleep(client, _gap)
 		var result: Dictionary = await client.generate(request)
 		_requests += 1
-		if result.get("ok", false) or str(result.get("error", "")) != "rate_limited":
+		var error := str(result.get("error", ""))
+		if result.get("ok", false) or not _retryable(error):
 			return result
 		if attempt >= 5:
 			return result
@@ -213,6 +257,38 @@ func _generate(client: GeminiClient, request: Dictionary) -> Dictionary:
 		await _sleep(client, wait_s)
 		attempt += 1
 	return {}
+
+
+func _retryable(error: String) -> bool:
+	return error == "rate_limited" or error == "overloaded" or error == "blocked" or StatementCheck.retryable(error)
+
+
+func _notebook_gap(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, question: String, reply: String, remark: String) -> String:
+	if reply.strip_edges() == "":
+		return ""
+	var result: Dictionary = await _generate(client, StatementCheck.request(rules, case_data, state, character_id, reply, remark, question, LLMConfig.DEFAULT_DIALOGUE_MODEL))
+	var payload := StatementCheck.read(result)
+	if payload.is_empty():
+		return ""
+	for row in payload.get("statements", []):
+		if row is not Dictionary:
+			continue
+		var gaps := StatementCheck.audit(rules, str((row as Dictionary).get("entry", "")), reply)
+		if not gaps.is_empty():
+			return gaps[0]
+	return ""
+
+
+func _write_report(folder: String, latest: String, characters: Array, previous: Dictionary, notes: PackedStringArray, usd: float) -> String:
+	var text := ProbeReport.document(LLMConfig.DEFAULT_DIALOGUE_MODEL, _requests, usd, characters, previous, "\n".join(notes))
+	var file := FileAccess.open(latest, FileAccess.WRITE)
+	if file == null:
+		print(text)
+		print("Не удалось записать %s" % latest)
+		return text
+	file.store_string(text)
+	file.close()
+	return text
 
 
 func _sleep(client: Node, seconds: float) -> void:

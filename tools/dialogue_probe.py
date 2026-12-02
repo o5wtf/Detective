@@ -9,6 +9,7 @@
 
 --character — id одного персонажа (malone, vivian, pratt, agnes).
 --pause — пауза в секундах между запросами, по умолчанию 1.
+--help — эта справка, без запросов и без ключа.
 При лимите Gemini скрипт ждёт и продолжает. Если запросы всё же кончились,
 в builds/dialogue_probe/latest.md остаётся отчёт по тому, что успело.
 """
@@ -20,6 +21,9 @@ import sys
 
 
 def main() -> int:
+    if "--help" in sys.argv[1:] or "-h" in sys.argv[1:]:
+        print(__doc__.strip())
+        return 0
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         print(

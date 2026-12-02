@@ -7,6 +7,7 @@ var _status: Label
 var _requests: Label
 var _spend: Label
 var _fold: Label
+var _check_spend: Label
 var _check: Label
 var _save: Label
 var _issues: CaseIssues
@@ -56,6 +57,8 @@ func _ready() -> void:
 	box.add_child(_spend)
 	_fold = UiWidgets.label("", "FoldSpendLabel")
 	box.add_child(_fold)
+	_check_spend = UiWidgets.label("", "CheckSpendLabel")
+	box.add_child(_check_spend)
 	var copy := UiWidgets.button(UiStrings.COPY_REPORT, "CopyReportButton")
 	copy.pressed.connect(_copy)
 	box.add_child(copy)
@@ -72,7 +75,7 @@ func _ready() -> void:
 	box.add_child(_check)
 	box.add_child(_action(UiStrings.PLAY_MIDPOINT, "PlayMidpointButton", _play_midpoint))
 	box.add_child(_action(UiStrings.EVIDENCE_OPEN_ALL, "OpenAllEvidenceButton", _open_all_evidence))
-	box.add_child(_action(UiStrings.RECORD_STATEMENTS, "RecordStatementsButton", _record_statements))
+	box.add_child(_action(UiStrings.PARTS_EDITOR, "PartEditorButton", _open_parts))
 	box.add_child(_action(UiStrings.SPOIL_SAVE, "SpoilSaveButton", _spoil.bind(false)))
 	box.add_child(_action(UiStrings.SPOIL_BOTH, "SpoilBothButton", _spoil.bind(true)))
 	for slot in [1, 2, 3]:
@@ -98,6 +101,10 @@ func _ready() -> void:
 
 
 func consume_back() -> bool:
+	var editor := find_child("PartEditorScreen", true, false)
+	if editor != null:
+		editor.queue_free()
+		return true
 	if _confirm != null and _confirm.consume():
 		return true
 	return _issues != null and _issues.consume()
@@ -117,8 +124,12 @@ func _open_all_evidence() -> void:
 	_save.text = Game.dev_open_all_evidence()
 
 
-func _record_statements() -> void:
-	_save.text = Game.dev_record_statements()
+func _open_parts() -> void:
+	var screen := PartEditorScreen.new()
+	screen.name = "PartEditorScreen"
+	UiWidgets.fill(screen)
+	add_child(screen)
+	screen.closed.connect(func() -> void: screen.queue_free())
 
 
 func _spoil(both: bool) -> void:
@@ -207,6 +218,9 @@ func _refresh_spend() -> void:
 	_spend.text = UiStrings.SPEND_TODAY % SpendMeter.format_usd(float(spend.get("usd", 0.0)))
 	var fold := SpendMeter.fold_today()
 	_fold.text = UiStrings.SPEND_FOLD % [int(fold.get("requests", 0)), SpendMeter.format_usd(float(fold.get("usd", 0.0)))]
+	var checked := SpendMeter.check_today()
+	if _check_spend != null:
+		_check_spend.text = UiStrings.SPEND_CHECK % [int(checked.get("requests", 0)), SpendMeter.format_usd(float(checked.get("usd", 0.0)))]
 
 
 func _copy() -> void:
