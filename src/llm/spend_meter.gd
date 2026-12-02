@@ -29,10 +29,24 @@ static func note(model: String, prompt_tokens: int, thought_tokens: int, output_
 		_add_int("role_%s_requests" % role, 1)
 		if cost > 0.0:
 			_add_named("role_%s_usd" % role, cost)
+	if role == "summary":
+		_add_fold(counted, cost if cost > 0.0 else 0.0)
 	if cost <= 0.0:
 		return
 	session_usd += cost
 	_add_total(cost)
+
+
+static func fold_today() -> Dictionary:
+	var file := ConfigFile.new()
+	if file.load(store_path) != OK:
+		return {"requests": 0, "usd": 0.0}
+	if str(file.get_value("spend", "fold_day", "")) != _today_key():
+		return {"requests": 0, "usd": 0.0}
+	return {
+		"requests": int(file.get_value("spend", "fold_requests", 0)),
+		"usd": float(file.get_value("spend", "fold_usd", 0.0)),
+	}
 
 
 static func today() -> Dictionary:
@@ -115,6 +129,21 @@ static func _add_today(requests: int, usd: float) -> void:
 	file.set_value("spend", "today_day", day)
 	file.set_value("spend", "today_requests", count + requests)
 	file.set_value("spend", "today_usd", amount + usd)
+	file.save(store_path)
+
+
+static func _add_fold(requests: int, usd: float) -> void:
+	if requests <= 0 and usd <= 0.0:
+		return
+	var file := ConfigFile.new()
+	file.load(store_path)
+	var day := _today_key()
+	var same := str(file.get_value("spend", "fold_day", "")) == day
+	var count := int(file.get_value("spend", "fold_requests", 0)) if same else 0
+	var amount := float(file.get_value("spend", "fold_usd", 0.0)) if same else 0.0
+	file.set_value("spend", "fold_day", day)
+	file.set_value("spend", "fold_requests", count + requests)
+	file.set_value("spend", "fold_usd", amount + usd)
 	file.save(store_path)
 
 

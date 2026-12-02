@@ -677,6 +677,10 @@ func conflicts() -> Array:
 	return _conflicts.duplicate(true)
 
 
+func conflict_text(id: String) -> String:
+	return _conflict_text(id)
+
+
 func finale() -> Dictionary:
 	return {
 		"killer_id": _killer,

@@ -6,6 +6,7 @@ signal damaged_requested(path: String, reason: String, slot: int)
 var _status: Label
 var _requests: Label
 var _spend: Label
+var _fold: Label
 var _check: Label
 var _save: Label
 var _issues: CaseIssues
@@ -53,6 +54,8 @@ func _ready() -> void:
 	box.add_child(_requests)
 	_spend = UiWidgets.label("", "SpendLabel")
 	box.add_child(_spend)
+	_fold = UiWidgets.label("", "FoldSpendLabel")
+	box.add_child(_fold)
 	var copy := UiWidgets.button(UiStrings.COPY_REPORT, "CopyReportButton")
 	copy.pressed.connect(_copy)
 	box.add_child(copy)
@@ -202,6 +205,8 @@ func _refresh_spend() -> void:
 		last.text = Game.last_turn_line()
 	_requests.text = UiStrings.REQUESTS_TODAY % int(spend.get("requests", 0))
 	_spend.text = UiStrings.SPEND_TODAY % SpendMeter.format_usd(float(spend.get("usd", 0.0)))
+	var fold := SpendMeter.fold_today()
+	_fold.text = UiStrings.SPEND_FOLD % [int(fold.get("requests", 0)), SpendMeter.format_usd(float(fold.get("usd", 0.0)))]
 
 
 func _copy() -> void:

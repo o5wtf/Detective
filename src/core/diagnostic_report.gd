@@ -13,6 +13,8 @@ static func text() -> String:
 	var spend := SpendMeter.today()
 	blocks.append("Запросов сегодня: %d" % int(spend.get("requests", 0)))
 	blocks.append("Расходы сегодня: %s" % SpendMeter.format_usd(float(spend.get("usd", 0.0))))
+	var fold := SpendMeter.fold_today()
+	blocks.append(UiStrings.SPEND_FOLD % [int(fold.get("requests", 0)), SpendMeter.format_usd(float(fold.get("usd", 0.0)))])
 	blocks.append("")
 	blocks.append("Ошибки:")
 	var errors := _tail(ErrorLog.read_text())
