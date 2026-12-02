@@ -13,6 +13,18 @@ const EXIT_YES := "Выйти"
 const EXIT_NO := "Остаться"
 const EDITOR := "Редактор дела"
 const CASE_PICK := "Выбор дела"
+const CASE_NEW := "не начато"
+const CASE_WONT_OPEN := "Дело не открывается"
+const CASE_BROKEN_HINT := "не открывается — нажмите, чтобы увидеть ошибки"
+const WHERE := "Где"
+const WHAT := "Что"
+const CLOSE := "Закрыть"
+const STARTING_EVIDENCE := "Стартовые улики"
+const PARTICIPANTS := "Участники"
+const CHECK_CASES := "Самопроверка дел"
+const CASES_OK := "Все дела в порядке"
+const CHECK_BROKEN := "Проверить сломанные примеры"
+const BROKEN_SAMPLES := "Сломанные примеры"
 const MY_CASES := "Мои дела"
 const CREATE_CASE := "Создать новое дело"
 const OPEN_CASE := "Открыть"
@@ -149,6 +161,10 @@ const SAVE_VERSION := "Это сохранение от другой верси�
 const NO_LINK := "Нет связи"
 const REPHRASE := "Персонаж не ответил, переформулируйте"
 const HOW_IT_ENDED := "Как всё было"
+
+
+static func person_line(person_name: String, role: String) -> String:
+	return "%s — %s" % [person_name, role]
 
 
 static func state_line(band_name: String, emotion: String, pressure_value: int, developer: bool) -> String:

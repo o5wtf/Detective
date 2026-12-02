@@ -1,5 +1,6 @@
 extends Control
 
+signal cases_pressed
 signal settings_pressed
 signal service_pressed
 
@@ -34,6 +35,9 @@ func _ready() -> void:
 	_key_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_key_hint.add_theme_color_override("font_color", NoirTheme.GOLD)
 	box.add_child(_key_hint)
+	var cases := UiWidgets.button(UiStrings.CASE_PICK, "CasePickButton")
+	cases.pressed.connect(func() -> void: cases_pressed.emit())
+	box.add_child(cases)
 	var settings := UiWidgets.button(UiStrings.SETTINGS, "SettingsButton")
 	settings.pressed.connect(func() -> void: settings_pressed.emit())
 	box.add_child(settings)

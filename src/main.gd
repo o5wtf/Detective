@@ -29,8 +29,10 @@ func handle_back() -> void:
 	if _screen != null and _screen.has_method("consume_back") and _screen.consume_back():
 		return
 	match _place:
-		"settings", "service":
+		"settings", "service", "cases":
 			show_menu()
+		"briefing":
+			show_cases()
 		_:
 			if _exit != null:
 				_exit.visible = true
@@ -39,6 +41,10 @@ func handle_back() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key := event as InputEventKey
+		if key.pressed and not key.echo and key.keycode == KEY_ESCAPE:
+			handle_back()
+			get_viewport().set_input_as_handled()
+			return
 		if key.pressed and not key.echo and key.keycode == KEY_F11:
 			var mode := DisplayServer.window_get_mode()
 			if mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
@@ -52,9 +58,26 @@ func show_menu() -> void:
 	_place = "menu"
 	var screen := preload("res://ui/screens/main_menu.tscn").instantiate()
 	_swap(screen)
+	screen.cases_pressed.connect(show_cases)
 	screen.settings_pressed.connect(show_settings)
 	screen.service_pressed.connect(show_service)
 	screen.refresh()
+
+
+func show_cases() -> void:
+	_place = "cases"
+	var screen := preload("res://ui/screens/case_picker.tscn").instantiate()
+	screen.back_pressed.connect(show_menu)
+	screen.case_chosen.connect(show_briefing)
+	_swap(screen)
+
+
+func show_briefing(path: String) -> void:
+	_place = "briefing"
+	var screen := preload("res://ui/screens/briefing.tscn").instantiate()
+	screen.case_path = path
+	screen.back_pressed.connect(show_cases)
+	_swap(screen)
 
 
 func show_settings() -> void:
