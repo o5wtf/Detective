@@ -4,7 +4,7 @@ const SCENES := {
 	"res://src/main.tscn": ["SettingsButton", "VersionLabel"],
 	"res://ui/screens/main_menu.tscn": ["SettingsButton", "ServiceButton", "KeyHint", "VersionLabel"],
 	"res://ui/screens/settings.tscn": ["KeyField", "ShowKeyButton", "TestConnectionButton", "DeveloperMode", "StatusLabel", "SaveButton", "BackButton"],
-	"res://ui/screens/service.tscn": ["CopyReportButton", "VersionLabel", "RequestsLabel", "SpendLabel", "BackButton"],
+	"res://ui/screens/service.tscn": ["CopyReportButton", "CheckCasesButton", "CheckBrokenButton", "VersionLabel", "RequestsLabel", "SpendLabel", "BackButton"],
 }
 
 
@@ -23,8 +23,12 @@ func test_scenes_instantiate_and_buttons_exist() -> void:
 		if path.ends_with("main_menu.tscn"):
 			assert_true(node.find_child("ContinueButton", true, false) == null)
 			assert_true(node.find_child("NewCaseButton", true, false) == null)
+			var pick := node.find_child("CasePickButton", true, false)
+			var settings := node.find_child("SettingsButton", true, false)
+			assert_true(pick != null)
+			assert_true(pick.get_index() < settings.get_index())
 			var version := node.find_child("VersionLabel", true, false) as Label
-			assert_true(version.text.contains("шаг 1б"))
+			assert_true(version.text.contains("шаг 2"))
 		node.free()
 
 

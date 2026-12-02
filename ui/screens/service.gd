@@ -5,6 +5,8 @@ signal back_pressed
 var _status: Label
 var _requests: Label
 var _spend: Label
+var _check: Label
+var _issues: CaseIssues
 
 
 func _ready() -> void:
@@ -39,12 +41,54 @@ func _ready() -> void:
 	var copy := UiWidgets.button(UiStrings.COPY_REPORT, "CopyReportButton")
 	copy.pressed.connect(_copy)
 	box.add_child(copy)
+	var check := UiWidgets.button(UiStrings.CHECK_CASES, "CheckCasesButton")
+	check.pressed.connect(_check_cases)
+	box.add_child(check)
+	var broken := UiWidgets.button(UiStrings.CHECK_BROKEN, "CheckBrokenButton")
+	broken.pressed.connect(_check_broken)
+	box.add_child(broken)
+	_check = UiWidgets.label("", "CheckStatus")
+	box.add_child(_check)
 	_status = UiWidgets.label("", "ReportStatus")
 	box.add_child(_status)
 	var back := UiWidgets.button(UiStrings.BACK, "BackButton")
 	back.pressed.connect(func() -> void: back_pressed.emit())
 	box.add_child(back)
+	_issues = CaseIssues.new()
+	_issues.name = "CaseIssues"
+	UiWidgets.fill(_issues)
+	add_child(_issues)
 	_refresh_spend()
+
+
+func consume_back() -> bool:
+	return _issues != null and _issues.consume()
+
+
+func _check_cases() -> void:
+	var rows: Array = []
+	for item in CaseLoader.list_builtin():
+		if bool(item.get("ok", false)):
+			continue
+		for err in item.get("errors", []):
+			rows.append(err)
+	if rows.is_empty():
+		_check.text = UiStrings.CASES_OK
+		_check.add_theme_color_override("font_color", NoirTheme.GOOD)
+		if _issues != null:
+			_issues.hide_issues()
+		return
+	_check.text = ""
+	_issues.open(rows)
+
+
+func _check_broken() -> void:
+	var rows: Array = []
+	for sample in CaseSamples.broken():
+		var loaded := CaseSamples.load_sample(sample)
+		for err in loaded.get("errors", []):
+			rows.append(err)
+	_issues.open(rows, UiStrings.BROKEN_SAMPLES)
 
 
 func _refresh_spend() -> void:
