@@ -45,6 +45,8 @@ static func _character(ch: Dictionary) -> void:
 	_fill(ch, "timeline", [])
 	_fill(ch, "facts", [])
 	_fill(ch, "layers", [])
+	_fill(ch, "openness", "ordinary")
+	_fill(ch, "closed_topics", [])
 	if not (ch.get("temperament") is Dictionary):
 		ch["temperament"] = {}
 	var temper: Dictionary = ch["temperament"]

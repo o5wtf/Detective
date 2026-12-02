@@ -34,6 +34,11 @@ func test_switch_stub_reply_and_restored_feed() -> void:
 	_developer()
 	assert_true(Game.start_case(PATH))
 	var screen := await _open()
+	var tension := screen.find_child("TensionLabel", true, false) as Label
+	assert_true(tension != null and tension.visible)
+	assert_true(tension.text.contains("напряжение 30"), tension.text)
+	assert_true(tension.text.contains("насторожен"), tension.text)
+	assert_true(tension.text.contains("55%"), tension.text)
 	assert_eq(Game.log_lines("malone").size(), 1)
 	(screen.find_child("Person_vivian", true, false) as Button).pressed.emit()
 	await _frames(2)

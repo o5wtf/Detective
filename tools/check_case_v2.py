@@ -11,6 +11,14 @@ CLOCK_IN_TEXT = re.compile(r"\d{1,2}:\d{2}")
 EMOTIONS = {"calm", "neutral", "nervous", "scared", "sad", "angry", "controlled", "contemptuous", "confused", "guilty", "pleased"}
 STEPS = ["relaxed", "wary", "wound_up", "on_edge", "breakdown"]
 COMPOSURE = {"iron", "firm", "medium", "fragile"}
+OPENNESS = {"closed", "reserved", "ordinary", "talkative", "chatty"}
+OPENNESS_HINT = (
+	"Открытость задана не из списка. Замкнутый — о себе не говорит, отрезает. "
+	"Сдержанный — коротко и неохотно, сам переводит тему. "
+	"Обычный — по существу, без лишних подробностей. "
+	"Разговорчивый — охотно, с историями, к делу сам не сворачивает. "
+	"Болтливый — сам уходит в свои истории даже на вопросы о деле, коротко."
+)
 ALLOWED = {
 	"relaxed": ["calm", "neutral", "controlled", "contemptuous", "sad", "guilty", "pleased"],
 	"wary": ["neutral", "controlled", "nervous", "calm", "contemptuous", "sad", "angry", "confused", "guilty", "pleased"],
@@ -242,6 +250,7 @@ def _character(ctx, ch):
 	_name_forms(ctx, ch, where)
 	_speech(ctx, ch, where)
 	_temperament(ctx, ch, where)
+	_openness(ctx, ch, where)
 	_voice(ctx, ch, where)
 	_relationships(ctx, ch, where)
 	_stories(ctx, ch, where)
@@ -323,6 +332,22 @@ def _temperament(ctx, ch, where):
 			ctx.add("signs", spot, "Признак напряжения назван не ступенью")
 		elif not nonempty(value):
 			ctx.add("signs_empty", spot, "Признак напряжения пустой")
+
+
+def _openness(ctx, ch, where):
+	if "openness" in ch and ch.get("openness") not in OPENNESS:
+		ctx.add("openness", where, OPENNESS_HINT)
+	if "closed_topics" not in ch:
+		return
+	topics = ch.get("closed_topics")
+	if not isinstance(topics, list):
+		ctx.add("closed_topics", where, "Поле «закрытые темы» другого типа")
+		return
+	if len(topics) > 2:
+		ctx.add("closed_topics", where, "Закрытых тем биографии не больше двух")
+	for item in topics:
+		if not nonempty(item):
+			ctx.add("closed_topics", where, "Закрытая тема пустая")
 
 
 def _voice(ctx, ch, where):
@@ -1120,6 +1145,8 @@ def _char_defaults(ch):
 	ch.setdefault("timeline", [])
 	ch.setdefault("facts", [])
 	ch.setdefault("layers", [])
+	ch.setdefault("openness", "ordinary")
+	ch.setdefault("closed_topics", [])
 	temper = ch.get("temperament")
 	if not isinstance(temper, dict):
 		temper = {}

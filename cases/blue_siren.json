@@ -40,6 +40,8 @@
       },
       "starting_emotion": "angry",
       "attitude_to_investigator": "Не любит копов по старой памяти; уважает только силу и прямоту.",
+      "openness": "ordinary",
+      "closed_topics": [],
       "temperament": {
         "composure": "medium",
         "start": "wary",
@@ -453,6 +455,8 @@
       },
       "starting_emotion": "controlled",
       "attitude_to_investigator": "Снисходительно-любезна: считает детектива очередным мужчиной, которого можно очаровать или переиграть.",
+      "openness": "talkative",
+      "closed_topics": [],
       "temperament": {
         "composure": "iron",
         "start": "relaxed",
@@ -956,6 +960,8 @@
       },
       "starting_emotion": "nervous",
       "attitude_to_investigator": "Заискивает и боится; готов помогать, пока помощь не касается его самого.",
+      "openness": "reserved",
+      "closed_topics": [],
       "temperament": {
         "composure": "fragile",
         "start": "wary",
@@ -1282,6 +1288,8 @@
       },
       "starting_emotion": "contemptuous",
       "attitude_to_investigator": "Насмешлива и недоверчива, но втайне ей интересно, чем дело кончится.",
+      "openness": "ordinary",
+      "closed_topics": ["свои дети, которых бог не дал"],
       "temperament": {
         "composure": "firm",
         "start": "relaxed",

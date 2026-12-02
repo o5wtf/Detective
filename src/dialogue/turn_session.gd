@@ -10,12 +10,18 @@ var instant := false
 var published := false
 var on_reply: Callable = Callable()
 
+var prompt_step := ""
+
 var _requests := 0
 var _ceiling := false
 var _model := ""
 var _started := 0
 var _ready_at := -1
 var _stop := {"stop": false, "user": false}
+var _pressure := {}
+var _journal := {}
+var _case := {}
+var _line := ""
 
 
 func _network_retries() -> int:
@@ -28,7 +34,7 @@ func halt() -> void:
 	_stop["user"] = true
 
 
-func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, _action: Dictionary, player_text: String, turn: Dictionary) -> Dictionary:
+func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, action: Dictionary, player_text: String, turn: Dictionary) -> Dictionary:
 	_requests = 0
 	_ceiling = false
 	_model = ""
@@ -36,6 +42,11 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	_ready_at = -1
 	published = false
 	_stop = {"stop": false, "user": false}
+	_journal = {}
+	_case = case_data
+	_line = player_text
+	_pressure = Tension.opening(rules, case_data, state, character_id, action, turn)
+	prompt_step = str(_pressure.get("prompt_step", ""))
 	var language := str(case_data.get("language", "ru"))
 	var config := LLMConfig.load_settings()
 	_model = config.actor_model
@@ -60,14 +71,10 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			return _finish(_fail("bad_response", UiStrings.NO_ANSWER, true, false))
 	var repeated := false
 	var same_words := ReplyCheck.repeats(str(data.get("reply", "")), _spoken(state, character_id))
-	var same_gesture := ReplyCheck.remark_repeats(str(data.get("remark", "")), ActorPrompt.recent_remarks(state, character_id))
-	if same_words or same_gesture:
+	if same_words:
 		repeated = true
 		var verbatim_note: Array = base.duplicate()
-		if same_words:
-			verbatim_note.append(PromptCopy.text("verbatim_retry"))
-		if same_gesture:
-			verbatim_note.append(PromptCopy.text("remark_retry"))
+		verbatim_note.append(PromptCopy.text("verbatim_retry"))
 		outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, verbatim_note)
 		if bool(outcome.get("shown", false)):
 			return _accept(rules, state, character_id, outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false)))
@@ -86,8 +93,10 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			if ReplyCheck.hard_problem(data, language) != "":
 				return _finish(_fail("bad_response", UiStrings.NO_ANSWER, true, false))
 	var card := _card(state, character_id)
-	var allowed := ActorPrompt.every_emotion()
+	var allowed := ActorPrompt.allowed_emotions(prompt_step if prompt_step != "" else ActorPrompt.step_of(int(card.get("tension", 10))))
 	data = ReplyCheck.soften(data, allowed, str(card.get("emotion", "neutral")))
+	if ReplyCheck.remark_repeats(str(data.get("remark", "")), ActorPrompt.recent_remarks(state, character_id)):
+		data["remark"] = ""
 	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), base)
 	var suspicion := FactFilter.scan(str(data.get("reply", "")), str(data.get("remark", "")), str(built.get("seen", "")))
 	var fact_check := false
@@ -176,11 +185,12 @@ static func remember(state: Dictionary, character_id: String, speaker: String, t
 	_put(state, character_id, card)
 
 
-static func commit_shown(state: Dictionary, character_id: String, emotion: String) -> void:
+static func commit_shown(state: Dictionary, character_id: String, emotion: String, shown_step: String = "") -> void:
 	var card := _card(state, character_id)
 	if card.is_empty():
 		return
-	card["shown_step"] = ActorPrompt.step_of(int(card.get("tension", 10)))
+	if shown_step != "":
+		card["shown_step"] = shown_step
 	if emotion != "":
 		card["emotion"] = emotion
 	card["returned"] = false
@@ -191,7 +201,7 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), extra)
 	var language := str(case_data.get("language", "ru"))
 	var card := _card(state, character_id)
-	var allowed := ActorPrompt.every_emotion()
+	var allowed := ActorPrompt.allowed_emotions(prompt_step if prompt_step != "" else ActorPrompt.step_of(int(card.get("tension", 10))))
 	var previous := str(card.get("emotion", "neutral"))
 	var spoken := _spoken(state, character_id)
 	var gestures := ActorPrompt.recent_remarks(state, character_id)
@@ -230,8 +240,7 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 				_stop["stop"] = true
 				return
 			if reader.closed("remark") and ReplyCheck.remark_repeats(str(partial.get("remark", "")), gestures):
-				_stop["stop"] = true
-				return
+				partial["remark"] = ""
 			var remark_now := str(partial.get("remark", "")) if reader.closed("remark") else ""
 			if not FactFilter.scan(str(partial.get("reply", "")), remark_now, seen).is_empty():
 				return
@@ -370,8 +379,11 @@ func _expired() -> bool:
 
 
 func _accept(rules: RulesEngine, state: Dictionary, character_id: String, data: Dictionary, repeated: bool, fact_check: bool, fact_failed: bool, invented: bool, tail_lost: bool) -> Dictionary:
-	var ready := _ready(data, repeated, fact_check, fact_failed, invented, tail_lost)
 	var body: Dictionary = data if data is Dictionary else {}
+	var labels := ActorPrompt.label_map(rules, state, character_id)
+	_journal = Tension.closing(_case, state, character_id, body, _line, _pressure, labels, rules.unremovable_layer_ids(character_id))
+	var ready := _ready(body, repeated, fact_check, fact_failed, invented, tail_lost)
+	ready["prompt_step"] = prompt_step
 	ready["voiced"] = _mark_list(body.get("voiced"))
 	ready["gives_evidence"] = _mark_list(body.get("gives_evidence"))
 	if tail_lost:
@@ -447,6 +459,11 @@ func _finish(result: Dictionary) -> Dictionary:
 		row["reply_ready_s"] = float(result.get("reply_ready_s", 0.0))
 	if result.has("rejected_marks"):
 		row["rejected_marks"] = result.get("rejected_marks")
+	for key in ["character", "tension_before", "tension_after", "step_before", "step_after", "shield_before", "shield_after", "tactic", "impact", "code_hit", "mark_hit", "repeat", "cap", "decay", "strength"]:
+		if _journal.has(key):
+			row[key] = _journal[key]
+	if result.get("ok", false):
+		row["emotion"] = str(result.get("emotion", ""))
 	TurnLog.write(row)
 	return result
 

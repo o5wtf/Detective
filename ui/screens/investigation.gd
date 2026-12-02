@@ -15,6 +15,7 @@ var _side_body: Control
 var _feed_scroll: ScrollContainer
 var _feed: VBoxContainer
 var _timing: Label
+var _tension: Label
 var _field: ChatInput
 var _send: Button
 var _news: Button
@@ -294,6 +295,11 @@ func _build_chat() -> void:
 	_timing.add_theme_color_override("font_color", NoirTheme.MUTED)
 	_timing.visible = false
 	_chat.add_child(_timing)
+	_tension = UiWidgets.label("", "TensionLabel")
+	_tension.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_tension.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tension.visible = false
+	_chat.add_child(_tension)
 	_send = UiWidgets.button(UiStrings.SEND, "SendButton")
 	_send.tooltip_text = UiStrings.SEND_HINT
 	_send.pressed.connect(_submit)
@@ -473,6 +479,7 @@ func _refresh(pin: bool) -> void:
 	_fill_header()
 	_refresh_feed(pin)
 	_fill_timing()
+	_fill_tension()
 	_fill_side()
 	_mark_tabs()
 	_sync_actions()
@@ -484,6 +491,14 @@ func _fill_timing() -> void:
 	var line := Game.last_turn_line()
 	_timing.text = line
 	_timing.visible = line != "" and SettingsStore.load_current().developer
+
+
+func _fill_tension() -> void:
+	if _tension == null:
+		return
+	var line := Game.tension_line()
+	_tension.text = line
+	_tension.visible = line != "" and SettingsStore.load_current().developer
 
 
 func _fill_people() -> void:

@@ -28,7 +28,7 @@ func test_scenes_instantiate_and_buttons_exist() -> void:
 			assert_true(pick != null)
 			assert_true(pick.get_index() < settings.get_index())
 			var version := node.find_child("VersionLabel", true, false) as Label
-			assert_true(version.text.contains("шаг 7б"))
+			assert_true(version.text.contains("шаг 7в"))
 		node.free()
 
 
