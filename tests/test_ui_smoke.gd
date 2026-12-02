@@ -28,7 +28,7 @@ func test_scenes_instantiate_and_buttons_exist() -> void:
 			assert_true(pick != null)
 			assert_true(pick.get_index() < settings.get_index())
 			var version := node.find_child("VersionLabel", true, false) as Label
-			assert_true(version.text.contains("шаг 5б"))
+			assert_true(version.text.contains("шаг 6а"))
 		node.free()
 
 
@@ -155,6 +155,82 @@ func test_settings_roundtrip_keeps_key_out_of_status_copy() -> void:
 		var file := FileAccess.open(path, FileAccess.WRITE)
 		file.store_string(previous)
 		file.close()
+
+
+func test_developer_row_keeps_panel_without_hover() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var main := (load("res://src/main.tscn") as PackedScene).instantiate()
+	tree.root.add_child(main)
+	await tree.process_frame
+	main.show_settings()
+	await tree.process_frame
+	await tree.process_frame
+	var box := main._screen.find_child("DeveloperMode", true, false) as CheckBox
+	assert_true(box != null)
+	var normal := box.get_theme_stylebox("normal") as StyleBoxFlat
+	var hover := box.get_theme_stylebox("hover") as StyleBoxFlat
+	var focus := box.get_theme_stylebox("focus") as StyleBoxFlat
+	assert_true(normal != null, "обычное состояние без панели")
+	assert_true(hover != null)
+	assert_true(focus != null)
+	assert_true(normal.bg_color.a > 0.5)
+	assert_true(hover.bg_color.a > 0.5)
+	assert_true(normal.get_border_width(SIDE_LEFT) > 0)
+	assert_true(hover.get_border_width(SIDE_LEFT) > 0)
+	assert_eq(normal.content_margin_left, hover.content_margin_left)
+	assert_eq(normal.content_margin_top, hover.content_margin_top)
+	assert_eq(normal.content_margin_right, hover.content_margin_right)
+	assert_eq(normal.content_margin_bottom, hover.content_margin_bottom)
+	assert_true(normal.content_margin_left > 0)
+	assert_true(normal.content_margin_top > 0)
+	assert_eq(focus.content_margin_left, normal.content_margin_left)
+	assert_eq(focus.content_margin_top, normal.content_margin_top)
+	assert_true(_near(normal.bg_color, NoirTheme.BUTTON), str(normal.bg_color))
+	assert_true(_near(hover.bg_color, NoirTheme.BUTTON_HOVER), str(hover.bg_color))
+	assert_false(normal.bg_color.is_equal_approx(hover.bg_color))
+	var image: Image = await _grab(tree)
+	if image != null and not _flat_image(image):
+		var resting := _sample(image, box)
+		image.save_png("/tmp/settings_checkbox_normal.png")
+		box.notification(Control.NOTIFICATION_MOUSE_ENTER)
+		box.queue_redraw()
+		await tree.process_frame
+		RenderingServer.force_draw()
+		var hovered_image: Image = await _grab(tree)
+		if hovered_image != null:
+			hovered_image.save_png("/tmp/settings_checkbox_hover.png")
+			var hovered := _sample(hovered_image, box)
+			assert_true(_near(resting, NoirTheme.BUTTON) or _near(resting, NoirTheme.PANEL), str(resting))
+			assert_true(_near(hovered, NoirTheme.BUTTON_HOVER) or _near(hovered, NoirTheme.GOLD), str(hovered))
+	main.free()
+
+
+func _near(left: Color, right: Color) -> bool:
+	return absf(left.r - right.r) < 0.08 and absf(left.g - right.g) < 0.08 and absf(left.b - right.b) < 0.08
+
+
+func _grab(tree: SceneTree) -> Image:
+	await tree.process_frame
+	RenderingServer.force_draw()
+	var texture := tree.root.get_texture()
+	if texture == null:
+		return null
+	return texture.get_image()
+
+
+func _flat_image(image: Image) -> bool:
+	if image.get_width() < 8 or image.get_height() < 8:
+		return true
+	var first := image.get_pixel(4, 4)
+	return image.get_pixel(image.get_width() / 2, image.get_height() / 2).is_equal_approx(first) and image.get_pixel(image.get_width() - 4, image.get_height() - 4).is_equal_approx(first)
+
+
+func _sample(image: Image, box: Control) -> Color:
+	var rect := box.get_global_rect()
+	var scale := maxf(box.get_viewport().get_canvas_transform().get_scale().x, 0.01)
+	var x := clampi(int((rect.position.x + 4.0) * scale), 0, image.get_width() - 1)
+	var y := clampi(int((rect.position.y + 4.0) * scale), 0, image.get_height() - 1)
+	return image.get_pixel(x, y)
 
 
 func _clear_saves() -> void:
