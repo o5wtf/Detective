@@ -21,10 +21,14 @@ static func cost_usd(model: String, prompt_tokens: int, thought_tokens: int, out
 	return (float(prompt) * float(prices["input"]) + float(output) * float(prices["output"])) / 1000000.0
 
 
-static func note(model: String, prompt_tokens: int, thought_tokens: int, output_tokens: int) -> void:
+static func note(model: String, prompt_tokens: int, thought_tokens: int, output_tokens: int, role: String = "") -> void:
 	var cost := cost_usd(model, prompt_tokens, thought_tokens, output_tokens)
 	var counted := 1 if cost > 0.0 or prompt_tokens > 0 or thought_tokens > 0 or output_tokens > 0 else 0
 	_add_today(counted, cost if cost > 0.0 else 0.0)
+	if role != "":
+		_add_int("role_%s_requests" % role, 1)
+		if cost > 0.0:
+			_add_named("role_%s_usd" % role, cost)
 	if cost <= 0.0:
 		return
 	session_usd += cost
@@ -119,6 +123,15 @@ static func _add_total(cost: float) -> void:
 	file.load(store_path)
 	var total := float(file.get_value("spend", "total_usd", 0.0)) + cost
 	file.set_value("spend", "total_usd", total)
+	file.save(store_path)
+
+
+static func _add_int(key: String, amount: int) -> void:
+	if amount == 0:
+		return
+	var file := ConfigFile.new()
+	file.load(store_path)
+	file.set_value("spend", key, int(file.get_value("spend", key, 0)) + amount)
 	file.save(store_path)
 
 

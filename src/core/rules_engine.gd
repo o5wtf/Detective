@@ -1474,6 +1474,24 @@ func _legend_span(body: Dictionary) -> Array:
 	return [first.get("f"), last.get("t", first.get("f"))]
 
 
+func window_label() -> String:
+	return "%s–%s" % [_clock(_rules.t1), _clock(_rules.t2)]
+
+
+func format_minute(minute) -> String:
+	if minute == null:
+		return ""
+	return _clock(int(minute))
+
+
+func format_span(start, finish) -> String:
+	if start == null:
+		return ""
+	if finish == null:
+		return _clock(int(start))
+	return _span(int(start), int(finish))
+
+
 func _clock(minute: int) -> String:
 	if _long_window():
 		return "день %d, %s" % [_day(minute), _hm(minute)]

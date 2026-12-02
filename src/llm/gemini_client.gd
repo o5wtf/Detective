@@ -23,6 +23,7 @@ var base_url: String = BASE_URL
 var accepted_thinking: Dictionary = {}
 var turn_deadline_ms: int = int(TURN_DEADLINE_S * 1000.0)
 var _turn_deadline: int = 0
+var _spend_role := ""
 
 var _transport: Object = null
 var _busy: bool = false
@@ -77,6 +78,7 @@ func _generate_body(request: Dictionary) -> Dictionary:
 	var probe := bool(request.get("probe", false))
 	var deadline := started + turn_deadline_ms
 	_turn_deadline = deadline
+	_spend_role = str(request.get("model_role", ""))
 	var thinking_sent := _thinking_for(model, request)
 	var raise_tokens := false
 	var token_retried := false
@@ -97,7 +99,7 @@ func _generate_body(request: Dictionary) -> Dictionary:
 		if transport_error == "offline" or transport_error == "timeout":
 			_emit_request(model, thinking_sent, 0, response_ms, total_ms, "", transport_error)
 			last = _failure(transport_error, UiStrings.NO_LINK)
-			if probe or net_retries >= NET_RETRIES:
+			if probe or _stop_transport_retry(request, net_retries, NET_RETRIES):
 				return _with_meta(last, model, started)
 			var pause := _network_pause(net_retries)
 			if _remaining_s(deadline, false) < pause + MIN_ATTEMPT_S:
@@ -135,7 +137,7 @@ func _generate_body(request: Dictionary) -> Dictionary:
 			var code := "rate_limited" if limited else "overloaded"
 			_emit_request(model, thinking_sent, status, response_ms, total_ms, body, code)
 			last = _failure(code, _with_reason("Слишком много запросов к «%s»." % model if limited else "Модель «%s» перегружена." % model, reason))
-			if probe or transient_retries >= NET_RETRIES:
+			if probe or _stop_transport_retry(request, transient_retries, NET_RETRIES):
 				return _with_meta(last, model, started)
 			var transient_pause := _network_pause(transient_retries)
 			if _remaining_s(deadline, false) < transient_pause + MIN_ATTEMPT_S:
@@ -146,7 +148,7 @@ func _generate_body(request: Dictionary) -> Dictionary:
 		if status >= 500:
 			server_retries += 1
 			_emit_request(model, thinking_sent, status, response_ms, total_ms, body, "server")
-			if server_retries < SERVER_ATTEMPTS and not _past_deadline(deadline, probe):
+			if server_retries < SERVER_ATTEMPTS and not _past_deadline(deadline, probe) and not bool(request.get("no_transport_retry", false)):
 				await _wait(SERVER_PAUSE_S)
 				continue
 			return _with_meta(_failure("server", _with_reason("Сервис Gemini временно недоступен.", reason)), model, call_started)
@@ -169,6 +171,12 @@ func _network_pause(used: int) -> float:
 	return 1.0 if used <= 0 else 3.0
 
 
+func _stop_transport_retry(request: Dictionary, used: int, limit: int) -> bool:
+	if bool(request.get("no_transport_retry", false)):
+		return true
+	return used >= limit
+
+
 func _past_deadline(deadline: int, probe: bool) -> bool:
 	return not probe and Time.get_ticks_msec() >= deadline
 
@@ -189,7 +197,7 @@ func _thinking_for(model: String, request: Dictionary) -> String:
 		if role == "dialogue" and (saved == "off" or saved == ""):
 			return "MINIMAL"
 		return saved
-	if role == "dialogue":
+	if _minimal_role(role):
 		return "MINIMAL"
 	var level := thinking_level.strip_edges().to_upper()
 	if level == "":
@@ -197,9 +205,15 @@ func _thinking_for(model: String, request: Dictionary) -> String:
 	return level
 
 
+func _minimal_role(role: String) -> bool:
+	return role == "dialogue" or role == "actor" or role == "judge" or role == "summary" or role == "fact_check"
+
+
 func _downgrade_thinking(model: String, role: String, sent: String) -> String:
 	var next := "LOW"
-	if role != "dialogue" and sent.to_upper() != "MINIMAL":
+	if not _minimal_role(role) and sent.to_upper() != "MINIMAL":
+		next = "off"
+	elif _minimal_role(role) and role != "dialogue" and sent.to_upper() != "MINIMAL":
 		next = "off"
 	accepted_thinking[_thinking_key(model, role)] = next
 	SettingsStore.remember_thinking(model, next, role)
@@ -470,7 +484,7 @@ func _emit_request(model: String, thinking_sent: String, status: int, response_m
 		"finish": usage["finish"],
 		"retry": retry if retry != "" else "none",
 	}))
-	SpendMeter.note(model, int(usage["prompt_tokens"]), int(usage["thought_tokens"]), int(usage["output_tokens"]))
+	SpendMeter.note(model, int(usage["prompt_tokens"]), int(usage["thought_tokens"]), int(usage["output_tokens"]), _spend_role)
 
 
 func _with_meta(result: Dictionary, model: String, started_ms: int) -> Dictionary:
@@ -480,7 +494,10 @@ func _with_meta(result: Dictionary, model: String, started_ms: int) -> Dictionar
 	return result
 
 
-func _model_for(_request: Dictionary) -> String:
+func _model_for(request: Dictionary) -> String:
+	var asked := str(request.get("model", "")).strip_edges()
+	if asked != "":
+		return asked
 	return dialogue_model
 
 

@@ -1,0 +1,64 @@
+class_name TurnLog
+extends RefCounted
+## Журнал ходов: одна JSON-строка, без ключа и без текстов (ARCHITECTURE §5.3).
+
+const ALLOWED: PackedStringArray = [
+	"t", "model", "role", "reply_ready_s", "requests", "retries", "ceiling",
+	"error", "fact_check", "actor_repeat", "invented", "fact_check_failed",
+]
+
+static var path := "user://logs/turns.log"
+
+
+static func write(row: Dictionary) -> void:
+	var clean := {}
+	for key in ALLOWED:
+		if row.has(key):
+			clean[key] = row[key]
+	var folder := path.get_base_dir()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))
+	_rotate()
+	var file := FileAccess.open(path, FileAccess.READ_WRITE)
+	if file == null:
+		file = FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return
+	file.seek_end()
+	file.store_line(JSON.stringify(clean))
+	file.close()
+
+
+static func last_ready_line() -> String:
+	if not FileAccess.file_exists(path):
+		return ""
+	var text := FileAccess.get_file_as_string(path)
+	var lines := text.split("\n", false)
+	for index in range(lines.size() - 1, -1, -1):
+		var line := str(lines[index]).strip_edges()
+		if not line.begins_with("{"):
+			continue
+		var parsed: Variant = JSON.parse_string(line)
+		if parsed is Dictionary and (parsed as Dictionary).has("reply_ready_s") and str((parsed as Dictionary).get("error", "")) == "":
+			return ready_line(float((parsed as Dictionary).get("reply_ready_s")))
+	return ""
+
+
+static func ready_line(seconds: float) -> String:
+	return "реплика готова через %s с" % str("%.1f" % seconds).replace(".", ",")
+
+
+static func _rotate() -> void:
+	if not FileAccess.file_exists(path):
+		return
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return
+	var length := file.get_length()
+	file.close()
+	if length <= 1024 * 1024:
+		return
+	var old := path.replace("turns.log", "turns.old.log")
+	var global_old := ProjectSettings.globalize_path(old)
+	if FileAccess.file_exists(old):
+		DirAccess.remove_absolute(global_old)
+	DirAccess.rename_absolute(ProjectSettings.globalize_path(path), global_old)
