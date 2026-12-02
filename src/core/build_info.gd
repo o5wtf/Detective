@@ -2,7 +2,7 @@ class_name BuildInfo
 extends RefCounted
 ## Номер сборки пишет CI в res://build_info.cfg перед экспортом. В git файла нет.
 
-const STEP := "5а"
+const STEP := "5б"
 const PATH := "res://build_info.cfg"
 
 

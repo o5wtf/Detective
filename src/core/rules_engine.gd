@@ -1619,3 +1619,56 @@ func _as_array(value) -> Array:
 	if value is Array:
 		return value
 	return []
+
+
+func opened_evidence_ids(state: Dictionary) -> Array:
+	return _id_list(state, "opened_evidence").duplicate()
+
+
+func evidence_info(evidence_id: String) -> Dictionary:
+	if not _rules.evidence.has(evidence_id):
+		return {}
+	var body: Dictionary = _rules.evidence[evidence_id]
+	return {
+		"id": evidence_id,
+		"title": str(body.get("title", "")),
+		"type": str(body.get("type", "")),
+		"short_description": _evidence_short(evidence_id),
+		"full_text": _evidence_full(evidence_id),
+	}
+
+
+func character_form(character_id: String, key: String) -> String:
+	return _form(character_id, key)
+
+
+func evidence_audience(state: Dictionary, evidence_id: String) -> Array:
+	var names: Array = []
+	var seen := {}
+	for character_id in _order.keys():
+		var characters: Dictionary = state.get("characters", {}) if state.get("characters") is Dictionary else {}
+		var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}
+		var memory: Dictionary = card.get("memory", {}) if card.get("memory") is Dictionary else {}
+		for item in _as_array(memory.get("shown_evidence")):
+			if str(item) != evidence_id or seen.has(character_id):
+				continue
+			seen[character_id] = true
+			names.append(_form(str(character_id), "dat"))
+	return names
+
+
+func visible_statement_ids(state: Dictionary, character_id: String) -> Array:
+	var found: Array = []
+	for statement_id in _visible_ids(state, character_id):
+		if _important(str(statement_id)):
+			found.append(str(statement_id))
+	return found
+
+
+func dev_open_all_evidence(state: Dictionary) -> Dictionary:
+	var draft: Dictionary = state.duplicate(true)
+	var added: Array = []
+	for evidence_id in _rules.evidence.keys():
+		if _append_id(draft, "opened_evidence", str(evidence_id)):
+			added.append(str(evidence_id))
+	return {"state": draft, "added": added}

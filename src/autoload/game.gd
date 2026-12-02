@@ -286,6 +286,7 @@ func select_character(character_id: String) -> bool:
 		return false
 	if current_character_id() == character_id:
 		return true
+	_clear_notebook_badges()
 	if _greeted(character_id):
 		var card: Dictionary = characters[character_id]
 		card["returned"] = true
@@ -298,23 +299,103 @@ func select_character(character_id: String) -> bool:
 
 
 func submit_line(text: String) -> bool:
-	var trimmed := text.strip_edges()
-	if not _playing or is_busy or _rules == null or trimmed == "" or not uses_stub():
+	return apply_turn({}, text)
+
+
+func present_evidence(evidence_id: String, player_text: String = "") -> bool:
+	return apply_turn({"show": [evidence_id]}, player_text)
+
+
+func apply_turn(action: Dictionary, player_text: String = "") -> bool:
+	var trimmed := player_text.strip_edges()
+	var empty_action := action.is_empty()
+	if not _playing or is_busy or _rules == null:
 		return false
+	if empty_action and trimmed == "":
+		return false
+	if not uses_stub():
+		return false
+	_clear_notebook_badges()
 	var id := current_character_id()
 	is_busy = true
-	_rules.append_log(_party, id, {"kind": "player", "text": trimmed})
-	var characters: Dictionary = _party.get("characters", {})
-	if characters.has(id):
-		var card: Dictionary = characters[id]
-		card["returned"] = false
-		characters[id] = card
-		_party["characters"] = characters
-	var reply := _stub_line(trimmed)
+	if trimmed != "":
+		_rules.append_log(_party, id, {"kind": "player", "text": trimmed})
+		_touch_character(id)
+	var turn := _rules.apply(_party, id, action)
+	_party = turn.get("state")
+	for row in turn.get("feed", []):
+		if row is Dictionary:
+			_rules.append_log(_party, id, row)
+	var prompt := trimmed if trimmed != "" else _present_prompt(turn)
+	var reply := _stub_line(prompt)
 	if reply != "":
 		_rules.append_log(_party, id, {"kind": "reply", "text": reply, "remark": ""})
+	_stub_record_voiced(id)
 	is_busy = false
+	state = _party
 	return save_now()
+
+
+func evidence_audience(evidence_id: String) -> Array:
+	if not _playing or _rules == null:
+		return []
+	return _rules.evidence_audience(_party, evidence_id)
+
+
+func present_label() -> String:
+	return UiStrings.present_to(_rules.character_form(current_character_id(), "dat"))
+
+
+func evidence_rows() -> Array:
+	if not _playing or _rules == null:
+		return []
+	var rows: Array = []
+	for evidence_id in _rules.opened_evidence_ids(_party):
+		var info: Dictionary = _rules.evidence_info(str(evidence_id))
+		if info.is_empty():
+			continue
+		rows.append(info)
+	return rows
+
+
+func notebook_rows() -> Array:
+	if not _playing or _rules == null:
+		return []
+	return _rules.notebook(_party)
+
+
+func evidence_badges() -> Array:
+	return _badge_list("evidence")
+
+
+func notebook_badges() -> Array:
+	return _badge_list("notebook")
+
+
+func mark_evidence_seen(evidence_id: String) -> void:
+	_badge_remove("evidence", evidence_id)
+	state = _party
+
+
+func dev_open_all_evidence() -> String:
+	if not _playing or _rules == null:
+		return UiStrings.SPOIL_NONE
+	var opened: Dictionary = _rules.dev_open_all_evidence(_party)
+	_party = opened.get("state")
+	for evidence_id in opened.get("added", []):
+		_badge_add("evidence", str(evidence_id))
+	state = _party
+	if not save_now():
+		return UiStrings.SAVE_FAILED
+	var count := (opened.get("added", []) as Array).size()
+	if count == 0:
+		return UiStrings.EVIDENCE_ALL_OPEN
+	return UiStrings.evidence_opened_count(count)
+
+
+func clear_notebook_badges() -> void:
+	_clear_notebook_badges()
+	state = _party
 
 
 func remember_line(text: String) -> void:
@@ -380,6 +461,75 @@ func _stub_line(player_text: String) -> String:
 	if body is Dictionary:
 		return str((body as Dictionary).get("reply", ""))
 	return ""
+
+
+func _present_prompt(turn: Dictionary) -> String:
+	for row in turn.get("feed", []):
+		if row is Dictionary and str((row as Dictionary).get("kind", "")) == "shown":
+			return str((row as Dictionary).get("text", ""))
+	return "…"
+
+
+func _touch_character(character_id: String) -> void:
+	var characters: Dictionary = _party.get("characters", {})
+	if not characters.has(character_id):
+		return
+	var card: Dictionary = characters[character_id]
+	card["returned"] = false
+	characters[character_id] = card
+	_party["characters"] = characters
+
+
+func _stub_record_voiced(character_id: String) -> void:
+	if not uses_stub():
+		return
+	var heard := _rules.hear(_party, character_id, _rules.visible_statement_ids(_party, character_id))
+	_party = heard.get("state")
+	for statement_id in heard.get("added", []):
+		_badge_add("notebook", str(statement_id))
+
+
+func _badges() -> Dictionary:
+	var badges = _party.get("badges")
+	if badges is Dictionary:
+		return badges
+	return {"evidence": [], "notebook": []}
+
+
+func _badge_list(key: String) -> Array:
+	var list = _badges().get(key, [])
+	return (list as Array).duplicate() if list is Array else []
+
+
+func _badge_add(key: String, item_id: String) -> void:
+	if item_id == "":
+		return
+	var badges := _badges()
+	var list: Array = badges.get(key, []) if badges.get(key) is Array else []
+	if list.has(item_id):
+		return
+	list.append(item_id)
+	badges[key] = list
+	_party["badges"] = badges
+
+
+func _badge_remove(key: String, item_id: String) -> void:
+	var badges := _badges()
+	var list: Array = badges.get(key, []) if badges.get(key) is Array else []
+	if not list.has(item_id):
+		return
+	list.erase(item_id)
+	badges[key] = list
+	_party["badges"] = badges
+	save_if_dirty()
+
+
+func _clear_notebook_badges() -> void:
+	var badges := _badges()
+	if (badges.get("notebook", []) as Array).is_empty():
+		return
+	badges["notebook"] = []
+	_party["badges"] = badges
 
 
 func _bind_path(path: String) -> bool:

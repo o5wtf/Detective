@@ -1,6 +1,5 @@
 extends Control
-## Экран расследования: три колонки, лента реплик, заглушка вместо актёра.
-## Улики, блокнот, доска времени и микрофон — следующие шаги.
+## Экран расследования: три колонки, лента, улики и блокнот для чтения.
 
 signal menu_pressed
 signal briefing_pressed
@@ -29,6 +28,17 @@ var _card_title: Label
 var _card_role: Label
 var _card_text: Label
 var _accuse: Control
+var _evidence_card: Control
+var _evidence_kind: Label
+var _evidence_title: Label
+var _evidence_text: Label
+var _evidence_mentions: Label
+var _evidence_present: Button
+var _evidence_picker: Control
+var _notice: Control
+var _notice_text: Label
+var _open_evidence_id := ""
+var _side_scroll: ScrollContainer
 var _wide := true
 var _tab := "evidence"
 var _stick := true
@@ -64,6 +74,9 @@ func _ready() -> void:
 	_build_menu()
 	_build_card()
 	_build_accuse()
+	_build_evidence_card()
+	_build_notice()
+	_build_evidence_picker()
 	_body.add_child(_people)
 	_body.add_child(_chat)
 	_body.add_child(_right)
@@ -84,6 +97,19 @@ func _process(_delta: float) -> void:
 
 
 func consume_back() -> bool:
+	if _evidence_picker != null and _evidence_picker.visible:
+		_evidence_picker.visible = false
+		_focus_field()
+		return true
+	if _notice != null and _notice.visible:
+		_notice.visible = false
+		_focus_field()
+		return true
+	if _evidence_card != null and _evidence_card.visible:
+		_evidence_card.visible = false
+		_open_evidence_id = ""
+		_focus_field()
+		return true
 	if _card != null and _card.visible:
 		_card.visible = false
 		_focus_field()
@@ -116,7 +142,7 @@ func _input(event: InputEvent) -> void:
 	if not key.pressed or key.echo:
 		return
 	if key.ctrl_pressed and not key.alt_pressed and not key.shift_pressed:
-		var dialog := (_card != null and _card.visible) or (_menu != null and _menu.visible) or (_accuse != null and _accuse.visible)
+		var dialog := (_card != null and _card.visible) or (_menu != null and _menu.visible) or (_accuse != null and _accuse.visible) or (_evidence_card != null and _evidence_card.visible) or (_evidence_picker != null and _evidence_picker.visible) or (_notice != null and _notice.visible)
 		if dialog:
 			get_viewport().set_input_as_handled()
 			return
@@ -235,6 +261,19 @@ func _build_chat() -> void:
 	_news.offset_bottom = -8
 	_news.pressed.connect(func() -> void: _pin_bottom())
 	host.add_child(_news)
+	var actions := HBoxContainer.new()
+	actions.name = "PresentActions"
+	actions.add_theme_constant_override("separation", 8)
+	var evidence := UiWidgets.button(UiStrings.EVIDENCE_ACTION, "PresentEvidenceButton")
+	evidence.pressed.connect(_open_evidence_picker)
+	actions.add_child(evidence)
+	var statement := UiWidgets.button(UiStrings.STATEMENT_ACTION, "PresentStatementButton")
+	statement.pressed.connect(func() -> void: _show_notice(UiStrings.TESTIMONY_LATER))
+	actions.add_child(statement)
+	var inconsistency := UiWidgets.button(UiStrings.INCONSISTENCY_ACTION, "PresentInconsistencyButton")
+	inconsistency.pressed.connect(func() -> void: _show_notice(UiStrings.INCONSISTENCY_LATER))
+	actions.add_child(inconsistency)
+	_chat.add_child(actions)
 	var input := HBoxContainer.new()
 	input.add_theme_constant_override("separation", 8)
 	_field = ChatInput.new()
@@ -273,6 +312,11 @@ func _build_side() -> void:
 	_side_body.name = "SideBody"
 	_side_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_side_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_side_scroll = ScrollContainer.new()
+	_side_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_side_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_side_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_side_body.add_child(_side_scroll)
 	_right.add_child(_side_body)
 
 
@@ -418,7 +462,9 @@ func _refresh(pin: bool) -> void:
 	_fill_people()
 	_fill_header()
 	_refresh_feed(pin)
+	_fill_side()
 	_mark_tabs()
+	_sync_actions()
 
 
 func _fill_people() -> void:
@@ -507,8 +553,11 @@ func _add_entry(entry: Dictionary) -> void:
 	else:
 		var note := _wrap(text)
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		note.add_theme_color_override("font_color", NoirTheme.MUTED)
 		note.add_theme_font_size_override("font_size", 15)
+		if kind == "lie_broken":
+			note.add_theme_color_override("font_color", NoirTheme.GOLD)
+		else:
+			note.add_theme_color_override("font_color", NoirTheme.MUTED)
 		_feed.add_child(note)
 
 
@@ -609,7 +658,7 @@ func _submit() -> bool:
 	_field.text = ""
 	_sync_send()
 	_stick = stick
-	_refresh_feed(false)
+	_refresh(false)
 	return true
 
 
@@ -617,6 +666,21 @@ func _sync_send() -> void:
 	if _send == null or _field == null:
 		return
 	_send.disabled = _field.text.strip_edges() == "" or Game.is_busy
+
+
+func _sync_actions() -> void:
+	var busy := Game.is_busy
+	var evidence := find_child("PresentEvidenceButton", true, false) as Button
+	var statement := find_child("PresentStatementButton", true, false) as Button
+	var inconsistency := find_child("PresentInconsistencyButton", true, false) as Button
+	if evidence != null:
+		evidence.disabled = busy
+	if statement != null:
+		statement.disabled = busy
+	if inconsistency != null:
+		inconsistency.disabled = busy
+	if _evidence_present != null:
+		_evidence_present.disabled = busy
 
 
 func _shift_person(step: int) -> void:
@@ -639,7 +703,10 @@ func _shift_person(step: int) -> void:
 
 
 func _show_tab(tab: String) -> void:
+	if _tab != tab:
+		Game.clear_notebook_badges()
 	_tab = tab
+	_fill_side()
 	_mark_tabs()
 	if _wide:
 		return
@@ -651,15 +718,27 @@ func _mark_tabs() -> void:
 	var evidence := find_child("EvidenceTab", true, false) as Button
 	var notebook := find_child("NotebookTab", true, false) as Button
 	var people := find_child("DrawerPeople", true, false) as Button
-	_paint_tab(evidence, _tab == "evidence")
-	_paint_tab(notebook, _tab == "notebook")
-	_paint_tab(people, _tab == "people")
+	_paint_tab(evidence, _tab == "evidence", not Game.evidence_badges().is_empty())
+	_paint_tab(notebook, _tab == "notebook", not Game.notebook_badges().is_empty())
+	_paint_tab(people, _tab == "people", false)
 
 
-func _paint_tab(button: Button, on: bool) -> void:
+func _paint_tab(button: Button, on: bool, fresh: bool) -> void:
 	if button == null:
 		return
 	button.add_theme_color_override("font_color", NoirTheme.GOLD if on else NoirTheme.PAPER)
+	var mark := button.get_node_or_null("FreshMark") as Label
+	if fresh and not on:
+		if mark == null:
+			mark = Label.new()
+			mark.name = "FreshMark"
+			mark.text = " •"
+			mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			mark.add_theme_color_override("font_color", NoirTheme.GOLD)
+			button.add_child(mark)
+		mark.visible = true
+	elif mark != null:
+		mark.visible = false
 
 
 func _apply_layout() -> void:
@@ -744,6 +823,233 @@ func _pin_bottom() -> void:
 func _focus_field() -> void:
 	if _field != null:
 		_field.grab_focus()
+
+
+func _build_evidence_card() -> void:
+	_evidence_card = _overlay("EvidenceDetailCard")
+	var box := _overlay_box(_evidence_card, 640)
+	_evidence_kind = UiWidgets.label("", "EvidenceKind")
+	_evidence_kind.add_theme_color_override("font_color", NoirTheme.MUTED)
+	box.add_child(_evidence_kind)
+	_evidence_title = _serif_label("", "EvidenceTitle")
+	box.add_child(_evidence_title)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 220)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_evidence_text = Label.new()
+	_evidence_text.name = "EvidenceText"
+	_evidence_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_evidence_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_evidence_text)
+	UiWidgets.follow_width(scroll, _evidence_text)
+	box.add_child(scroll)
+	_evidence_mentions = UiWidgets.label("", "EvidenceMentions")
+	_evidence_mentions.add_theme_color_override("font_color", NoirTheme.MUTED)
+	box.add_child(_evidence_mentions)
+	_evidence_present = UiWidgets.button(UiStrings.PRESENT, "EvidencePresentButton")
+	_evidence_present.pressed.connect(_present_open_evidence)
+	box.add_child(_evidence_present)
+	var close := UiWidgets.button(UiStrings.CLOSE, "EvidenceClose")
+	close.pressed.connect(func() -> void:
+		_evidence_card.visible = false
+		_open_evidence_id = ""
+	)
+	box.add_child(close)
+
+
+func _build_notice() -> void:
+	_notice = _overlay("NoticeDialog")
+	var box := _overlay_box(_notice, 480)
+	_notice_text = UiWidgets.label("", "NoticeText")
+	box.add_child(_notice_text)
+	var close := UiWidgets.button(UiStrings.CLOSE, "NoticeClose")
+	close.pressed.connect(func() -> void: _notice.visible = false)
+	box.add_child(close)
+
+
+func _build_evidence_picker() -> void:
+	_evidence_picker = _overlay("EvidencePicker")
+	var box := _overlay_box(_evidence_picker, 560)
+	box.add_child(_serif_label(UiStrings.EVIDENCE_ACTION, "EvidencePickerTitle"))
+	var list := VBoxContainer.new()
+	list.name = "EvidencePickerList"
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var scroll := UiWidgets.scrolling(list)
+	scroll.custom_minimum_size = Vector2(0, 280)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(scroll)
+	var close := UiWidgets.button(UiStrings.CLOSE, "EvidencePickerClose")
+	close.pressed.connect(func() -> void: _evidence_picker.visible = false)
+	box.add_child(close)
+
+
+func _fill_side() -> void:
+	if _side_scroll == null:
+		return
+	var old := _side_scroll.get_child(0)
+	if old != null:
+		old.free()
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 8)
+	_side_scroll.add_child(body)
+	UiWidgets.follow_width(_side_scroll, body)
+	if _tab == "notebook":
+		_fill_notebook(body)
+	else:
+		_fill_evidence(body)
+
+
+func _fill_evidence(host: VBoxContainer) -> void:
+	var rows: Array = Game.evidence_rows()
+	if rows.is_empty():
+		var empty := UiWidgets.label(UiStrings.NO_EVIDENCE, "NoEvidence")
+		empty.add_theme_color_override("font_color", NoirTheme.MUTED)
+		host.add_child(empty)
+		return
+	var badges := Game.evidence_badges()
+	for row in rows:
+		if not (row is Dictionary):
+			continue
+		var info: Dictionary = row
+		var id := str(info.get("id", ""))
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 6)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var kind := UiStrings.evidence_kind(str(info.get("type", "")))
+		var button := UiWidgets.button("%s · %s" % [kind, str(info.get("title", ""))], "Evidence_%s" % id)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.pressed.connect(_show_evidence_card.bind(id))
+		line.add_child(button)
+		if badges.has(id):
+			var mark := Label.new()
+			mark.text = " •"
+			mark.add_theme_color_override("font_color", NoirTheme.GOLD)
+			line.add_child(mark)
+		host.add_child(line)
+
+
+func _fill_notebook(host: VBoxContainer) -> void:
+	host.add_child(_heading(UiStrings.NOTEBOOK_STATEMENTS, "NotebookHeading"))
+	var rows: Array = Game.notebook_rows()
+	if rows.is_empty():
+		var empty := UiWidgets.label(UiStrings.NO_NOTES, "NoNotes")
+		empty.add_theme_color_override("font_color", NoirTheme.MUTED)
+		host.add_child(empty)
+		return
+	var badges := Game.notebook_badges()
+	var groups := {}
+	for row in rows:
+		if not (row is Dictionary):
+			continue
+		var owner := str((row as Dictionary).get("character_id", ""))
+		if not groups.has(owner):
+			groups[owner] = []
+		(groups[owner] as Array).append(row)
+	for person in Game.people():
+		if not (person is Dictionary):
+			continue
+		var id := str((person as Dictionary).get("id", ""))
+		if not groups.has(id):
+			continue
+		host.add_child(_heading(str((person as Dictionary).get("name", id)), "Notebook_%s" % id))
+		for row in groups[id]:
+			var body: Dictionary = row
+			var text := str(body.get("text", ""))
+			if badges.has(str(body.get("id", ""))):
+				text = "%s · %s" % [UiStrings.NEWS, text]
+			var line := Label.new()
+			line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			line.text = text
+			if body.get("refuted") == true:
+				line.add_theme_color_override("font_color", NoirTheme.MUTED)
+			host.add_child(line)
+
+
+func _heading(text: String, node_name: String) -> Label:
+	var label := UiWidgets.label(text, node_name)
+	label.add_theme_color_override("font_color", NoirTheme.GOLD)
+	label.add_theme_font_size_override("font_size", 18)
+	return label
+
+
+func _show_evidence_card(evidence_id: String) -> void:
+	var rows: Array = Game.evidence_rows()
+	var info := {}
+	for row in rows:
+		if row is Dictionary and str((row as Dictionary).get("id", "")) == evidence_id:
+			info = row
+			break
+	if info.is_empty():
+		return
+	Game.mark_evidence_seen(evidence_id)
+	_open_evidence_id = evidence_id
+	_evidence_kind.text = UiStrings.evidence_kind(str(info.get("type", "")))
+	_evidence_title.text = str(info.get("title", ""))
+	_evidence_text.text = str(info.get("full_text", ""))
+	_fill_side()
+	_mark_tabs()
+	var audience: Array = Game.evidence_audience(evidence_id)
+	if audience.is_empty():
+		_evidence_mentions.text = ""
+	else:
+		var packed := PackedStringArray()
+		for name in audience:
+			packed.append(str(name))
+		_evidence_mentions.text = "%s%s" % [UiStrings.MENTIONED_OR_SHOWN, ", ".join(packed)]
+	_evidence_present.text = Game.present_label()
+	_evidence_card.visible = true
+
+
+func _show_notice(text: String) -> void:
+	_notice_text.text = text
+	_notice.visible = true
+
+
+func _open_evidence_picker() -> void:
+	var list := _evidence_picker.find_child("EvidencePickerList", true, false) as VBoxContainer
+	if list == null:
+		return
+	for child in list.get_children():
+		child.free()
+	var rows: Array = Game.evidence_rows()
+	if rows.is_empty():
+		list.add_child(UiWidgets.label(UiStrings.NO_EVIDENCE, "NoEvidencePicker"))
+	else:
+		for row in rows:
+			if not (row is Dictionary):
+				continue
+			var info: Dictionary = row
+			var id := str(info.get("id", ""))
+			var button := UiWidgets.button(str(info.get("title", "")), "Pick_%s" % id)
+			button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			button.pressed.connect(func() -> void:
+				_evidence_picker.visible = false
+				_present_evidence(id)
+			)
+			list.add_child(button)
+	_evidence_picker.visible = true
+
+
+func _present_open_evidence() -> void:
+	if _open_evidence_id != "":
+		_present_evidence(_open_evidence_id)
+
+
+func _present_evidence(evidence_id: String) -> void:
+	var stick := _stick
+	var extra := _field.text
+	if not Game.present_evidence(evidence_id, extra):
+		return
+	_field.text = ""
+	_sync_send()
+	_evidence_card.visible = false
+	_open_evidence_id = ""
+	_stick = stick
+	_refresh(false)
 
 
 func _keyboard_height() -> int:

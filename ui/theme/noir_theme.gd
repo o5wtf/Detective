@@ -38,8 +38,23 @@ static func make(scale: float) -> Theme:
 	theme.set_stylebox("normal", "Button", _box(BUTTON, LINE))
 	theme.set_stylebox("hover", "Button", _box(BUTTON_HOVER, GOLD))
 	theme.set_stylebox("pressed", "Button", _box(BUTTON_HOVER, GOLD))
-	theme.set_stylebox("focus", "Button", _box(BUTTON, GOLD))
+	theme.set_stylebox("focus", "Button", _box(BUTTON, LINE))
 	theme.set_stylebox("disabled", "Button", _box(Color("1a1814"), LINE))
+	var check := _box(BUTTON, LINE)
+	check.content_margin_left = 10
+	check.content_margin_right = 10
+	check.content_margin_top = 8
+	check.content_margin_bottom = 8
+	var check_hover := _box(BUTTON_HOVER, GOLD)
+	check_hover.content_margin_left = 10
+	check_hover.content_margin_right = 10
+	check_hover.content_margin_top = 8
+	check_hover.content_margin_bottom = 8
+	theme.set_stylebox("normal", "CheckBox", check)
+	theme.set_stylebox("hover", "CheckBox", check_hover)
+	theme.set_stylebox("pressed", "CheckBox", check_hover)
+	theme.set_stylebox("focus", "CheckBox", check)
+	theme.set_constant("h_separation", "CheckBox", 10)
 	theme.set_stylebox("normal", "LineEdit", _box(Color("1a1814"), LINE))
 	theme.set_stylebox("focus", "LineEdit", _box(Color("1a1814"), GOLD))
 	theme.set_stylebox("normal", "TextEdit", _box(Color("1a1814"), LINE))

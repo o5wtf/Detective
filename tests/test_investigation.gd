@@ -23,7 +23,7 @@ func test_screen_opens_with_greeting() -> void:
 	assert_true(screen.find_child("NotebookTab", true, false) != null)
 	assert_true(screen.find_child("QuestionField", true, false) != null)
 	assert_true((screen.find_child("SendButton", true, false) as Button).disabled)
-	assert_eq((screen.find_child("SideBody", true, false) as Control).get_child_count(), 0)
+	assert_true((screen.find_child("SideBody", true, false) as Control).get_child_count() > 0)
 	assert_false(bool(ProjectSettings.get_setting("application/config/quit_on_go_back")))
 	screen.free()
 	_end()
@@ -197,6 +197,39 @@ func _end() -> void:
 func _wipe() -> void:
 	Game.clear_party()
 	SaveState.discard("blue_siren")
+
+
+func test_present_evidence_updates_feed_and_badges() -> void:
+	_begin()
+	assert_true(Game.start_case(PATH))
+	Game.dev_open_all_evidence()
+	assert_true(Game.evidence_badges().has("ev_cloakbook"))
+	assert_true(Game.present_evidence("ev_cloakbook"))
+	var feed := Game.log_lines("malone")
+	var texts: Array = []
+	for entry in feed:
+		if entry is Dictionary:
+			texts.append(str((entry as Dictionary).get("text", "")))
+	assert_true(texts.has("Вы показали: Гардеробная книга"))
+	assert_true(texts.has("Мэлоун признал, что уходил из бара"))
+	var screen := await _open()
+	(screen.find_child("EvidenceTab", true, false) as Button).pressed.emit()
+	await _frames(2)
+	assert_true(_blob(screen).contains("Гардеробная книга"))
+	Game.mark_evidence_seen("ev_cloakbook")
+	(screen.find_child("Evidence_ev_cloakbook", true, false) as Button).pressed.emit()
+	await _frames(2)
+	assert_false(Game.evidence_badges().has("ev_cloakbook"))
+	screen.free()
+	_end()
+
+
+func test_stub_fills_notebook_badges() -> void:
+	_begin()
+	assert_true(Game.start_case(PATH))
+	assert_true(Game.submit_line("Что ты знаешь?"))
+	assert_true(Game.notebook_badges().size() > 0 or Game.notebook_rows().size() > 0)
+	_end()
 
 
 var _config := ""
