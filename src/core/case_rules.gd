@@ -141,22 +141,32 @@ func _reg(value, where: String) -> bool:
 	return true
 
 
-func _tmin(value, where: String):
+func clock_minutes(value) -> Variant:
+	if not _time_re.is_valid() and _time_re.compile("^(?:(\\d+) )?(\\d{2}):(\\d{2})$") != OK:
+		return null
 	if typeof(value) != TYPE_STRING:
-		_add("bad_time", where, "Время должно быть «ЧЧ:ММ» или «день ЧЧ:ММ»")
 		return null
 	var found := _time_re.search(str(value))
 	if found == null:
-		_add("bad_time", where, "Время должно быть «ЧЧ:ММ» или «день ЧЧ:ММ»")
 		return null
 	var day_text := found.get_string(1)
 	var day := 1 if day_text == "" else int(day_text)
 	var hour := int(found.get_string(2))
 	var minute := int(found.get_string(3))
 	if day < 1 or hour > 23 or minute > 59:
-		_add("bad_time", where, "Время должно быть «ЧЧ:ММ» или «день ЧЧ:ММ»")
 		return null
 	return (day - 1) * 1440 + hour * 60 + minute
+
+
+func _tmin(value, where: String):
+	if typeof(value) != TYPE_STRING:
+		_add("bad_time", where, "Время должно быть «ЧЧ:ММ» или «день ЧЧ:ММ»")
+		return null
+	var found = clock_minutes(value)
+	if found == null:
+		_add("bad_time", where, "Время должно быть «ЧЧ:ММ» или «день ЧЧ:ММ»")
+		return null
+	return found
 
 
 func _person(ch: Dictionary) -> String:

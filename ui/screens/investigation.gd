@@ -53,6 +53,11 @@ var _tab := "evidence"
 var _stick := true
 var _pinning := false
 var _keyboard := -1
+var _board: TimeBoardView
+var _board_button: Button
+var _board_dot: Label
+var _board_open := false
+var _board_snap: Dictionary = {}
 
 
 func _ready() -> void:
@@ -91,6 +96,13 @@ func _ready() -> void:
 	_body.add_child(_people)
 	_body.add_child(_chat)
 	_body.add_child(_right)
+	_board = TimeBoardView.new()
+	_board.name = "TimeBoard"
+	_board.visible = false
+	_board.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_board.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_board.order_changed.connect(_save_board_order)
+	_body.add_child(_board)
 	if not Game.turn_settled.is_connected(_on_turn):
 		Game.turn_settled.connect(_on_turn)
 	if Game.case_id != "":
@@ -154,9 +166,15 @@ func consume_back() -> bool:
 		_menu.visible = false
 		_focus_field()
 		return true
+	if _board != null and _board.consume_popup():
+		_focus_board()
+		return true
 	if _drawer != null and _drawer.visible:
 		_drawer.visible = false
 		_focus_field()
+		return true
+	if _board_open:
+		_close_board()
 		return true
 	open_menu()
 	return true
@@ -174,9 +192,7 @@ func _input(event: InputEvent) -> void:
 	if not key.pressed or key.echo:
 		return
 	if key.ctrl_pressed and not key.alt_pressed and not key.shift_pressed:
-		var note_popup := find_child("NotePopup", true, false) as Control
-		var dialog := (_card != null and _card.visible) or (_menu != null and _menu.visible) or (_accuse != null and _accuse.visible) or (_evidence_card != null and _evidence_card.visible) or (_evidence_picker != null and _evidence_picker.visible) or (_statement_picker != null and _statement_picker.visible) or (_inconsistency_picker != null and _inconsistency_picker.visible) or (_notice != null and _notice.visible) or (note_popup != null and note_popup.visible)
-		if dialog:
+		if _dialog_open():
 			get_viewport().set_input_as_handled()
 			return
 		if key.keycode == KEY_UP:
@@ -191,7 +207,26 @@ func _input(event: InputEvent) -> void:
 		elif key.keycode == KEY_2 or key.keycode == KEY_KP_2:
 			_show_tab("notebook")
 			get_viewport().set_input_as_handled()
+		elif key.keycode == KEY_3 or key.keycode == KEY_KP_3:
+			_toggle_board()
+			get_viewport().set_input_as_handled()
+		elif _board_open and (key.keycode == KEY_EQUAL or key.keycode == KEY_KP_ADD):
+			_board.zoom_in()
+			get_viewport().set_input_as_handled()
+		elif _board_open and (key.keycode == KEY_MINUS or key.keycode == KEY_KP_SUBTRACT):
+			_board.zoom_out()
+			get_viewport().set_input_as_handled()
+		elif _board_open and (key.keycode == KEY_0 or key.keycode == KEY_KP_0):
+			_board.fit_view()
+			get_viewport().set_input_as_handled()
 		return
+	if _board_open and not _dialog_open():
+		if key.keycode == KEY_SPACE and not key.ctrl_pressed and not key.alt_pressed:
+			get_viewport().set_input_as_handled()
+			return
+		if _board.handle_key(key):
+			get_viewport().set_input_as_handled()
+			return
 	if key.keycode != KEY_SPACE or key.ctrl_pressed or key.alt_pressed:
 		return
 	var focus := get_viewport().gui_get_focus_owner()
@@ -217,10 +252,17 @@ func _top_bar() -> HBoxContainer:
 	if serif != null:
 		title.add_theme_font_override("font", serif)
 	bar.add_child(title)
-	var time_board := UiWidgets.button(UiStrings.TIME_BOARD, "TimeBoardButton")
-	time_board.disabled = true
-	time_board.focus_mode = Control.FOCUS_NONE
-	bar.add_child(time_board)
+	_board_button = UiWidgets.button(UiStrings.TIME_BOARD, "TimeBoardButton")
+	_board_button.tooltip_text = UiStrings.TIME_BOARD_HINT
+	_board_button.pressed.connect(_toggle_board)
+	_board_dot = Label.new()
+	_board_dot.name = "BoardFresh"
+	_board_dot.text = " ●"
+	_board_dot.visible = false
+	_board_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_board_dot.add_theme_color_override("font_color", NoirTheme.GOLD)
+	_board_button.add_child(_board_dot)
+	bar.add_child(_board_button)
 	var accuse := UiWidgets.button(UiStrings.ACCUSE, "AccuseButton")
 	accuse.pressed.connect(func() -> void: _accuse.visible = true)
 	bar.add_child(accuse)
@@ -506,6 +548,7 @@ func _refresh(pin: bool) -> void:
 	_fill_side()
 	_mark_tabs()
 	_sync_actions()
+	_sync_board()
 
 
 func _fill_timing() -> void:
@@ -727,8 +770,13 @@ func _bubble_style(player: bool) -> StyleBoxFlat:
 
 
 func _on_person(character_id: String) -> void:
-	if Game.is_busy or not Game.select_character(character_id):
+	if Game.is_busy:
 		return
+	var changed := character_id != Game.current_character_id()
+	if not Game.select_character(character_id):
+		return
+	if changed and _board_open:
+		_close_board()
 	if not _wide:
 		_drawer.visible = false
 	call_deferred("_refresh", true)
@@ -931,19 +979,23 @@ func _apply_layout() -> void:
 	_panels.visible = not wide
 	_people.custom_minimum_size = Vector2(240 if wide else 0, 0)
 	_right.custom_minimum_size = Vector2(340 if wide else 0, 0)
+	var center: Control = _board if _board_open else _chat
+	if _board != null:
+		_board.visible = _board_open
+	_chat.visible = not _board_open
 	if wide:
 		_drawer.visible = false
 		_right.visible = true
 		_park(_tabs, _right, 0)
 		_park(_side_body, _right, 1)
 		_park(_people, _body, 0)
-		_park(_chat, _body, 1)
+		_park(center, _body, 1)
 		_park(_right, _body, 2)
 		_people.visible = true
 		_side_body.visible = true
 	else:
 		_right.visible = false
-		_park(_chat, _body, 0)
+		_park(center, _body, 0)
 		_park(_tabs, _drawer_bar, 1)
 		_fill_drawer()
 	_wide = wide
@@ -1006,6 +1058,93 @@ func _pin_bottom() -> void:
 func _focus_field() -> void:
 	if _field != null:
 		_field.grab_focus()
+
+
+func _dialog_open() -> bool:
+	var note_popup := find_child("NotePopup", true, false) as Control
+	var window := (_card != null and _card.visible) or (_menu != null and _menu.visible) or (_accuse != null and _accuse.visible)
+	window = window or (_evidence_card != null and _evidence_card.visible) or (_evidence_picker != null and _evidence_picker.visible) or (_notice != null and _notice.visible)
+	window = window or (_statement_picker != null and _statement_picker.visible) or (_inconsistency_picker != null and _inconsistency_picker.visible)
+	window = window or (note_popup != null and note_popup.visible)
+	return window or (_board != null and _board.sheet_open())
+
+
+func _toggle_board() -> void:
+	if _board_open:
+		_close_board()
+	else:
+		_open_board()
+
+
+func _open_board() -> void:
+	if _board == null:
+		return
+	_board_open = true
+	_board_snap = _feed_snap()
+	if _board_dot != null:
+		_board_dot.visible = false
+	_board_button.text = UiStrings.TO_INTERROGATION
+	_board_button.tooltip_text = UiStrings.TO_INTERROGATION_HINT
+	_apply_layout()
+	_board.reload()
+	_focus_board()
+
+
+func _close_board() -> void:
+	if not _board_open:
+		return
+	if _board != null:
+		_board.close_sheet()
+	_board_open = false
+	if _board_dot != null:
+		_board_dot.visible = false
+	if _board_button != null:
+		_board_button.text = UiStrings.TIME_BOARD
+		_board_button.tooltip_text = UiStrings.TIME_BOARD_HINT
+	_apply_layout()
+	_focus_field()
+
+
+func _focus_board() -> void:
+	if _board != null:
+		_board.grab_focus()
+
+
+func _save_board_order(ids: Array) -> void:
+	if Game.set_board_order(ids) and _board != null:
+		_board.reload()
+
+
+func _sync_board() -> void:
+	if _board == null:
+		return
+	if _board_open:
+		_board.reload()
+		if _board_dot != null:
+			_board_dot.visible = _feed_snap() != _board_snap
+
+
+func _feed_snap() -> Dictionary:
+	var reply := 0
+	var broken := 0
+	var clue := 0
+	for entry in Game.log_lines():
+		if not (entry is Dictionary):
+			continue
+		var kind := str((entry as Dictionary).get("kind", ""))
+		if kind == "reply":
+			reply += 1
+		elif kind == "lie_broken":
+			broken += 1
+		elif kind == "new_evidence":
+			clue += 1
+	return {
+		"reply": reply,
+		"lie_broken": broken,
+		"new_evidence": clue,
+		"notice": str(Game.pending.get("notice", "")).strip_edges(),
+		"retry": Game.pending.get("retry") == true,
+	}
 
 
 func _build_evidence_card() -> void:
@@ -1436,19 +1575,25 @@ func _present_open_evidence() -> void:
 
 
 func _present_evidence(evidence_id: String) -> void:
-	_send_presentation(Game.present_evidence(evidence_id, _field.text))
+	_send_presentation(Game.present_evidence(evidence_id, _turn_text()))
 
 
 func _present_statement(statement_id: String) -> void:
 	if _statement_picker != null:
 		_statement_picker.visible = false
-	_send_presentation(Game.present_statement(statement_id, _field.text))
+	_send_presentation(Game.present_statement(statement_id, _turn_text()))
 
 
 func _present_inconsistency(conflict_id: String) -> void:
 	if _inconsistency_picker != null:
 		_inconsistency_picker.visible = false
-	_send_presentation(Game.present_inconsistency(conflict_id, _field.text))
+	_send_presentation(Game.present_inconsistency(conflict_id, _turn_text()))
+
+
+func _turn_text() -> String:
+	if _board_open or _field == null:
+		return ""
+	return _field.text
 
 
 func _close_statement_picker() -> void:
@@ -1465,12 +1610,16 @@ func _on_statement_search(value: String) -> void:
 
 func _send_presentation(accepted: bool) -> void:
 	var stick := _stick
+	var from_board := _board_open
 	if not accepted:
 		return
-	_field.text = ""
-	_sync_send()
+	if not from_board and _field != null:
+		_field.text = ""
 	_evidence_card.visible = false
 	_open_evidence_id = ""
+	if from_board:
+		_close_board()
+	_sync_send()
 	_stick = stick
 	_refresh(false)
 

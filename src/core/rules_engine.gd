@@ -2281,3 +2281,148 @@ func dev_open_all_evidence(state: Dictionary) -> Dictionary:
 		if _append_id(draft, "opened_evidence", str(evidence_id)):
 			added.append(str(evidence_id))
 	return {"state": draft, "added": added}
+
+
+func board_window() -> Dictionary:
+	return {"start": _rules.t1, "end": _rules.t2}
+
+
+func board_character_ids() -> Array:
+	var ids: Array = []
+	for character_id in _rules.chars.keys():
+		ids.append(str(character_id))
+	return ids
+
+
+func board_evidence_ids() -> Array:
+	var ids: Array = []
+	for evidence_id in _rules.evidence.keys():
+		ids.append(str(evidence_id))
+	return ids
+
+
+func board_short_name(character_id: String) -> String:
+	return _form(character_id, "short")
+
+
+func board_evidence_title(evidence_id: String) -> String:
+	return _evidence_title(evidence_id)
+
+
+func board_span_label(start, finish, point: bool) -> String:
+	if start == null:
+		return ""
+	if point or finish == null:
+		return format_minute(start)
+	return format_span(start, finish)
+
+
+## Карточка показания для доски: время легенды — охват прикрытого, время подмены — исходное событие.
+func board_statement(state: Dictionary, statement_id: String) -> Dictionary:
+	if not _rules.statements.has(statement_id):
+		return {}
+	var row: Dictionary = _rules.statements[statement_id]
+	var kind := str(row.get("kind", ""))
+	var from_m = row.get("from")
+	var to_m = row.get("to")
+	var label := str(row.get("text", ""))
+	var body := label
+	if row.get("substitution", false) == true:
+		kind = "event"
+	elif row.get("layer", false) == true:
+		var layer := _layer(statement_id)
+		var target: Dictionary = layer.get("target", {}) if layer.get("target") is Dictionary else {}
+		kind = str(target.get("type", kind))
+		var span := _legend_span(layer)
+		from_m = span[0]
+		to_m = span[1]
+		var legend: Dictionary = layer.get("legend", {}) if layer.get("legend") is Dictionary else {}
+		var text := str(legend.get("text", ""))
+		var place := str(legend.get("place", ""))
+		if kind == "place" and place != "":
+			label = place
+			body = "%s — %s" % [place, text] if text != "" else place
+		else:
+			label = text if text != "" else label
+			body = label
+	var timed := kind != "fact" and from_m != null
+	var start := int(from_m) if timed else 0
+	var finish := int(to_m) if timed and to_m != null else start
+	var point := kind == "event" or (timed and start == finish)
+	var entry := _board_entry(state, statement_id)
+	var note := str(entry.get("text", "")).strip_edges()
+	if note != "":
+		body = note
+	var vague := false
+	if timed and _time_withheld(statement_id, entry):
+		timed = false
+		point = false
+	elif timed:
+		vague = _vague_mark(statement_id, entry)
+	return {
+		"id": statement_id,
+		"character_id": str(row.get("char", "")),
+		"kind": kind,
+		"from": start if timed else null,
+		"to": finish if timed else null,
+		"point": point,
+		"label": label,
+		"body": body,
+		"time_label": board_span_label(start, finish, point) if timed else "",
+		"refuted": _refuted(state, statement_id),
+		"vague": vague,
+		"timed": timed,
+		"owner": _form(str(row.get("char", "")), "short"),
+		"owner_id": str(row.get("char", "")),
+	}
+
+
+## Старая запись без notebook — полное показание с точным временем.
+## Часть «время», которая ещё не прозвучала, на шкалу не кладётся.
+func _board_entry(state: Dictionary, statement_id: String) -> Dictionary:
+	var book = state.get("notebook", {})
+	if book is Dictionary and (book as Dictionary).get(statement_id) is Dictionary:
+		return (book as Dictionary).get(statement_id)
+	return {}
+
+
+func _time_withheld(statement_id: String, entry: Dictionary) -> bool:
+	if entry.is_empty():
+		return false
+	var parts: Dictionary = entry.get("parts", {}) if entry.get("parts") is Dictionary else {}
+	var has_time := false
+	for part in statement_parts(statement_id):
+		if not (part is Dictionary) or str((part as Dictionary).get("type", "")) != "time":
+			continue
+		has_time = true
+		if str(parts.get(str((part as Dictionary).get("id", "")), "none")) != "none":
+			return false
+	return has_time
+
+
+func board_marks(evidence_id: String) -> Array:
+	var body: Dictionary = _rules.evidence.get(evidence_id, {}) if _rules.evidence.get(evidence_id) is Dictionary else {}
+	var rows: Array = body.get("time_marks", []) if body.get("time_marks") is Array else []
+	var marks: Array = []
+	for mark in rows:
+		if not (mark is Dictionary):
+			continue
+		var card := mark as Dictionary
+		var label := str(card.get("label", ""))
+		if card.has("time") and not card.has("from"):
+			var at = _rules.clock_minutes(card.get("time"))
+			if at == null:
+				continue
+			marks.append({"label": label, "from": int(at), "to": int(at), "point": true})
+			continue
+		var begin = _rules.clock_minutes(card.get("from"))
+		var finish = _rules.clock_minutes(card.get("to"))
+		if begin == null or finish == null:
+			continue
+		marks.append({
+			"label": label,
+			"from": int(begin),
+			"to": int(finish),
+			"point": int(begin) == int(finish),
+		})
+	return marks

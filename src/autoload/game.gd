@@ -1035,6 +1035,25 @@ func save_now() -> bool:
 	return true
 
 
+func time_board() -> Dictionary:
+	if _rules == null:
+		return {"start": 0, "end": 0, "long": false, "midnights": [], "rows": [], "untimed": [], "empty": true}
+	return TimeBoard.build(_rules, _party)
+
+
+func set_board_order(ids: Array) -> bool:
+	if not _playing or _rules == null:
+		return false
+	var clean: Array = []
+	for item in ids:
+		var id := str(item).strip_edges()
+		if id != "" and not clean.has(id):
+			clean.append(id)
+	_party["board_order"] = clean
+	state = _party
+	return save_now()
+
+
 func _greeted(character_id: String) -> bool:
 	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
 	var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}

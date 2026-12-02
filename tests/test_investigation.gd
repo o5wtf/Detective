@@ -16,7 +16,9 @@ func test_screen_opens_with_greeting() -> void:
 	assert_true(header.contains("Джо Мэлоун"), header)
 	assert_true(header.contains("злится"), header)
 	assert_true(_feed(screen).contains(MALONE))
-	assert_true((screen.find_child("TimeBoardButton", true, false) as Button).disabled)
+	var time_board := screen.find_child("TimeBoardButton", true, false) as Button
+	assert_false(time_board.disabled)
+	assert_eq(time_board.text, UiStrings.TIME_BOARD)
 	assert_true(screen.find_child("AccuseButton", true, false) != null)
 	assert_true(screen.find_child("MenuButton", true, false) != null)
 	assert_true(screen.find_child("EvidenceTab", true, false) != null)
