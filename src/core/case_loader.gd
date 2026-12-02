@@ -57,7 +57,7 @@ static func list_builtin() -> Array:
 			"title": title,
 			"ok": bool(loaded.get("ok", false)),
 			"errors": loaded.get("errors", []),
-			"status": "не начато",
+			"case_hash": str(loaded.get("case_hash", "")),
 		})
 	return found
 

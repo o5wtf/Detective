@@ -19,6 +19,11 @@ var _cited := {}
 var _killer := ""
 var _motives: Array = []
 var _methods: Array = []
+var _starting := ""
+
+const LOG_LIMIT := 300
+const TENSION_OF := {"relaxed": 10, "wary": 30, "wound_up": 50, "on_edge": 70}
+const SHIELD_OF := {"iron": 85, "firm": 70, "medium": 55, "fragile": 40}
 
 
 static func load_path(path: String = CASE_PATH) -> RulesEngine:
@@ -28,6 +33,7 @@ static func load_path(path: String = CASE_PATH) -> RulesEngine:
 
 func _init(data: Dictionary) -> void:
 	_rules = CaseRules.new()
+	_starting = str(data.get("starting_character_id", ""))
 	var file_id := str(data.get("id", ""))
 	var issues: Array = _rules.check(data, file_id)
 	ok = issues.is_empty() and not _rules.skipped
@@ -54,20 +60,356 @@ func _init(data: Dictionary) -> void:
 func fresh_state() -> Dictionary:
 	var characters := {}
 	for character_id in _order.keys():
-		characters[character_id] = {"removed_layers": [], "lock_progress": {}}
+		characters[character_id] = _fresh_character(str(character_id))
+	return {
+		"current_character_id": _default_character(),
+		"opened_evidence": _starter_evidence(),
+		"heard_statements": [],
+		"inconsistencies": [],
+		"characters": characters,
+		"accusation": _fresh_accusation(),
+		"badges": {"evidence": [], "notebook": []},
+		"board_order": [],
+	}
+
+
+## Старое сохранение: нет новых полей — берутся значения по умолчанию,
+## лишние поля (например intensity) не переносятся. board_order без своих id чистится.
+func normalize(raw: Dictionary) -> Dictionary:
+	var fresh := fresh_state()
+	var characters: Dictionary = fresh.get("characters")
+	var incoming: Dictionary = raw.get("characters", {}) if raw.get("characters") is Dictionary else {}
+	for character_id in characters.keys():
+		var got: Dictionary = incoming.get(character_id, {}) if incoming.get(character_id) is Dictionary else {}
+		characters[character_id] = _merge_character(characters[character_id], got)
+	var current := str(raw.get("current_character_id", fresh.get("current_character_id")))
+	if not characters.has(current):
+		current = str(fresh.get("current_character_id"))
+	return {
+		"current_character_id": current,
+		"opened_evidence": _strings(raw.get("opened_evidence", fresh.get("opened_evidence"))),
+		"heard_statements": _strings(raw.get("heard_statements", fresh.get("heard_statements"))),
+		"inconsistencies": _strings(raw.get("inconsistencies", fresh.get("inconsistencies"))),
+		"characters": characters,
+		"accusation": _merge_accusation(raw.get("accusation")),
+		"badges": _merge_badges(raw.get("badges")),
+		"board_order": _board_ids(_strings(raw.get("board_order", []))),
+	}
+
+
+## «Загрузить всё равно»: чужие id выбрасываются, замки пересчитываются каскадом
+## без ударов и без записей в ленту. Напряжение и щит не трогаются.
+func reconcile(raw: Dictionary) -> Dictionary:
+	var state := normalize(raw)
+	state["opened_evidence"] = _known(state.get("opened_evidence"), _rules.evidence)
+	state["heard_statements"] = _known(state.get("heard_statements"), _rules.statements)
+	state["inconsistencies"] = _known(state.get("inconsistencies"), _conflict_ids())
+	var badges: Dictionary = state.get("badges")
+	badges["evidence"] = _known(badges.get("evidence"), _rules.evidence)
+	badges["notebook"] = _known(badges.get("notebook"), _rules.statements)
+	state["badges"] = badges
+	state["board_order"] = _board_ids(state.get("board_order"))
+	var characters: Dictionary = state.get("characters")
+	for character_id in characters.keys():
+		var card: Dictionary = characters[character_id]
+		card["removed_layers"] = _own_layers(str(character_id), card.get("removed_layers"))
+		card["lock_progress"] = _own_progress(str(character_id), card.get("lock_progress"))
+		card["pending_gives"] = _known(card.get("pending_gives"), _rules.evidence)
+		card["memory"] = _own_memory(card.get("memory"))
+		characters[character_id] = card
+	state["characters"] = characters
+	var current := str(state.get("current_character_id", ""))
+	if not characters.has(current):
+		state["current_character_id"] = _default_character()
+	for character_id in _order.keys():
+		_cascade(state, str(character_id))
+	return state
+
+
+func append_log(state: Dictionary, character_id: String, entry: Dictionary) -> void:
+	var characters = state.get("characters")
+	if characters is not Dictionary or not (characters as Dictionary).has(character_id):
+		return
+	var card: Dictionary = (characters as Dictionary)[character_id]
+	var log := _trim_log(card.get("log"))
+	log.append(entry.duplicate(true))
+	while log.size() > LOG_LIMIT:
+		log.pop_front()
+	card["log"] = log
+
+
+func _fresh_character(character_id: String) -> Dictionary:
+	var character: Dictionary = _rules.chars.get(character_id, {})
+	var temper: Dictionary = character.get("temperament", {}) if character.get("temperament") is Dictionary else {}
+	var step := str(temper.get("start", "relaxed"))
+	if not TENSION_OF.has(step):
+		step = "relaxed"
+	var shield := str(temper.get("composure", "medium"))
+	var emotion := str(character.get("starting_emotion", "neutral"))
+	if not CaseRules.EMOTIONS.has(emotion):
+		emotion = "neutral"
+	return {
+		"greeted": false,
+		"emotion": emotion,
+		"tension": int(TENSION_OF[step]),
+		"composure": int(SHIELD_OF.get(shield, 55)),
+		"recent_tags": [],
+		"shown_step": step,
+		"returned": false,
+		"removed_layers": [],
+		"lock_progress": {},
+		"pending_gives": [],
+		"memory": _fresh_memory(),
+		"log": [],
+	}
+
+
+func _fresh_memory() -> Dictionary:
+	return {
+		"refuted_legends": [],
+		"shown_evidence": [],
+		"retold_statements": [],
+		"presented_conflicts": [],
+		"summary": "",
+		"recent": [],
+		"unsummarized": [],
+	}
+
+
+func _fresh_accusation() -> Dictionary:
+	return {"killer_found": false, "motive_found": false, "method_found": false}
+
+
+func _starter_evidence() -> Array:
 	var opened: Array = []
 	for evidence_id in _rules.evidence.keys():
 		var body: Dictionary = _rules.evidence[evidence_id]
 		var holder = body.get("holder_fact")
 		if holder == null or str(holder) == "":
-			opened.append(evidence_id)
-	return {
-		"opened_evidence": opened,
-		"heard_statements": [],
-		"inconsistencies": [],
-		"accusation": {"killer_found": false, "motive_found": false, "method_found": false},
-		"characters": characters,
-	}
+			opened.append(str(evidence_id))
+	return opened
+
+
+func _default_character() -> String:
+	if _order.has(_starting):
+		return _starting
+	var keys := _order.keys()
+	if keys.is_empty():
+		return ""
+	return str(keys[0])
+
+
+func _merge_character(base: Dictionary, got: Dictionary) -> Dictionary:
+	var card: Dictionary = base.duplicate(true)
+	if got.has("greeted"):
+		card["greeted"] = got.get("greeted") == true
+	if got.has("emotion") and CaseRules.EMOTIONS.has(str(got.get("emotion"))):
+		card["emotion"] = str(got.get("emotion"))
+	if got.has("tension"):
+		card["tension"] = clampi(int(got.get("tension")), 0, 100)
+	if got.has("composure"):
+		card["composure"] = clampi(int(got.get("composure")), 10, 100)
+	if got.has("recent_tags"):
+		card["recent_tags"] = _strings(got.get("recent_tags"))
+	if got.has("shown_step") and CaseRules.STEPS.has(str(got.get("shown_step"))):
+		card["shown_step"] = str(got.get("shown_step"))
+	if got.has("returned"):
+		card["returned"] = got.get("returned") == true
+	if got.has("removed_layers"):
+		card["removed_layers"] = _strings(got.get("removed_layers"))
+	if got.has("lock_progress"):
+		card["lock_progress"] = _copy_progress(got.get("lock_progress"))
+	if got.has("pending_gives"):
+		card["pending_gives"] = _strings(got.get("pending_gives"))
+	if got.has("memory"):
+		card["memory"] = _merge_memory(card.get("memory"), got.get("memory"))
+	if got.has("log"):
+		card["log"] = _trim_log(got.get("log"))
+	return card
+
+
+func _merge_accusation(value) -> Dictionary:
+	var flags := _fresh_accusation()
+	if value is Dictionary:
+		for key in flags.keys():
+			flags[key] = (value as Dictionary).get(key) == true
+	return flags
+
+
+func _merge_badges(value) -> Dictionary:
+	var badges := {"evidence": [], "notebook": []}
+	if value is Dictionary:
+		badges["evidence"] = _strings((value as Dictionary).get("evidence"))
+		badges["notebook"] = _strings((value as Dictionary).get("notebook"))
+	return badges
+
+
+func _merge_memory(base, got) -> Dictionary:
+	var memory: Dictionary = base.duplicate(true) if base is Dictionary else _fresh_memory()
+	if got is not Dictionary:
+		return memory
+	var body := got as Dictionary
+	if body.has("refuted_legends"):
+		memory["refuted_legends"] = _legends(body.get("refuted_legends"))
+	if body.has("shown_evidence"):
+		memory["shown_evidence"] = _strings(body.get("shown_evidence"))
+	if body.has("retold_statements"):
+		memory["retold_statements"] = _strings(body.get("retold_statements"))
+	if body.has("presented_conflicts"):
+		memory["presented_conflicts"] = _strings(body.get("presented_conflicts"))
+	if body.has("summary"):
+		memory["summary"] = str(body.get("summary", ""))
+	if body.has("recent"):
+		memory["recent"] = _speech(body.get("recent"))
+	if body.has("unsummarized"):
+		memory["unsummarized"] = _speech(body.get("unsummarized"))
+	return memory
+
+
+func _copy_progress(value) -> Dictionary:
+	var progress := {}
+	if value is not Dictionary:
+		return progress
+	for layer_id in value:
+		progress[str(layer_id)] = _strings(value[layer_id])
+	return progress
+
+
+func _legends(value) -> Array:
+	var rows: Array = []
+	if value is not Array:
+		return rows
+	for item in value:
+		if item is not Dictionary:
+			continue
+		var body := item as Dictionary
+		rows.append({
+			"layer_id": str(body.get("layer_id", "")),
+			"caught_by": _strings(body.get("caught_by")),
+		})
+	return rows
+
+
+func _speech(value) -> Array:
+	var rows: Array = []
+	if value is not Array:
+		return rows
+	for item in value:
+		if item is not Dictionary:
+			continue
+		var body := item as Dictionary
+		var speaker := str(body.get("speaker", ""))
+		if speaker != "player":
+			speaker = "character"
+		rows.append({"speaker": speaker, "text": str(body.get("text", ""))})
+	return rows
+
+
+func _trim_log(value) -> Array:
+	var rows: Array = []
+	if value is Array:
+		for item in value:
+			if item is Dictionary:
+				rows.append((item as Dictionary).duplicate(true))
+	if rows.size() > LOG_LIMIT:
+		return rows.slice(rows.size() - LOG_LIMIT, rows.size())
+	return rows
+
+
+func _strings(value) -> Array:
+	var rows: Array = []
+	if value is not Array:
+		return rows
+	for item in value:
+		var text := str(item)
+		if text != "":
+			rows.append(text)
+	return rows
+
+
+func _known(value, allowed: Dictionary) -> Array:
+	var rows: Array = []
+	for item in _strings(value):
+		if allowed.has(item) and not rows.has(item):
+			rows.append(item)
+	return rows
+
+
+func _board_ids(value) -> Array:
+	var allowed := {}
+	for character_id in _order.keys():
+		allowed[str(character_id)] = true
+	for evidence_id in _rules.evidence.keys():
+		allowed[str(evidence_id)] = true
+	return _known(value, allowed)
+
+
+func _conflict_ids() -> Dictionary:
+	var ids := {}
+	for row in _conflicts:
+		ids[str(row.get("id", ""))] = true
+	return ids
+
+
+func _own_layers(character_id: String, value) -> Array:
+	var rows: Array = []
+	for layer_id in _strings(value):
+		if _layer_owner(layer_id) == character_id and not rows.has(layer_id):
+			rows.append(layer_id)
+	return rows
+
+
+func _own_progress(character_id: String, value) -> Dictionary:
+	var progress := {}
+	if value is not Dictionary:
+		return progress
+	for layer_id in value:
+		var id := str(layer_id)
+		if _layer_owner(id) != character_id:
+			continue
+		var keys: Array = []
+		for key in _strings((value as Dictionary).get(layer_id)):
+			if _key_known(key) and not keys.has(key):
+				keys.append(key)
+		progress[id] = keys
+	return progress
+
+
+func _key_known(key: String) -> bool:
+	if key.begins_with("evidence:"):
+		return _rules.evidence.has(key.trim_prefix("evidence:"))
+	if key.begins_with("statement:"):
+		return _rules.statements.has(key.trim_prefix("statement:"))
+	return false
+
+
+func _layer_owner(layer_id: String) -> String:
+	if not _rules.layers.has(layer_id):
+		return ""
+	return str((_rules.layers[layer_id] as Dictionary).get("char", ""))
+
+
+func _own_memory(value) -> Dictionary:
+	var memory: Dictionary = value if value is Dictionary else _fresh_memory()
+	memory["refuted_legends"] = _known_legends(memory.get("refuted_legends"))
+	memory["shown_evidence"] = _known(memory.get("shown_evidence"), _rules.evidence)
+	memory["retold_statements"] = _known(memory.get("retold_statements"), _rules.statements)
+	memory["presented_conflicts"] = _known(memory.get("presented_conflicts"), _conflict_ids())
+	return memory
+
+
+func _known_legends(value) -> Array:
+	var rows: Array = []
+	for item in _legends(value):
+		var layer_id := str(item.get("layer_id", ""))
+		if not _rules.layers.has(layer_id):
+			continue
+		var keys: Array = []
+		for key in item.get("caught_by", []):
+			if _key_known(str(key)):
+				keys.append(str(key))
+		rows.append({"layer_id": layer_id, "caught_by": keys})
+	return rows
 
 
 func apply(state: Dictionary, character_id: String, action: Dictionary) -> Dictionary:

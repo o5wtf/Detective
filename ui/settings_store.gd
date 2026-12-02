@@ -121,6 +121,17 @@ static func canonical_stt(_backend: String) -> String:
 	return "gemini"
 
 
+static func last_case_id() -> String:
+	var file := ConfigFile.new()
+	if file.load(PATH) != OK:
+		return ""
+	return str(file.get_value("game", "last_case_id", "")).strip_edges()
+
+
+static func set_last_case_id(case_id: String) -> void:
+	save_value("game", "last_case_id", case_id.strip_edges())
+
+
 static func save_value(section: String, key: String, value: Variant) -> void:
 	var file := ConfigFile.new()
 	file.load(PATH)

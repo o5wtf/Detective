@@ -14,6 +14,8 @@ const EXIT_NO := "Остаться"
 const EDITOR := "Редактор дела"
 const CASE_PICK := "Выбор дела"
 const CASE_NEW := "не начато"
+const CASE_PLAYING := "в процессе"
+const CASE_SOLVED := "раскрыто"
 const CASE_WONT_OPEN := "Дело не открывается"
 const CASE_BROKEN_HINT := "не открывается — нажмите, чтобы увидеть ошибки"
 const WHERE := "Где"
@@ -159,6 +161,26 @@ const SAVED := "Настройки сохранены."
 const SAVE_HASH := "Дело изменилось. Это сохранение не подходит. Начните заново."
 const SAVE_CORRUPT := "Сохранение повреждено. Начните заново."
 const SAVE_VERSION := "Это сохранение от другой версии. Начните заново."
+const SAVE_CASE_CHANGED := "Дело изменилось после начала игры"
+const SAVE_OTHER_GAME := "Сохранение от другой версии игры"
+const SAVE_FILE_BROKEN := "Файл сохранения повреждён"
+const SAVE_BACKUP_NOTE := "Последний ход не сохранился: загружена предыдущая запись"
+const RESTART_CONFIRM := "Прогресс этого дела будет удалён"
+const LOAD_ANYWAY := "Загрузить всё равно"
+const TO_MAIN_MENU := "В главное меню"
+const DAMAGED_TITLE := "Дело повреждено / устарело"
+const LOAD := "Загрузить"
+const SNAPSHOT_CONFIRM := "Текущая партия будет заменена этим снимком."
+const PLAY_MIDPOINT := "Сыграть сценарий до середины"
+const SPOIL_SAVE := "Испортить сохранение"
+const SPOIL_BOTH := "Испортить обе копии"
+const STUB_NOTE := "Экран расследования будет на следующем шаге. Партия уже сохранена."
+const MIDPOINT_DONE := "Середина сценария сохранена."
+const SPOIL_DONE := "Основной файл испорчен. Откройте дело — загрузится запасная копия."
+const SPOIL_NO_BACKUP := "Основной файл испорчен. Запасной копии нет."
+const SPOIL_BOTH_DONE := "Обе копии испорчены."
+const SPOIL_NONE := "Сначала начните дело."
+const SNAPSHOT_NONE := "Нет сохранения для снимка."
 const NO_LINK := "Нет связи"
 const REPHRASE := "Персонаж не ответил, переформулируйте"
 const HOW_IT_ENDED := "Как всё было"
@@ -166,6 +188,42 @@ const HOW_IT_ENDED := "Как всё было"
 
 static func rules_status(checks: int, errors: int) -> String:
 	return "Проверок: %d, ошибок: %d" % [checks, errors]
+
+
+static func case_status(kind: String) -> String:
+	if kind == "playing" or kind == "blocked":
+		return CASE_PLAYING
+	if kind == "solved":
+		return CASE_SOLVED
+	return CASE_NEW
+
+
+static func save_problem(reason: String) -> String:
+	if reason == "hash":
+		return SAVE_CASE_CHANGED
+	if reason == "version" or reason == "case":
+		return SAVE_OTHER_GAME
+	return SAVE_FILE_BROKEN
+
+
+static func snapshot_save(slot: int) -> String:
+	return "Сохранить снимок %d" % slot
+
+
+static func snapshot_load(slot: int) -> String:
+	return "Загрузить снимок %d" % slot
+
+
+static func snapshot_saved(slot: int) -> String:
+	return "Снимок %d сохранён." % slot
+
+
+static func snapshot_missing(slot: int) -> String:
+	return "Снимка %d нет." % slot
+
+
+static func snapshot_loaded(slot: int) -> String:
+	return "Снимок %d загружен." % slot
 
 
 static func person_line(person_name: String, role: String) -> String:
