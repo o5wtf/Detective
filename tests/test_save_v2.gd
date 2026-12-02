@@ -288,17 +288,19 @@ func test_solved_case_opens_the_finale_without_touching_last_case() -> void:
 	_end()
 
 
-func test_stub_is_the_investigation_for_now() -> void:
+func test_investigation_replaces_the_stub() -> void:
 	_begin()
 	assert_true(Game.start_case(PATH))
 	var root := (Engine.get_main_loop() as SceneTree).root
-	var stub := (load("res://ui/screens/investigation_stub.tscn") as PackedScene).instantiate()
-	root.add_child(stub)
+	var screen := (load("res://ui/screens/investigation.tscn") as PackedScene).instantiate()
+	root.add_child(screen)
 	await (Engine.get_main_loop() as SceneTree).process_frame
-	var button := stub.find_child("ToMenuButton", true, false) as Button
-	assert_eq(button.text, UiStrings.TO_MENU)
-	assert_true((stub.find_child("CaseTitle", true, false) as Label).text.contains("Синей сирены"))
-	stub.free()
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	assert_true((screen.find_child("CaseTitle", true, false) as Label).text.contains("Синей сирены"))
+	assert_eq((screen.find_child("ToMenuButton", true, false) as Button).text, UiStrings.TO_MAIN_MENU)
+	assert_true(screen.find_child("StubNote", true, false) == null)
+	assert_true((screen.find_child("TimeBoardButton", true, false) as Button).disabled)
+	screen.free()
 	_end()
 
 

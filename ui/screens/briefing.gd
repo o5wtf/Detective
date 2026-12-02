@@ -2,8 +2,10 @@ extends Control
 
 signal back_pressed
 signal start_pressed
+signal return_pressed
 
 var case_path := "res://cases/blue_siren.json"
+var from_case := false
 
 var _columns: Container
 var _left: Control
@@ -47,11 +49,16 @@ func _ready() -> void:
 	_right = _scroll(_side_column(data))
 	_columns.add_child(_left)
 	_columns.add_child(_right)
-	var start := UiWidgets.button(UiStrings.START, "StartButton")
+	var start := UiWidgets.button(UiStrings.RETURN_CASE if from_case else UiStrings.START, "ReturnButton" if from_case else "StartButton")
 	start.custom_minimum_size = Vector2(280, 52)
 	start.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_gold(start)
-	start.pressed.connect(func() -> void: start_pressed.emit())
+	start.pressed.connect(func() -> void:
+		if from_case:
+			return_pressed.emit()
+		else:
+			start_pressed.emit()
+	)
 	page.add_child(start)
 	_build_card()
 	resized.connect(_apply_columns)

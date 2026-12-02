@@ -221,6 +221,102 @@ func load_snapshot(slot: int) -> Dictionary:
 	return {"ok": true, "reason": ""}
 
 
+## Живого актёра ещё нет (шаг 6а). Пока его нет, отвечает заглушка.
+## Когда актёр появится, заглушка останется только в режиме разработчика.
+const ACTOR_READY := false
+
+
+func uses_stub() -> bool:
+	return not ACTOR_READY or SettingsStore.load_current().developer
+
+
+func current_character_id() -> String:
+	return str(_party.get("current_character_id", ""))
+
+
+func people() -> Array:
+	var rows: Array = []
+	if not (case_data is Dictionary):
+		return rows
+	var current := current_character_id()
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	for raw in (case_data as Dictionary).get("characters", []):
+		if not (raw is Dictionary):
+			continue
+		var body: Dictionary = raw
+		var id := str(body.get("id", ""))
+		var card: Dictionary = characters.get(id, {}) if characters.get(id) is Dictionary else {}
+		var emotion := str(card.get("emotion", body.get("starting_emotion", "neutral")))
+		rows.append({
+			"id": id,
+			"name": str(body.get("name", id)),
+			"role": str(body.get("role", "")),
+			"gender": str(body.get("gender", "male")),
+			"appearance": str(body.get("appearance", "")),
+			"behavior": str(body.get("behavior", "")),
+			"emotion": emotion,
+			"current": id == current,
+		})
+	return rows
+
+
+func log_lines(character_id: String = "") -> Array:
+	var id := character_id if character_id != "" else current_character_id()
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(id, {}) if characters.get(id) is Dictionary else {}
+	var log = card.get("log", [])
+	return (log as Array).duplicate(true) if log is Array else []
+
+
+func ensure_greeting() -> void:
+	if not _playing or _rules == null:
+		return
+	var id := current_character_id()
+	if _greeted(id):
+		return
+	_greet(id)
+	save_now()
+
+
+func select_character(character_id: String) -> bool:
+	if not _playing or is_busy or _rules == null:
+		return false
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	if not characters.has(character_id):
+		return false
+	if current_character_id() == character_id:
+		return true
+	if _greeted(character_id):
+		var card: Dictionary = characters[character_id]
+		card["returned"] = true
+		characters[character_id] = card
+		_party["characters"] = characters
+	else:
+		_greet(character_id)
+	_party["current_character_id"] = character_id
+	return save_now()
+
+
+func submit_line(text: String) -> bool:
+	var trimmed := text.strip_edges()
+	if not _playing or is_busy or _rules == null or trimmed == "" or not uses_stub():
+		return false
+	var id := current_character_id()
+	is_busy = true
+	_rules.append_log(_party, id, {"kind": "player", "text": trimmed})
+	var characters: Dictionary = _party.get("characters", {})
+	if characters.has(id):
+		var card: Dictionary = characters[id]
+		card["returned"] = false
+		characters[id] = card
+		_party["characters"] = characters
+	var reply := _stub_line(trimmed)
+	if reply != "":
+		_rules.append_log(_party, id, {"kind": "reply", "text": reply, "remark": ""})
+	is_busy = false
+	return save_now()
+
+
 func remember_line(text: String) -> void:
 	if not _playing or _rules == null:
 		return
@@ -245,6 +341,45 @@ func save_now() -> bool:
 	_playing = true
 	state = _party
 	return true
+
+
+func _greeted(character_id: String) -> bool:
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}
+	return card.get("greeted") == true
+
+
+func _greet(character_id: String) -> void:
+	var text := _field(character_id, "greeting").strip_edges()
+	if text != "":
+		_rules.append_log(_party, character_id, {"kind": "reply", "text": text, "remark": ""})
+	var characters: Dictionary = _party.get("characters", {})
+	if not characters.has(character_id):
+		return
+	var card: Dictionary = characters[character_id]
+	card["greeted"] = true
+	characters[character_id] = card
+	_party["characters"] = characters
+
+
+func _field(character_id: String, key: String) -> String:
+	if not (case_data is Dictionary):
+		return ""
+	for raw in (case_data as Dictionary).get("characters", []):
+		if raw is Dictionary and str((raw as Dictionary).get("id", "")) == character_id:
+			return str((raw as Dictionary).get(key, ""))
+	return ""
+
+
+func _stub_line(player_text: String) -> String:
+	var mock := MockLLMClient.new()
+	mock.enqueue(MockLLMClient.stub_result(player_text))
+	var result := mock.generate({"role": "actor", "player_text": player_text})
+	mock.free()
+	var body = result.get("json", {})
+	if body is Dictionary:
+		return str((body as Dictionary).get("reply", ""))
+	return ""
 
 
 func _bind_path(path: String) -> bool:

@@ -1,0 +1,202 @@
+extends TestCase
+## Экран расследования, шаг 5а. Без сети и без ключа.
+
+const PATH := "res://cases/blue_siren.json"
+const MALONE := "Ну чё, коп"
+const VIVIAN := "Детектив… Наконец-то кто-то трезвый."
+
+
+func test_screen_opens_with_greeting() -> void:
+	_begin()
+	assert_true(Game.start_case(PATH))
+	assert_true(Game.uses_stub())
+	var screen := await _open()
+	assert_true((screen.find_child("CaseTitle", true, false) as Label).text.contains("Синей сирены"))
+	var header := (screen.find_child("HeaderLabel", true, false) as Label).text
+	assert_true(header.contains("Джо Мэлоун"), header)
+	assert_true(header.contains("злится"), header)
+	assert_true(_feed(screen).contains(MALONE))
+	assert_true((screen.find_child("TimeBoardButton", true, false) as Button).disabled)
+	assert_true(screen.find_child("AccuseButton", true, false) != null)
+	assert_true(screen.find_child("MenuButton", true, false) != null)
+	assert_true(screen.find_child("EvidenceTab", true, false) != null)
+	assert_true(screen.find_child("NotebookTab", true, false) != null)
+	assert_true(screen.find_child("QuestionField", true, false) != null)
+	assert_true((screen.find_child("SendButton", true, false) as Button).disabled)
+	assert_eq((screen.find_child("SideBody", true, false) as Control).get_child_count(), 0)
+	assert_false(bool(ProjectSettings.get_setting("application/config/quit_on_go_back")))
+	screen.free()
+	_end()
+
+
+func test_switch_stub_reply_and_restored_feed() -> void:
+	_begin()
+	assert_true(Game.start_case(PATH))
+	var screen := await _open()
+	assert_eq(Game.log_lines("malone").size(), 1)
+	(screen.find_child("Person_vivian", true, false) as Button).pressed.emit()
+	await _frames(2)
+	var header := (screen.find_child("HeaderLabel", true, false) as Label).text
+	assert_true(header.contains("Вивиан"), header)
+	assert_true(header.contains("холодна"), header)
+	var feed := _feed(screen)
+	assert_true(feed.contains(VIVIAN), feed)
+	assert_false(feed.contains(MALONE))
+	assert_false(_flag("vivian", "returned"))
+	(screen.find_child("Person_malone", true, false) as Button).pressed.emit()
+	await _frames(2)
+	assert_true(_flag("malone", "returned"))
+	assert_true(_feed(screen).contains(MALONE))
+	var field := screen.find_child("QuestionField", true, false) as TextEdit
+	field.text = "   "
+	assert_false(screen._submit())
+	assert_eq(Game.log_lines("malone").size(), 1)
+	field.text = "Где ты был?"
+	screen._sync_send()
+	assert_false((screen.find_child("SendButton", true, false) as Button).disabled)
+	(screen.find_child("SendButton", true, false) as Button).pressed.emit()
+	await _frames(2)
+	assert_false(_flag("malone", "returned"))
+	var lines := Game.log_lines("malone")
+	assert_eq(lines.size(), 3)
+	assert_eq(str((lines[1] as Dictionary).get("kind")), "player")
+	assert_eq(str((lines[1] as Dictionary).get("text")), "Где ты был?")
+	assert_eq(str((lines[2] as Dictionary).get("text")), "[заглушка] Где ты был?")
+	assert_true(_feed(screen).contains("[заглушка] Где ты был?"))
+	var snapshot: Array = lines.duplicate(true)
+	var vivian: Array = Game.log_lines("vivian").duplicate(true)
+	screen.free()
+	Game.clear_party()
+	var opened: Dictionary = Game.open_case(PATH)
+	assert_true(opened.get("ok"))
+	assert_eq(Game.log_lines("malone"), snapshot)
+	assert_eq(Game.log_lines("vivian"), vivian)
+	var again := await _open()
+	assert_eq(Game.log_lines("malone"), snapshot)
+	var greetings := 0
+	for entry in Game.log_lines("malone"):
+		if str((entry as Dictionary).get("text", "")).contains(MALONE):
+			greetings += 1
+	assert_eq(greetings, 1)
+	assert_true(_feed(again).contains("[заглушка] Где ты был?"))
+	assert_eq(Game.log_lines("vivian").size(), 1)
+	again.free()
+	_end()
+
+
+func test_escape_chain_stays_on_the_investigation() -> void:
+	_begin()
+	assert_true(Game.start_case(PATH))
+	var tree := Engine.get_main_loop() as SceneTree
+	var main := (load("res://src/main.tscn") as PackedScene).instantiate()
+	tree.root.add_child(main)
+	await tree.process_frame
+	main._show_investigation()
+	await _frames(2)
+	var screen: Control = main._screen
+	(screen.find_child("InfoButton", true, false) as Button).pressed.emit()
+	var card := screen.find_child("CharacterCard", true, false) as Control
+	assert_true(card.visible)
+	assert_true(_blob(card).contains("сломанный нос"))
+	assert_true(screen.consume_back())
+	assert_false(card.visible)
+	(screen.find_child("AccuseButton", true, false) as Button).pressed.emit()
+	var accuse := screen.find_child("AccuseStub", true, false) as Control
+	assert_true(accuse.visible)
+	assert_true(_blob(accuse).contains("позже"))
+	main.handle_back()
+	assert_false(accuse.visible)
+	assert_eq(main._place, "investigation")
+	main.handle_back()
+	assert_true((screen.find_child("GameMenu", true, false) as Control).visible)
+	assert_eq(main._place, "investigation")
+	main.handle_back()
+	assert_false((screen.find_child("GameMenu", true, false) as Control).visible)
+	screen._input(_key(KEY_UP, true))
+	await _frames(2)
+	assert_eq(Game.current_character_id(), "malone")
+	screen._input(_key(KEY_DOWN, true))
+	await _frames(2)
+	assert_eq(Game.current_character_id(), "vivian")
+	screen.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	screen.size = Vector2(800, 1280)
+	screen._apply_layout()
+	assert_false(screen._wide)
+	screen._show_tab("evidence")
+	var drawer := screen.find_child("Drawer", true, false) as Control
+	assert_true(drawer.visible)
+	assert_true(screen.consume_back())
+	assert_false(drawer.visible)
+	assert_eq(main._place, "investigation")
+	main.free()
+	_end()
+
+
+func _open() -> Control:
+	var tree := Engine.get_main_loop() as SceneTree
+	var screen := (load("res://ui/screens/investigation.tscn") as PackedScene).instantiate()
+	tree.root.add_child(screen)
+	await _frames(2)
+	return screen
+
+
+func _frames(count: int) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	for _i in count:
+		await tree.process_frame
+
+
+func _feed(screen: Node) -> String:
+	return _blob(screen.find_child("Feed", true, false))
+
+
+func _blob(node: Node) -> String:
+	var text := ""
+	if node is Label or node is Button:
+		text += str((node as Control).get("text"))
+	for child in node.get_children():
+		text += _blob(child)
+	return text
+
+
+func _flag(character_id: String, key: String) -> bool:
+	var characters: Dictionary = Game.party_state().get("characters", {})
+	var card: Dictionary = characters.get(character_id, {})
+	return card.get(key) == true
+
+
+func _key(code: Key, ctrl: bool) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = code
+	event.physical_keycode = code
+	event.ctrl_pressed = ctrl
+	return event
+
+
+func _begin() -> void:
+	_wipe()
+	var path := SettingsStore.PATH
+	_config = FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+
+
+func _end() -> void:
+	_wipe()
+	var path := SettingsStore.PATH
+	SettingsStore.invalidate_cache()
+	if _config == "":
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	else:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_string(_config)
+		file.close()
+	SettingsStore.invalidate_cache()
+
+
+func _wipe() -> void:
+	Game.clear_party()
+	SaveState.discard("blue_siren")
+
+
+var _config := ""

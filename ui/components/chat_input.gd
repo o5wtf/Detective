@@ -12,7 +12,17 @@ func _ready() -> void:
 	scroll_fit_content_height = true
 	context_menu_enabled = false
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_changed.connect(_fit_lines)
 	gui_input.connect(_on_gui_input)
+	_fit_lines()
+
+
+## Поле растёт не больше чем на 4 строки, дальше прокрутка (UI_V2 §7.1).
+func _fit_lines() -> void:
+	var shown := mini(maxi(get_line_count(), 1), 4)
+	var line := maxf(get_line_height(), 18.0)
+	custom_minimum_size.y = maxf(48.0, line * float(shown) + 12.0)
+	scroll_fit_content_height = get_line_count() <= 4
 
 
 func _on_gui_input(event: InputEvent) -> void:

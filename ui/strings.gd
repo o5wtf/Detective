@@ -184,6 +184,17 @@ const SNAPSHOT_NONE := "Нет сохранения для снимка."
 const NO_LINK := "Нет связи"
 const REPHRASE := "Персонаж не ответил, переформулируйте"
 const HOW_IT_ENDED := "Как всё было"
+const TIME_BOARD := "Доска времени"
+const BRIEFING := "Брифинг"
+const RETURN_CASE := "Вернуться к расследованию"
+const PEOPLE := "Персонажи"
+const PANELS := "Панели"
+const NEWS_BELOW := "↓ Новые"
+const ACCUSE_LATER := "Обвинение появится позже: убийца, мотив и способ."
+const SEND_HINT := "Отправить — Enter"
+const MENU_HINT := "Меню — Esc"
+const TAB_EVIDENCE_HINT := "Улики — Ctrl+1"
+const TAB_NOTEBOOK_HINT := "Блокнот — Ctrl+2"
 
 
 static func rules_status(checks: int, errors: int) -> String:
@@ -257,30 +268,31 @@ static func _same_stem(band_text: String, emotion_text: String) -> bool:
 	return stem.length() >= 4 and band_text.to_lower().contains(stem)
 
 
-static func emotion_word(emotion: String) -> String:
+static func emotion_word(emotion: String, gender: String = "male") -> String:
+	var female := gender == "female"
 	match emotion:
 		"calm":
-			return "спокоен"
+			return "спокойна" if female else "спокоен"
 		"neutral":
-			return "нейтрален"
+			return "нейтральна" if female else "нейтрален"
 		"nervous":
 			return "нервничает"
 		"scared":
-			return "напуган"
+			return "напугана" if female else "напуган"
 		"sad":
-			return "подавлен"
+			return "подавлена" if female else "подавлен"
 		"angry":
 			return "злится"
 		"controlled":
-			return "холоден"
+			return "холодна" if female else "холоден"
 		"contemptuous":
-			return "презрителен"
+			return "презрительна" if female else "презрителен"
 		"confused":
-			return "растерян"
+			return "растеряна" if female else "растерян"
 		"guilty":
-			return "виноват"
+			return "виновата" if female else "виноват"
 		"pleased":
-			return "доволен"
+			return "довольна" if female else "доволен"
 		_:
 			return ""
 
