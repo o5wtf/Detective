@@ -427,7 +427,7 @@ func _timeline(ch: Dictionary, where: String) -> void:
 		prev_end = int(end)
 		_optional_text(body, spot)
 		elem[body.get("id")] = {"kind": "place", "char": ch.get("id"), "f": int(start), "t": int(end)}
-		statements[body.get("id")] = {"char": ch.get("id"), "kind": "place", "from": int(start), "to": int(end), "text": body.get("place"), "notebook": body.get("notebook_important", true)}
+		_finish_statement(body.get("id"), {"char": ch.get("id"), "kind": "place", "from": int(start), "to": int(end), "text": body.get("place"), "notebook": body.get("notebook_important", true)}, body, spot)
 		_activities(ch, body, spot, int(start), int(end))
 
 
@@ -465,7 +465,7 @@ func _activities(ch: Dictionary, place: Dictionary, where: String, place_from: i
 		prev_end = int(end)
 		_optional_text(body, spot)
 		elem[body.get("id")] = {"kind": "activity", "char": ch.get("id"), "f": int(start), "t": int(end), "place": place.get("id")}
-		statements[body.get("id")] = {"char": ch.get("id"), "kind": "activity", "from": int(start), "to": int(end), "text": body.get("text"), "notebook": body.get("notebook_important", true)}
+		_finish_statement(body.get("id"), {"char": ch.get("id"), "kind": "activity", "from": int(start), "to": int(end), "text": body.get("text"), "notebook": body.get("notebook_important", true)}, body, spot)
 		_events(ch, body, spot, int(start), int(end), place.get("id"))
 
 
@@ -497,7 +497,7 @@ func _events(ch: Dictionary, act: Dictionary, where: String, act_from: int, act_
 		prev = int(when)
 		_optional_text(body, spot)
 		elem[body.get("id")] = {"kind": "event", "char": ch.get("id"), "f": int(when), "t": int(when), "place": place_id, "act": act.get("id")}
-		statements[body.get("id")] = {"char": ch.get("id"), "kind": "event", "from": int(when), "to": int(when), "text": body.get("text"), "notebook": body.get("notebook_important", true)}
+		_finish_statement(body.get("id"), {"char": ch.get("id"), "kind": "event", "from": int(when), "to": int(when), "text": body.get("text"), "notebook": body.get("notebook_important", true)}, body, spot)
 
 
 func _fact(ch: Dictionary, fact, where: String) -> void:
@@ -511,7 +511,7 @@ func _fact(ch: Dictionary, fact, where: String) -> void:
 	_need_string(body, "text", spot, "текст")
 	_optional_text(body, spot)
 	elem[body.get("id")] = {"kind": "fact", "char": ch.get("id")}
-	statements[body.get("id")] = {"char": ch.get("id"), "kind": "fact", "from": null, "to": null, "text": body.get("text"), "notebook": body.get("notebook_important", true)}
+	_finish_statement(body.get("id"), {"char": ch.get("id"), "kind": "fact", "from": null, "to": null, "text": body.get("text"), "notebook": body.get("notebook_important", true)}, body, spot)
 
 
 func _optional_text(obj: Dictionary, where: String) -> void:
@@ -547,7 +547,8 @@ func _walk_layers(ch: Dictionary, rows: Array, parent: String, parent_cov: Dicti
 			var legend = body.get("legend")
 			if not (legend is Dictionary and (legend as Dictionary).get("hide") == true):
 				var legend_text = (legend as Dictionary).get("text") if legend is Dictionary else ""
-				statements[body.get("id")] = {"char": ch.get("id"), "kind": "legend", "from": null, "to": null, "text": legend_text, "notebook": true, "layer": true}
+				var legend_body: Dictionary = legend if legend is Dictionary else {}
+				_finish_statement(body.get("id"), {"char": ch.get("id"), "kind": "legend", "from": null, "to": null, "text": legend_text, "notebook": true, "layer": true}, legend_body, where)
 		var subs_now = body.get("sub_layers", [])
 		if body.get("lock", []) == null and subs_now is Array and not (subs_now as Array).is_empty():
 			_add("null_sublayers", where, "Под слоем, который нельзя снять, не бывает слоёв")
@@ -716,7 +717,7 @@ func _inner(ch: Dictionary, layer: Dictionary, where: String, cov: Dictionary) -
 			if not _nonempty(card.get("text", "")):
 				_add("empty", where, "Текст пустой")
 			else:
-				statements["%s/%s" % [str(layer.get("id")), str(event_id)]] = {
+				_finish_statement("%s/%s" % [str(layer.get("id")), str(event_id)], {
 					"char": ch.get("id"),
 					"kind": "event",
 					"from": (found as Dictionary).get("f"),
@@ -725,7 +726,7 @@ func _inner(ch: Dictionary, layer: Dictionary, where: String, cov: Dictionary) -
 					"notebook": true,
 					"layer": layer.get("id"),
 					"substitution": true,
-				}
+				}, card, where)
 			if card.has("details") and typeof(card.get("details")) != TYPE_STRING:
 				_add("bad_type", where, "Поле «подробности» другого типа")
 
@@ -771,6 +772,91 @@ func _locks() -> void:
 						shows[card.get("evidence")] = flag
 				else:
 					_lock_statement(layer, card.get("statement"), where)
+					_lock_parts(card, card.get("statement"), where)
+
+
+func _finish_statement(statement_id, row: Dictionary, source: Dictionary, where: String) -> void:
+	statements[statement_id] = row
+	_attach_parts(source, statement_id, where)
+
+
+func _attach_parts(source: Dictionary, statement_id, where: String) -> void:
+	if not source.has("parts"):
+		return
+	var rows = source.get("parts")
+	if not (rows is Array):
+		_add("bad_type", where, "Поле «части» другого типа")
+		return
+	var seen := {}
+	var clean: Array = []
+	for row in rows:
+		if not (row is Dictionary):
+			_add("bad_type", where, "Часть показания другого типа")
+			continue
+		var part := row as Dictionary
+		var part_id := str(part.get("id", "")).strip_edges()
+		if part_id == "" or not _id_ok(part_id):
+			_add("bad_id", where, "Идентификатор части «%s» записан неверно" % part_id)
+			continue
+		if seen.has(part_id):
+			_add("dup_id", where, "Часть «%s» указана дважды" % part_id)
+			continue
+		seen[part_id] = true
+		var name := str(part.get("name", "")).strip_edges()
+		if name == "":
+			_add("empty", where, "У части показания пустое имя")
+		var part_type := str(part.get("type", "text")).strip_edges()
+		if part_type == "":
+			part_type = "text"
+		if typeof(part.get("value", "")) != TYPE_STRING:
+			_add("bad_type", where, "Значение части показания другого типа")
+			continue
+		var value := str(part.get("value", "")).strip_edges()
+		if part_type == "time" and value != "":
+			_tmin(value, where)
+		clean.append({"id": part_id, "name": name, "type": part_type, "value": value})
+	if statements.has(statement_id):
+		statements[statement_id]["parts"] = clean
+
+
+func _lock_parts(card: Dictionary, statement, where: String) -> void:
+	var known := {}
+	if statements.has(statement):
+		for part in (statements[statement] as Dictionary).get("parts", []):
+			if part is Dictionary:
+				known[str((part as Dictionary).get("id", ""))] = str((part as Dictionary).get("type", ""))
+	if card.has("parts"):
+		var rows = card.get("parts")
+		if not (rows is Array):
+			_add("bad_type", where, "Поле «нужные части» другого типа")
+		else:
+			for part_id in rows:
+				if typeof(part_id) != TYPE_STRING or str(part_id).strip_edges() == "":
+					_add("bad_type", where, "Идентификатор нужной части другого типа")
+					continue
+				if statements.has(statement) and not known.has(str(part_id)):
+					_add("lock_part", where, "В замке нет такой части показания: %s" % str(part_id))
+	if card.has("exact_time"):
+		if typeof(card.get("exact_time")) != TYPE_BOOL:
+			_add("bad_type", where, "Поле «точное время» другого типа")
+		elif card.get("exact_time") == true and not known.values().has("time"):
+			_add("exact_time", where, "Точное время запрошено, а у показания нет части «время»")
+
+
+func _side_parts(body: Dictionary, letter: String, where: String) -> void:
+	var side = body.get(letter)
+	var parts_key := "%s_parts" % letter
+	var exact_key := "%s_exact_time" % letter
+	if not body.has(parts_key) and not body.has(exact_key):
+		return
+	if not statements.has(side):
+		if body.has(parts_key) or body.has(exact_key):
+			_add("conflict_part", where, "Части конфликта бывают только у показания")
+		return
+	_lock_parts({
+		"parts": body.get(parts_key, []),
+		"exact_time": body.get(exact_key, false),
+	}, side, where)
 
 
 func _lock_statement(layer: Dictionary, statement, where: String) -> void:
@@ -946,6 +1032,8 @@ func _conflicts(rows: Array) -> void:
 		if _pair_seen(pairs, pair):
 			_add("dup_conflict", where, "Такая пара конфликта уже есть")
 		pairs.append(pair)
+		_side_parts(body, "a", where)
+		_side_parts(body, "b", where)
 
 
 func _finale(finale) -> void:

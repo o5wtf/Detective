@@ -44,6 +44,7 @@ class Check:
 		self.ids = {}
 		self.elem = {}
 		self.statements = {}
+		self.statement_parts = {}
 		self.layers = {}
 		self.chars = {}
 		self.evidence = {}
@@ -445,6 +446,7 @@ def _timeline(ctx, ch, where):
 		_optional_text(ctx, place, spot)
 		ctx.elem[place.get("id")] = {"kind": "place", "char": ch.get("id"), "f": start, "t": end}
 		ctx.statements[place.get("id")] = (ch.get("id"), "place", start, end, place.get("place"), place.get("notebook_important", True))
+		_attach_parts(ctx, place, place.get("id"), spot)
 		_activities(ctx, ch, place, spot, start, end)
 
 
@@ -483,6 +485,7 @@ def _activities(ctx, ch, place, where, place_from, place_to):
 		_optional_text(ctx, act, spot)
 		ctx.elem[act.get("id")] = {"kind": "activity", "char": ch.get("id"), "f": start, "t": end, "place": place.get("id")}
 		ctx.statements[act.get("id")] = (ch.get("id"), "activity", start, end, act.get("text"), act.get("notebook_important", True))
+		_attach_parts(ctx, act, act.get("id"), spot)
 		_events(ctx, ch, act, spot, start, end, place.get("id"))
 
 
@@ -515,6 +518,7 @@ def _events(ctx, ch, act, where, act_from, act_to, place_id):
 		_optional_text(ctx, event, spot)
 		ctx.elem[event.get("id")] = {"kind": "event", "char": ch.get("id"), "f": when, "t": when, "place": place_id, "act": act.get("id")}
 		ctx.statements[event.get("id")] = (ch.get("id"), "event", when, when, event.get("text"), event.get("notebook_important", True))
+		_attach_parts(ctx, event, event.get("id"), spot)
 
 
 def _fact(ctx, ch, fact, where):
@@ -527,6 +531,7 @@ def _fact(ctx, ch, fact, where):
 	_optional_text(ctx, fact, spot)
 	ctx.elem[fact.get("id")] = {"kind": "fact", "char": ch.get("id")}
 	ctx.statements[fact.get("id")] = (ch.get("id"), "fact", None, None, fact.get("text"), fact.get("notebook_important", True))
+	_attach_parts(ctx, fact, fact.get("id"), spot)
 
 
 def _optional_text(ctx, obj, where):
@@ -565,6 +570,7 @@ def _walk_layers(ctx, ch, layers, parent, parent_cov):
 			}
 			if not (isinstance(layer.get("legend"), dict) and layer["legend"].get("hide") is True):
 				ctx.statements[layer.get("id")] = (ch.get("id"), "legend", None, None, layer.get("legend", {}).get("text"), True)
+				_attach_parts(ctx, layer.get("legend") if isinstance(layer.get("legend"), dict) else {}, layer.get("id"), where)
 		if layer.get("lock", []) is None and layer.get("sub_layers"):
 			ctx.add("null_sublayers", where, "Под слоем, который нельзя снять, не бывает слоёв")
 		subs = layer.get("sub_layers", [])
@@ -718,7 +724,9 @@ def _inner(ctx, ch, layer, where, cov):
 			if not nonempty(row.get("text", "")):
 				ctx.add("empty", where, "Текст пустой")
 			else:
-				ctx.statements["%s/%s" % (layer.get("id"), event_id)] = (ch.get("id"), "event", found.get("f"), found.get("t"), row.get("text"), True)
+				sid = "%s/%s" % (layer.get("id"), event_id)
+				ctx.statements[sid] = (ch.get("id"), "event", found.get("f"), found.get("t"), row.get("text"), True)
+				_attach_parts(ctx, row, sid, where)
 			if "details" in row and not is_str(row["details"]):
 				ctx.add("bad_type", where, "Поле «подробности» другого типа")
 
@@ -760,6 +768,7 @@ def _locks(ctx):
 						ctx.add("require_show", where, "У одной улики в замке по-разному стоит «показать»")
 				else:
 					_lock_statement(ctx, layer, cond.get("statement"), where)
+					_lock_parts(ctx, cond, cond.get("statement"), where)
 
 
 def _lock_statement(ctx, layer, statement, where):
@@ -928,6 +937,79 @@ def _conflicts(ctx, rows):
 		if pair in pairs:
 			ctx.add("dup_conflict", where, "Такая пара конфликта уже есть")
 		pairs.add(pair)
+		_side_parts(ctx, row, "a", where)
+		_side_parts(ctx, row, "b", where)
+
+
+def _attach_parts(ctx, source, statement_id, where):
+	if not isinstance(source, dict) or "parts" not in source:
+		return
+	rows = source.get("parts")
+	if not isinstance(rows, list):
+		ctx.add("bad_type", where, "Поле «части» другого типа")
+		return
+	seen = set()
+	clean = []
+	for row in rows:
+		if not isinstance(row, dict):
+			ctx.add("bad_type", where, "Часть показания другого типа")
+			continue
+		part_id = str(row.get("id", "")).strip()
+		if not part_id or ID_RE.match(part_id) is None:
+			ctx.add("bad_id", where, "Идентификатор части «%s» записан неверно" % part_id)
+			continue
+		if part_id in seen:
+			ctx.add("dup_id", where, "Часть «%s» указана дважды" % part_id)
+			continue
+		seen.add(part_id)
+		name = str(row.get("name", "")).strip()
+		if not name:
+			ctx.add("empty", where, "У части показания пустое имя")
+		part_type = str(row.get("type", "text")).strip() or "text"
+		value = row.get("value", "")
+		if not isinstance(value, str):
+			ctx.add("bad_type", where, "Значение части показания другого типа")
+			continue
+		if part_type == "time" and value.strip():
+			ctx.tmin(value, where)
+		clean.append({"id": part_id, "type": part_type})
+	ctx.statement_parts[statement_id] = clean
+
+
+def _lock_parts(ctx, card, statement, where):
+	known = {row["id"]: row["type"] for row in ctx.statement_parts.get(statement, [])}
+	if "parts" in card:
+		rows = card.get("parts")
+		if not isinstance(rows, list):
+			ctx.add("bad_type", where, "Поле «нужные части» другого типа")
+		else:
+			for part_id in rows:
+				if not isinstance(part_id, str) or not part_id.strip():
+					ctx.add("bad_type", where, "Идентификатор нужной части другого типа")
+				elif statement in ctx.statements and part_id not in known:
+					ctx.add("lock_part", where, "В замке нет такой части показания: %s" % part_id)
+	if "exact_time" in card:
+		if not isinstance(card.get("exact_time"), bool):
+			ctx.add("bad_type", where, "Поле «точное время» другого типа")
+		elif card.get("exact_time") is True and "time" not in known.values():
+			ctx.add("exact_time", where, "Точное время запрошено, а у показания нет части «время»")
+
+
+def _side_parts(ctx, body, letter, where):
+	parts_key = "%s_parts" % letter
+	exact_key = "%s_exact_time" % letter
+	if parts_key not in body and exact_key not in body:
+		return
+	side = body.get(letter)
+	if side not in ctx.statements:
+		ctx.add("conflict_part", where, "Части конфликта бывают только у показания")
+		return
+	card = {}
+	if parts_key in body:
+		card["parts"] = body.get(parts_key)
+	if exact_key in body:
+		card["exact_time"] = body.get(exact_key)
+	_lock_parts(ctx, card, side, where)
 
 
 def _finale(ctx, finale):
