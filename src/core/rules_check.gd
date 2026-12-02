@@ -250,7 +250,7 @@ static func break_notes() -> String:
 	var expected := [
 		"Вы показали: Гардеробная книга",
 		"Улика раскрыла: Мэлоун уходил из бара",
-		"Улика раскрыла: Мэлоун выдумал ссору Пратта с хозяином",
+		"Улика раскрыла: Мэлоун сам ссорился с хозяином",
 	]
 	if texts != expected:
 		return "лента: %s" % [texts]
@@ -277,7 +277,7 @@ static func gender_line() -> String:
 		return "осталась авторская пометка, хотя её стёрли"
 	var mixed := RulesEngine.new(_without_notes(data, ["malone_l_bar"]))
 	var half := mixed.apply(_with(mixed, ["ev_cloakbook"], []), "malone", {"show": ["ev_cloakbook"]})
-	if _count_feed(half, "Мэлоун изменил показания") != 1 or not _feed_has(half, "Улика раскрыла: Мэлоун выдумал ссору Пратта с хозяином"):
+	if _count_feed(half, "Мэлоун изменил показания") != 1 or not _feed_has(half, "Улика раскрыла: Мэлоун сам ссорился с хозяином"):
 		return "своя пометка и общая строка не сошлись"
 	var female := RulesEngine.new(_without_notes(data, ["vivian_l_grief", "vivian_l_cigs"]))
 	var vivian := female.apply(_with(female, ["ev_reel"], []), "vivian", {"show": ["ev_reel"]})
@@ -646,6 +646,7 @@ static func _strip_notes(layers, layer_ids: Array) -> void:
 		var body := layer as Dictionary
 		if layer_ids.has(body.get("id")):
 			body.erase("break_note")
+			body.erase("reveal_note")
 		_strip_notes(body.get("sub_layers"), layer_ids)
 
 

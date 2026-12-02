@@ -382,7 +382,7 @@ static func _schema(character: Dictionary, _state: Dictionary, _labels: Dictiona
 		"type": "object",
 		"properties": {
 			"tactic": {"type": "string", "enum": tactics},
-			"impact": {"type": "integer"},
+			"impact": {"type": "integer", "minimum": -3, "maximum": 5},
 			"emotion": {"type": "string", "enum": allowed_emotions(step_of(int(_card_state(_state, str(character.get("id", ""))).get("tension", 10))))},
 			"reply": {"type": "string"},
 			"remark": {"type": "string"},

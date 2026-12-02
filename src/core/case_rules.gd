@@ -532,6 +532,8 @@ func _walk_layers(ch: Dictionary, rows: Array, parent: String, parent_cov: Dicti
 		_need_string(body, "lie_motive", where, "мотив лжи")
 		if body.has("break_note") and not _nonempty(body.get("break_note", "")):
 			_add("break_note", where, "Пометка о снятой лжи пустая")
+		if body.has("reveal_note") and not _nonempty(body.get("reveal_note", "")):
+			_add("reveal_note", where, "Пометка «улика раскрыла» пустая")
 		var target_result := _target(ch, body, where)
 		var target_ok: bool = target_result[0]
 		var cov: Dictionary = target_result[1]

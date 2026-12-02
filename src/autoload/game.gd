@@ -21,6 +21,7 @@ var case_hash := ""
 
 var _rules: RulesEngine
 var _party: Dictionary = {}
+var _notebook_seen: Array = []
 var _saved := ""
 var _playing := false
 var _turn_token := 0
@@ -53,6 +54,7 @@ func clear_party() -> void:
 	_retire_fold()
 	_playing = false
 	_party = {}
+	_notebook_seen = []
 	_saved = ""
 	_rules = null
 	case_id = ""
@@ -109,6 +111,7 @@ func start_case(path: String) -> bool:
 	if not _bind_path(path):
 		return false
 	_retire_fold()
+	_notebook_seen = []
 	_party = _rules.fresh_state()
 	if not save_now():
 		clear_party()
@@ -129,6 +132,7 @@ func open_case(path: String) -> Dictionary:
 		clear_party()
 		return {"ok": false, "reason": reason}
 	_retire_fold()
+	_notebook_seen = []
 	_party = _rules.normalize(loaded.get("state"))
 	_playing = true
 	state = _party
@@ -185,6 +189,7 @@ func play_midpoint() -> String:
 	if not _bind_path(str(item.get("path", ""))):
 		return UiStrings.SAVE_FAILED
 	_retire_fold()
+	_notebook_seen = []
 	_party = _rules.normalize(RulesCheck.play_midpoint())
 	_playing = true
 	state = _party
@@ -234,6 +239,7 @@ func load_snapshot(slot: int) -> Dictionary:
 		clear_party()
 		return {"ok": false, "reason": reason}
 	_retire_fold()
+	_notebook_seen = []
 	_party = _rules.normalize(loaded.get("state"))
 	_playing = true
 	state = _party
@@ -343,7 +349,7 @@ func select_character(character_id: String) -> bool:
 		return false
 	if current_character_id() == character_id:
 		return true
-	_clear_notebook_badges()
+	clear_notebook_badges()
 	if _greeted(character_id):
 		var card: Dictionary = characters[character_id]
 		card["returned"] = true
@@ -363,6 +369,43 @@ func present_evidence(evidence_id: String, player_text: String = "") -> bool:
 	return apply_turn({"show": [evidence_id]}, player_text)
 
 
+func present_statement(statement_id: String, player_text: String = "") -> bool:
+	return apply_turn({"retell": [statement_id]}, player_text)
+
+
+func present_inconsistency(conflict_id: String, player_text: String = "") -> bool:
+	return apply_turn({"inconsistency": [conflict_id]}, player_text)
+
+
+func assemble_inconsistency(left: String, right: String) -> Dictionary:
+	if not _playing or _rules == null:
+		return {"status": "none", "message": "", "description": "", "id": ""}
+	var result := _rules.assemble(_party, left, right)
+	if str(result.get("status", "")) == "assembled":
+		_party = result.get("state", _party)
+		state = _party
+		save_now()
+	return result
+
+
+func pair_allowed(left: String, right: String) -> bool:
+	if _rules == null:
+		return false
+	return _rules.pair_allowed(left, right)
+
+
+func side_kind(item_id: String) -> String:
+	if _rules == null:
+		return ""
+	return _rules.side_kind(item_id)
+
+
+func character_form(character_id: String, form: String) -> String:
+	if _rules == null:
+		return ""
+	return _rules.character_form(character_id, form)
+
+
 func apply_turn(action: Dictionary, player_text: String = "") -> bool:
 	var trimmed := player_text.strip_edges()
 	var empty_action := action.is_empty()
@@ -370,6 +413,7 @@ func apply_turn(action: Dictionary, player_text: String = "") -> bool:
 		return false
 	if empty_action and trimmed == "":
 		return false
+	clear_notebook_badges()
 	if uses_stub():
 		return _apply_stub(action, trimmed)
 	if not _has_actor_key():
@@ -408,7 +452,6 @@ func _has_actor_key() -> bool:
 
 
 func _apply_stub(action: Dictionary, trimmed: String) -> bool:
-	_clear_notebook_badges()
 	var id := current_character_id()
 	is_busy = true
 	pending = {}
@@ -418,7 +461,7 @@ func _apply_stub(action: Dictionary, trimmed: String) -> bool:
 		TurnSession.remember(_party, id, "player", trimmed)
 	var turn := _rules.apply(_party, id, action)
 	_party = turn.get("state")
-	TurnSession.note_memory(_party, id, action, turn)
+	TurnSession.note_memory(_party, id, action, turn, _rules)
 	for row in turn.get("feed", []):
 		if row is Dictionary:
 			_rules.append_log(_party, id, row)
@@ -439,7 +482,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 	var id := current_character_id()
 	var turn := _rules.apply(_party, id, action)
 	var draft: Dictionary = turn.get("state")
-	TurnSession.note_memory(draft, id, action, turn)
+	TurnSession.note_memory(draft, id, action, turn, _rules)
 	var data: Dictionary = case_data if case_data is Dictionary else {}
 	_resume_check(id)
 	for line in StatementCheck.denial_lines(draft, id, trimmed):
@@ -786,7 +829,6 @@ func _checker_gemini() -> GeminiClient:
 
 
 func _write_turn(draft: Dictionary, id: String, trimmed: String, turn: Dictionary, result: Dictionary) -> void:
-	_clear_badges_of(draft, "notebook")
 	if trimmed != "":
 		_rules.append_log(draft, id, {"kind": "player", "text": trimmed})
 		TurnSession.remember(draft, id, "player", trimmed)
@@ -878,6 +920,28 @@ func notebook_badges() -> Array:
 	return _badge_list("notebook")
 
 
+func inconsistency_rows() -> Array:
+	if not _playing or _rules == null:
+		return []
+	var rows: Array = []
+	var ids = _party.get("inconsistencies", [])
+	if ids is not Array:
+		return rows
+	for conflict_id in ids:
+		rows.append({
+			"id": str(conflict_id),
+			"description": _rules.conflict_text(str(conflict_id)),
+		})
+	return rows
+
+
+func mark_notebook_visible() -> void:
+	for statement_id in notebook_badges():
+		var id := str(statement_id)
+		if id != "" and not _notebook_seen.has(id):
+			_notebook_seen.append(id)
+
+
 func mark_evidence_seen(evidence_id: String) -> void:
 	_badge_remove("evidence", evidence_id)
 	state = _party
@@ -938,7 +1002,10 @@ func dev_open_all_evidence() -> String:
 
 
 func clear_notebook_badges() -> void:
-	_clear_notebook_badges()
+	var pending: Array = _notebook_seen.duplicate()
+	_notebook_seen = []
+	for statement_id in pending:
+		_badge_remove("notebook", str(statement_id))
 	state = _party
 
 
@@ -1043,15 +1110,6 @@ func _badge_list(key: String) -> Array:
 	return (list as Array).duplicate() if list is Array else []
 
 
-func _clear_badges_of(state: Dictionary, key: String) -> void:
-	var badges: Dictionary = state.get("badges", {}) if state.get("badges") is Dictionary else {}
-	var list: Array = badges.get(key, []) if badges.get(key) is Array else []
-	if list.is_empty():
-		return
-	badges[key] = []
-	state["badges"] = badges
-
-
 func _badge_on(state: Dictionary, key: String, item_id: String) -> void:
 	if item_id == "":
 		return
@@ -1085,14 +1143,6 @@ func _badge_remove(key: String, item_id: String) -> void:
 	badges[key] = list
 	_party["badges"] = badges
 	save_if_dirty()
-
-
-func _clear_notebook_badges() -> void:
-	var badges := _badges()
-	if (badges.get("notebook", []) as Array).is_empty():
-		return
-	badges["notebook"] = []
-	_party["badges"] = badges
 
 
 func _bind_path(path: String) -> bool:

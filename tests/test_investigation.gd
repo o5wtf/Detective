@@ -165,7 +165,9 @@ func _feed(screen: Node) -> String:
 
 func _blob(node: Node) -> String:
 	var text := ""
-	if node is Label or node is Button:
+	if node is RichTextLabel:
+		text += (node as RichTextLabel).text
+	elif node is Label or node is Button:
 		text += str((node as Control).get("text"))
 	for child in node.get_children():
 		text += _blob(child)
@@ -330,6 +332,90 @@ func test_escape_and_back_follow_the_menu_chain() -> void:
 	assert_eq(main._place, "investigation")
 	assert_false(tree.quit_on_go_back)
 	main.free()
+	_end()
+
+
+func test_notebook_shows_a_retell_a_pair_and_a_new_mark() -> void:
+	_begin()
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "developer", true)
+	LLMConfig.invalidate_cache()
+	LLM.reload_client()
+	assert_true(Game.start_case(PATH))
+	Game.dev_open_all_evidence()
+	Game.apply_statement_check("agnes", "В 23:35 Пратт на цыпочках поднялся наверх.", {
+		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [], "entry": "В 23:35 Пратт поднялся наверх"}],
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	Game.apply_statement_check("malone", "Я стоял за стойкой и никуда не отлучался.", {
+		"statements": [{"id": "malone_l_bar", "core": "full", "parts": [], "entry": "Мэлоун не отходил от стойки"}],
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	assert_true(Game.notebook_badges().has("a_e_pratt_up"), "значок до экрана")
+	var screen := await _open()
+	screen.size = Vector2(1280, 800)
+	screen._apply_layout()
+	assert_true(screen.find_child("RecordNoteButton", true, false) == null, "кнопка записи")
+	(LLM.client as MockLLMClient).enqueue(MockLLMClient.stub_result("Кто был наверху?"))
+	var field := screen.find_child("QuestionField", true, false) as TextEdit
+	field.text = "Кто был наверху?"
+	assert_true(screen._submit(), "ход")
+	await _frames(2)
+	assert_true(Game.notebook_badges().has("a_e_pratt_up"), "значок после хода")
+	screen._show_tab("notebook")
+	await _frames(3)
+	var note := _find_prefix(screen, "Note_a_e_pratt_up")
+	assert_true(note != null, "запись")
+	assert_false(_blob(note).contains("есть новое"), _blob(note))
+	assert_true(_blob(note).contains("новое"), _blob(note))
+	var retell := screen.find_child("Retell_a_e_pratt_up", true, false) as Button
+	assert_true(retell != null, "пересказ")
+	assert_true(retell.text.contains("Пересказать"), retell.text)
+	assert_true(screen.find_child("Retell_malone_l_bar", true, false) == null, "свой пересказ")
+	(screen.find_child("PresentStatementButton", true, false) as Button).pressed.emit()
+	await _frames(2)
+	var picker := screen.find_child("StatementPicker", true, false) as Control
+	assert_true(picker.visible, "список показаний")
+	field.text = "а это вместе"
+	screen._open_statement_picker()
+	var banner := picker.find_child("WithText", true, false) as Label
+	assert_true(banner.visible, "плашка")
+	assert_true(banner.text.contains("а это вместе"), banner.text)
+	screen.consume_back()
+	assert_false(picker.visible)
+	screen._offer_slot("malone_l_bar")
+	screen._offer_slot("ev_cloakbook")
+	var check := screen.find_child("CheckPairButton", true, false) as Button
+	assert_false(check.disabled)
+	check.pressed.emit()
+	await _frames(2)
+	var message := screen.find_child("PairMessage", true, false) as Label
+	assert_true(message.text.contains("плащ"), message.text)
+	assert_true(screen.find_child("PresentConflict_c_malone_bar", true, false) != null, "предъявить")
+	screen._offer_slot("ev_cloakbook")
+	screen._slot_right = "ev_pistol"
+	screen._fill_side()
+	await _frames(1)
+	assert_true((screen.find_child("CheckPairButton", true, false) as Button).disabled, "две улики")
+	screen._slot_left = "malone_l_bar"
+	screen._slot_right = "ev_cloakbook"
+	screen._check_pair()
+	await _frames(1)
+	assert_true((screen.find_child("PairMessage", true, false) as Label).text.contains("уже собрана"), (screen.find_child("PairMessage", true, false) as Label).text)
+	(LLM.client as MockLLMClient).enqueue(MockLLMClient.stub_result("И что дальше?"))
+	field.text = "И что дальше?"
+	assert_true(screen._submit(), "второй ход")
+	await _frames(2)
+	assert_false(Game.notebook_badges().has("a_e_pratt_up"), "значок погас")
+	(screen.find_child("PresentInconsistencyButton", true, false) as Button).pressed.emit()
+	await _frames(1)
+	assert_true((screen.find_child("InconsistencyPicker", true, false) as Control).visible, "список несостыковок")
+	screen.consume_back()
+	screen.free()
 	_end()
 
 

@@ -9,8 +9,9 @@ const SHIELD_FLOOR := 10
 const LAYER_HIT := 25
 const LAYER_SHIELD := 15
 const PRESENT_HIT := 12
-const MARK_HIT := [0, 4, 8, 12]
+const MARK_HIT := [0, 4, 8, 12, 16, 20]
 const CALM_HIT := [0, 2, 4, 6]
+const PRESS: PackedStringArray = ["accusation", "threat", "rudeness"]
 const MARK_CAP := 80
 const LOCKED_CAP := 40
 const GROWTH_CAP := 40
@@ -111,6 +112,10 @@ static func mark_phase(case_data: Dictionary, state: Dictionary, character_id: S
 		if resolved.get("ok", false) == true:
 			tactic = str(resolved.get("tag", ""))
 			impact = int(data.get("impact", 0))
+			var clamped := false
+			if PRESS.has(tactic) and impact < 0:
+				impact = 0
+				clamped = true
 			var factor := _repeat_factor(tactic, card.get("recent_tags"))
 			repeat = _repeat_label(factor)
 			var mult := float(resolved.get("mult", 1.0)) if impact > 0 else 1.0
@@ -125,6 +130,8 @@ static func mark_phase(case_data: Dictionary, state: Dictionary, character_id: S
 				had_blow = true
 			elif impact < 0:
 				mark_hit = _sub_tension(card, roundi(raw))
+				had_blow = true
+			elif clamped:
 				had_blow = true
 			_push_tag(card, tactic)
 			_impact[character_id] = impact
@@ -230,11 +237,10 @@ static func _through(raw: float, shield: int) -> Dictionary:
 
 
 static func _magnitude(impact: int) -> float:
-	var index := clampi(absi(impact), 0, 3)
 	if impact > 0:
-		return float(MARK_HIT[index])
+		return float(MARK_HIT[clampi(impact, 0, MARK_HIT.size() - 1)])
 	if impact < 0:
-		return float(CALM_HIT[index])
+		return float(CALM_HIT[clampi(absi(impact), 0, CALM_HIT.size() - 1)])
 	return 0.0
 
 

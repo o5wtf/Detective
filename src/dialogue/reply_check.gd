@@ -156,7 +156,7 @@ static func _impact(value: Variant) -> Variant:
 		number = int(str(value))
 	else:
 		return null
-	if number < -3 or number > 3:
+	if number < -3 or number > 5:
 		return null
 	return number
 

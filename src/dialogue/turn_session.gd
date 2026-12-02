@@ -133,7 +133,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	return _accept(rules, state, character_id, data, repeated, fact_check, fact_failed, invented, bool(outcome.get("tail_lost", false)))
 
 
-static func note_memory(state: Dictionary, character_id: String, action: Dictionary, turn: Dictionary) -> void:
+static func note_memory(state: Dictionary, character_id: String, action: Dictionary, turn: Dictionary, rules: RulesEngine = null) -> void:
 	var card := _card(state, character_id)
 	if card.is_empty():
 		return
@@ -141,11 +141,26 @@ static func note_memory(state: Dictionary, character_id: String, action: Diction
 	var shown := _strings(memory.get("shown_evidence"))
 	for evidence_id in _as_array(action.get("show")):
 		_add(shown, str(evidence_id))
-	memory["shown_evidence"] = shown
 	var retold := _strings(memory.get("retold_statements"))
 	for statement_id in _as_array(action.get("retell")):
 		_add(retold, str(statement_id))
+	var conflicts := _strings(memory.get("presented_conflicts"))
+	for conflict_id in _as_array(action.get("inconsistency")):
+		var id := str(conflict_id)
+		_add(conflicts, id)
+		if rules == null:
+			continue
+		for row in rules.conflicts():
+			if not (row is Dictionary) or str((row as Dictionary).get("id", "")) != id:
+				continue
+			for side in [str((row as Dictionary).get("a", "")), str((row as Dictionary).get("b", ""))]:
+				if rules.side_kind(side) == "evidence":
+					_add(shown, side)
+				elif rules.side_kind(side) == "statement":
+					_add(retold, side)
+	memory["shown_evidence"] = shown
 	memory["retold_statements"] = retold
+	memory["presented_conflicts"] = conflicts
 	var refuted := _as_array(memory.get("refuted_legends"))
 	var have := {}
 	for row in refuted:

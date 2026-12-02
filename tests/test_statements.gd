@@ -38,8 +38,8 @@ func test_exact_time_flag_marks_a_vague_clock_until_the_number_is_said() -> void
 	var later: Dictionary = ((sharp.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
 	assert_true(later.get("time_exact"))
 	assert_eq(_mark(rules, sharp.get("state"), "a_e_pratt_up"), "")
-	assert_true(str(later.get("text")).contains("около полуночи"))
-	assert_true(str(later.get("text")).contains("23:35"))
+	assert_eq(str(later.get("text")), "это было в 23:35")
+	assert_false(str(later.get("text")).contains("около полуночи"))
 
 
 func test_vague_time_opens_a_lock_that_does_not_demand_exact() -> void:
@@ -156,6 +156,52 @@ func test_editor_splits_a_statement_and_keeps_lock_parts() -> void:
 	var saved := PartEditor.save_draft("probe_parts", data)
 	assert_true(saved != "")
 	assert_true(FileAccess.file_exists(saved))
+
+
+func test_a_new_entry_replaces_the_old_note() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var first := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {}, "Пратт следом на цыпочках перья распускал", "Пратт следом на цыпочках перья распускал")
+	var second := rules.record_statement(first.get("state"), "agnes", "a_e_pratt_up", "full", {}, "Пратт поднялся наверх следом за Мэлоуном", "Пратт поднялся наверх следом за Мэлоуном")
+	var text := str((((second.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text"))
+	assert_eq(text, "Пратт поднялся наверх следом за Мэлоуном")
+	assert_false(text.contains("перья"))
+
+
+func test_a_detective_note_may_use_the_case_name_and_a_spelled_hour() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var clean := StatementCheck.sanitize(rules, "Около 23:00 Мэлоун вышел на улицу", "Бармен Джо в одиннадцать с хвостом намылился под дождь")
+	assert_true(clean.contains("Мэлоун"), clean)
+	assert_true(clean.contains("23:00"), clean)
+	var vague := StatementCheck.sanitize(rules, "Около 00:00 Мэлоун вышел", "это было около полуночи")
+	assert_false(vague.contains("00:00"), vague)
+	var alien := StatementCheck.sanitize(rules, "Мэлоун видел Пратта в 23:35", "Пратт шёл в 23:35")
+	assert_false(alien.contains("Мэлоун"))
+
+
+func test_presenting_an_inconsistency_counts_as_showing_the_evidence() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	(state.get("opened_evidence") as Array).append("ev_cloakbook")
+	var heard := rules.hear(state, "malone", ["malone_l_bar"])
+	state = heard.get("state")
+	var oral := rules.apply(state, "malone", {"oral_evidence": ["ev_cloakbook"]})
+	assert_false((oral.get("removed") as Array).has("malone_l_bar"))
+	var built := rules.assemble(state, "malone_l_bar", "ev_cloakbook")
+	assert_eq(str(built.get("status")), "assembled")
+	var shown := rules.apply(built.get("state"), "malone", {"inconsistency": ["c_malone_bar"]})
+	assert_true((shown.get("removed") as Array).has("malone_l_bar"))
+	assert_true(_feed(shown).contains("Вы предъявили несостыковку"))
+	assert_true(_feed(shown).contains("Мэлоун сам ссорился с хозяином"))
+	assert_false(_feed(shown).contains("выдумал"))
+	assert_false(_feed(shown).contains("признал"))
+
+
+func test_editor_writes_a_reveal_note() -> void:
+	var data := _case()
+	assert_eq(PartEditor.set_reveal_note(data, "нет", "правда"), "нет такого слоя")
+	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "  "), "пустая пометка")
+	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "Мэлоун уходил из бара"), "")
 
 
 func _mark(rules: RulesEngine, state: Dictionary, statement_id: String) -> String:
