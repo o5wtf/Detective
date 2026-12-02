@@ -6,9 +6,12 @@ var _exit: Control
 var _scale_factor := -1.0
 var _case_path := ""
 var _return_to_case := false
+var _back_at := 0
 
 
 func _ready() -> void:
+	get_tree().set_auto_accept_quit(false)
+	get_tree().set_quit_on_go_back(false)
 	UiWidgets.fill(self)
 	if OS.get_name() == "Windows":
 		DisplayServer.window_set_min_size(Vector2i(1024, 640))
@@ -21,7 +24,20 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		handle_back()
+		_route_back()
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if OS.get_name() == "Android":
+			_route_back()
+		else:
+			get_tree().quit()
+
+
+func _route_back() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _back_at < 80:
+		return
+	_back_at = now
+	handle_back()
 
 
 func handle_back() -> void:
@@ -53,13 +69,17 @@ func handle_back() -> void:
 				_exit.visible = true
 
 
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if key.pressed and not key.echo and (key.keycode == KEY_ESCAPE or key.keycode == KEY_BACK):
+			_route_back()
+			get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key := event as InputEventKey
-		if key.pressed and not key.echo and key.keycode == KEY_ESCAPE:
-			handle_back()
-			get_viewport().set_input_as_handled()
-			return
 		if key.pressed and not key.echo and key.keycode == KEY_F11:
 			var mode := DisplayServer.window_get_mode()
 			if mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
@@ -71,6 +91,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func show_menu() -> void:
 	if _place == "investigation":
+		Game.cancel_turn()
 		Game.save_if_dirty()
 	_return_to_case = false
 	_place = "menu"
@@ -85,6 +106,7 @@ func show_menu() -> void:
 
 func show_cases() -> void:
 	if _place == "investigation":
+		Game.cancel_turn()
 		Game.save_if_dirty()
 	_place = "cases"
 	var screen := preload("res://ui/screens/case_picker.tscn").instantiate()
@@ -98,6 +120,7 @@ func show_cases() -> void:
 
 func show_briefing(path: String, from_case: bool = false) -> void:
 	if _place == "investigation":
+		Game.cancel_turn()
 		Game.save_if_dirty()
 	_case_path = path
 	_return_to_case = from_case
@@ -178,6 +201,7 @@ func show_settings() -> void:
 
 func _open_settings(from_case: bool) -> void:
 	if _place == "investigation":
+		Game.cancel_turn()
 		Game.save_if_dirty()
 	_return_to_case = from_case
 	_place = "settings"

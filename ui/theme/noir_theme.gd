@@ -50,10 +50,17 @@ static func make(scale: float) -> Theme:
 	check_hover.content_margin_right = 10
 	check_hover.content_margin_top = 8
 	check_hover.content_margin_bottom = 8
+	var check_disabled := _box(Color("1a1814"), LINE)
+	check_disabled.content_margin_left = 10
+	check_disabled.content_margin_right = 10
+	check_disabled.content_margin_top = 8
+	check_disabled.content_margin_bottom = 8
 	theme.set_stylebox("normal", "CheckBox", check)
 	theme.set_stylebox("hover", "CheckBox", check_hover)
 	theme.set_stylebox("pressed", "CheckBox", check_hover)
+	theme.set_stylebox("hover_pressed", "CheckBox", check_hover)
 	theme.set_stylebox("focus", "CheckBox", check)
+	theme.set_stylebox("disabled", "CheckBox", check_disabled)
 	theme.set_constant("h_separation", "CheckBox", 10)
 	theme.set_stylebox("normal", "LineEdit", _box(Color("1a1814"), LINE))
 	theme.set_stylebox("focus", "LineEdit", _box(Color("1a1814"), GOLD))
@@ -74,6 +81,15 @@ static func serif() -> Font:
 	if not ResourceLoader.exists(SERIF):
 		return null
 	return load(SERIF)
+
+
+static func checkbox_style(hover: bool) -> StyleBoxFlat:
+	var box := _box(BUTTON_HOVER if hover else BUTTON, GOLD if hover else LINE)
+	box.content_margin_left = 10
+	box.content_margin_right = 10
+	box.content_margin_top = 8
+	box.content_margin_bottom = 8
+	return box
 
 
 static func _box(fill: Color, border: Color) -> StyleBoxFlat:

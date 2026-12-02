@@ -43,7 +43,7 @@ static func scrolling(content: Control) -> ScrollContainer:
 static func follow_width(scroll: ScrollContainer, content: Control) -> void:
 	var depth := [0]
 	var apply := func() -> void:
-		if depth[0] > 6:
+		if depth[0] > 6 or not is_instance_valid(content):
 			return
 		var width := scroll.size.x
 		var host := scroll.get_parent() as Control
