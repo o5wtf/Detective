@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Проверка живости диалогов. Не входит в тесты и CI.
+
+Нужна переменная GEMINI_API_KEY. Без неё скрипт только сообщает, что ключа нет.
+Ключ в вывод не попадает.
+
+    GEMINI_API_KEY=ключ python3 tools/dialogue_probe.py
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+
+
+def main() -> int:
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        print(
+            "Нужен ключ Gemini API. Задайте переменную окружения GEMINI_API_KEY и запустите скрипт снова."
+        )
+        return 2
+    godot = shutil.which("godot") or shutil.which("godot4")
+    if not godot:
+        print("Не найден исполняемый файл godot.")
+        return 1
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    command = [
+        godot,
+        "--headless",
+        "--path",
+        root,
+        "-s",
+        "res://tests/manual/dialogue_probe.gd",
+        "--",
+    ]
+    command.extend(sys.argv[1:])
+    return subprocess.call(command)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -32,6 +32,10 @@
   ```
   python3 tools/check_case_v2.py cases/blue_siren.json
   ```
+- `tools/dialogue_probe.py` — проверка живости диалогов «Синей сирены» живой моделью. В тесты и CI не входит, нужен ключ:
+  ```
+  GEMINI_API_KEY=ключ python3 tools/dialogue_probe.py
+  ```
 
 Дело первой версии и `tools/validate_case.py` удалены в шаге 1б. Они остаются в истории git.
 

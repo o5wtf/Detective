@@ -136,6 +136,7 @@ const TESTIMONY_LATER := "Показания из блокнота появят�
 const INCONSISTENCY_LATER := "Несостыковки появятся на шаге 11."
 const EVIDENCE_MENTIONED := "Уже называли"
 const EVIDENCE_OPEN_ALL := "Открыть все улики"
+const RECORD_STATEMENTS := "Записать важные показания в блокнот"
 const EVIDENCE_ALL_OPEN := "Все улики уже открыты."
 const NOTEBOOK_STATEMENTS := "Показания"
 const MENTIONED_OR_SHOWN := "Упоминали или показывали: "
@@ -389,6 +390,12 @@ static func also_broken(names: String) -> String:
 
 static func evidence_opened(title: String) -> String:
 	return "Открыта улика: %s" % title
+
+
+static func statements_recorded(count: int) -> String:
+	if count <= 0:
+		return "Важные показания уже в блокноте"
+	return "В блокнот записано показаний: %d" % count
 
 
 static func evidence_opened_count(count: int) -> String:
