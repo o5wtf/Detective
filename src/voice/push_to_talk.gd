@@ -228,7 +228,7 @@ func _reject_transcript(text: String) -> bool:
 	var hint := ""
 	if hint_source.is_valid():
 		hint = str(hint_source.call())
-	return SttGuard.reject(text, Game.case_data, Game.state, hint)
+	return SpeechJunk.reject_transcript(text, hint)
 
 
 func _apply_hint() -> void:

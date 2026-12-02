@@ -15,6 +15,13 @@ static func next_midnight_utc(utc_unix: int) -> int:
 	return _midnight_utc(int(date.year), int(date.month), int(date.day))
 
 
+static func local_day(utc_unix: int) -> String:
+	var local := utc_unix + offset_seconds(utc_unix)
+	var days := int(floor(float(local) / 86400.0))
+	var date := _date_from_days(days)
+	return "%04d-%02d-%02d" % [int(date.year), int(date.month), int(date.day)]
+
+
 static func format_local(utc_unix: int) -> String:
 	var local := utc_unix + offset_seconds(utc_unix)
 	var days := int(floor(float(local) / 86400.0))

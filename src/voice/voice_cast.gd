@@ -44,13 +44,13 @@ const VOICES: Array[Dictionary] = [
 ]
 
 
-static func voice_for(agent: CaseData.Agent) -> String:
+static func voice_for(agent) -> String:
 	if agent == null:
 		return FEMALE
-	var named := agent.tts_voice.strip_edges()
+	var named := str(agent.tts_voice).strip_edges()
 	if _name_ok(named):
 		return named
-	if agent.gender == "male":
+	if str(agent.gender) == "male":
 		return MALE
 	return FEMALE
 

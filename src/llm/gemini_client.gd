@@ -8,7 +8,7 @@ const SERVER_ATTEMPTS := 2
 const TRANSIENT_RETRIES := 2
 const NET_RETRIES := 2
 const ATTEMPT_TIMEOUT_S := 10.0
-const TURN_DEADLINE_S := 30.0
+const TURN_DEADLINE_S := 45.0
 const MIN_ATTEMPT_S := 3.0
 
 var api_key: String = ""
@@ -99,7 +99,7 @@ func _generate_body(request: Dictionary) -> Dictionary:
 			last = _failure(transport_error, UiStrings.NO_LINK)
 			if probe or net_retries >= NET_RETRIES:
 				return _with_meta(last, model, started)
-			var pause := 1.0 if net_retries == 0 else 3.0
+			var pause := _network_pause(net_retries)
 			if _remaining_s(deadline, false) < pause + MIN_ATTEMPT_S:
 				return _with_meta(last, model, started)
 			net_retries += 1
@@ -130,16 +130,19 @@ func _generate_body(request: Dictionary) -> Dictionary:
 		if status == 404 or google == "NOT_FOUND":
 			_emit_request(model, thinking_sent, status, response_ms, total_ms, body, "unavailable")
 			return _with_meta(_failure("unavailable", _with_reason("Модель «%s» недоступна." % model, reason)), model, call_started)
-		if status == 429 or status == 503 or status == 502 or status == 504:
-			var code := "rate_limited" if status == 429 else "overloaded"
+		if status == 429 or status == 503 or status == 502 or status == 504 or google == "RESOURCE_EXHAUSTED":
+			var limited := status == 429 or google == "RESOURCE_EXHAUSTED"
+			var code := "rate_limited" if limited else "overloaded"
 			_emit_request(model, thinking_sent, status, response_ms, total_ms, body, code)
-			last = _failure(code, _with_reason("Слишком много запросов к «%s»." % model if status == 429 else "Модель «%s» перегружена." % model, reason))
-			var transient_delay := _transient_delay(transient_retries, outcome, deadline, probe)
-			if transient_delay >= 0.0:
-				transient_retries += 1
-				await _wait(transient_delay)
-				continue
-			return _with_meta(last, model, started)
+			last = _failure(code, _with_reason("Слишком много запросов к «%s»." % model if limited else "Модель «%s» перегружена." % model, reason))
+			if probe or transient_retries >= NET_RETRIES:
+				return _with_meta(last, model, started)
+			var transient_pause := _network_pause(transient_retries)
+			if _remaining_s(deadline, false) < transient_pause + MIN_ATTEMPT_S:
+				return _with_meta(last, model, started)
+			transient_retries += 1
+			await _wait(transient_pause)
+			continue
 		if status >= 500:
 			server_retries += 1
 			_emit_request(model, thinking_sent, status, response_ms, total_ms, body, "server")
@@ -162,13 +165,8 @@ func _generate_body(request: Dictionary) -> Dictionary:
 	return last
 
 
-func _transient_delay(used: int, outcome: Dictionary, deadline: int, probe: bool) -> float:
-	if used >= TRANSIENT_RETRIES or _past_deadline(deadline, probe):
-		return -1.0
-	var delay := _retry_delay(outcome, used + 1)
-	if delay > _remaining_s(deadline, probe):
-		return -1.0
-	return delay
+func _network_pause(used: int) -> float:
+	return 1.0 if used <= 0 else 3.0
 
 
 func _past_deadline(deadline: int, probe: bool) -> bool:
@@ -358,7 +356,13 @@ func _extract_object(text: String) -> String:
 func _normalize_reply(data: Dictionary) -> Dictionary:
 	if not data.has("reply"):
 		return data
-	return ResponseValidator._normalize(data)
+	var copy := data.duplicate(true)
+	var tone: Variant = copy.get("player_tone", 0)
+	if tone is String and str(tone).is_valid_float():
+		copy["player_tone"] = int(float(tone))
+	if copy.has("emotion") and copy["emotion"] is String:
+		copy["emotion"] = str(copy["emotion"]).strip_edges().to_lower()
+	return copy
 
 
 func _retry_delay(outcome: Dictionary, _attempt: int) -> float:

@@ -17,10 +17,12 @@ static func file_hash(path: String) -> String:
 
 
 static func case_id_from_path(path: String) -> String:
-	var loaded := CaseLoader.load_case(path)
-	if not loaded.ok or loaded.case_data == null:
+	if not FileAccess.file_exists(path):
 		return ""
-	return loaded.case_data.id
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if parsed is Dictionary:
+		return str((parsed as Dictionary).get("id", "")).strip_edges()
+	return ""
 
 
 static func exists(case_id: String) -> bool:
@@ -34,17 +36,21 @@ static func slot_path(case_id: String) -> String:
 static var fail_before_rename: bool = false
 
 
-static func write_state(state: GameState) -> bool:
-	if state == null or state.case_id.strip_edges() == "":
+static func write_state(state) -> bool:
+	if state == null:
 		return false
+	var case_id := str(state.case_id).strip_edges()
+	if case_id == "":
+		return false
+	var body: Variant = state.to_dict() if state.has_method("to_dict") else {}
 	DirAccess.make_dir_recursive_absolute(DIR)
 	var envelope := {
 		"format": FORMAT,
-		"case_id": state.case_id,
-		"case_version_hash": state.case_version_hash,
-		"state": _without_secrets(state.to_dict()),
+		"case_id": case_id,
+		"case_version_hash": str(state.case_version_hash),
+		"state": _without_secrets(body),
 	}
-	var dest := slot_path(state.case_id)
+	var dest := slot_path(case_id)
 	var temp := dest + ".tmp"
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
@@ -142,7 +148,5 @@ static func _without_secrets(value: Variant) -> Variant:
 static func _scrub_secret_text(text: String) -> String:
 	var store := SettingsStore.load_current()
 	if store.api_key.length() >= 8 and text == store.api_key:
-		return ""
-	if store.chirp_key.length() >= 8 and text == store.chirp_key:
 		return ""
 	return text

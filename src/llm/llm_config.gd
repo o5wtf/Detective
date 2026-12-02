@@ -3,9 +3,14 @@ extends RefCounted
 ## Ключ и модели. Ключ не пишется в логи.
 ## Порядок ключа: user://config.cfg, затем GEMINI_API_KEY, затем res://config/dev.cfg только в отладочной сборке.
 
-const SETTINGS_VERSION := 13
+const SETTINGS_VERSION := 14
 const DEFAULT_DIALOGUE_MODEL := "gemini-3.5-flash-lite"
 const DIALOGUE_MODELS: PackedStringArray = [
+	"gemini-3.5-flash-lite",
+]
+const DEFAULT_EDITOR_MODEL := "gemini-4-hydrogen"
+const EDITOR_MODELS: PackedStringArray = [
+	"gemini-4-hydrogen",
 	"gemini-3.5-flash-lite",
 ]
 const DEFAULT_THINKING := "MINIMAL"
@@ -16,7 +21,11 @@ var provider: String = "gemini"
 var api_key: String = ""
 var key_source: String = "none"
 var dialogue_model: String = DEFAULT_DIALOGUE_MODEL
+var actor_model: String = DEFAULT_DIALOGUE_MODEL
+var judge_model: String = DEFAULT_DIALOGUE_MODEL
 var summary_model: String = DEFAULT_DIALOGUE_MODEL
+var stt_model: String = DEFAULT_DIALOGUE_MODEL
+var editor_model: String = DEFAULT_EDITOR_MODEL
 var thinking_level: String = DEFAULT_THINKING
 var timeout_s: float = 45.0
 var ping_timeout_s: float = 32.0
@@ -61,8 +70,13 @@ static func load_settings() -> LLMConfig:
 	var debug := OS.is_debug_build()
 	var dev_text := _read_text("res://config/dev.cfg") if debug else ""
 	var config := from_sources(user_text, env, dev_text, debug)
-	config.dialogue_model = canonical_model(config.dialogue_model)
-	config.summary_model = config.dialogue_model
+	config.dialogue_model = canonical_model(config.actor_model if config.actor_model != "" else config.dialogue_model)
+	config.actor_model = config.dialogue_model
+	config.judge_model = canonical_model(config.judge_model)
+	config.summary_model = canonical_model(config.summary_model)
+	config.stt_model = canonical_model(config.stt_model)
+	if not EDITOR_MODELS.has(config.editor_model.strip_edges()):
+		config.editor_model = DEFAULT_EDITOR_MODEL
 	_cached = config
 	_cached_hash = _file_hash()
 	_cached_env = env
@@ -75,7 +89,11 @@ func detached() -> LLMConfig:
 	copy.api_key = api_key
 	copy.key_source = key_source
 	copy.dialogue_model = dialogue_model
+	copy.actor_model = actor_model
+	copy.judge_model = judge_model
 	copy.summary_model = summary_model
+	copy.stt_model = stt_model
+	copy.editor_model = editor_model
 	copy.thinking_level = thinking_level
 	copy.timeout_s = timeout_s
 	copy.ping_timeout_s = ping_timeout_s
@@ -90,8 +108,16 @@ static func from_sources(user_text: String, env_key: String, dev_text: String, d
 	var user := _section(user_text)
 	var dev := _section(dev_text) if debug else {}
 	config.provider = _first_string(user, dev, "provider", "gemini")
-	config.dialogue_model = _first_string(user, dev, "dialogue_model", DEFAULT_DIALOGUE_MODEL)
-	config.summary_model = config.dialogue_model
+	var legacy_model := _first_string(user, dev, "dialogue_model", "")
+	var actor := _first_string(user, dev, "actor_model", "")
+	if actor == "":
+		actor = legacy_model if legacy_model != "" else DEFAULT_DIALOGUE_MODEL
+	config.dialogue_model = actor
+	config.actor_model = actor
+	config.judge_model = _first_string(user, dev, "judge_model", actor)
+	config.summary_model = _first_string(user, dev, "summary_model", actor)
+	config.stt_model = _first_string(user, dev, "stt_model", actor)
+	config.editor_model = _first_string(user, dev, "editor_model", DEFAULT_EDITOR_MODEL)
 	config.thinking_level = _thinking_level(_first_string(user, dev, "thinking_level", DEFAULT_THINKING))
 	config.timeout_s = _first_number(user, dev, "timeout_s", 45.0)
 	config.ping_timeout_s = _first_number(user, dev, "ping_timeout_s", 32.0)
@@ -129,48 +155,84 @@ static func _migrate_saved_settings() -> void:
 	if file.load(path) != OK:
 		return
 	var changed := false
-	var model := str(file.get_value("llm", "dialogue_model", "")).strip_edges()
-	if model != "" and not is_dialogue_model(model):
-		file.set_value("llm", "dialogue_model", DEFAULT_DIALOGUE_MODEL)
-		file.set_value("llm", "summary_model", DEFAULT_DIALOGUE_MODEL)
-		changed = true
 	var version := int(file.get_value("llm", "settings_version", 0))
 	if version < SETTINGS_VERSION:
-		if not file.has_section_key("voice", "enabled"):
-			file.set_value("voice", "enabled", false)
-		if not file.has_section_key("voice", "engine") or str(file.get_value("voice", "engine", "")) != "gemini":
-			file.set_value("voice", "engine", "gemini")
-		if not file.has_section_key("voice", "intonation"):
-			file.set_value("voice", "intonation", true)
-		if not file.has_section_key("mic", "enabled"):
-			file.set_value("mic", "enabled", false)
-		if not file.has_section_key("mic", "mode"):
-			file.set_value("mic", "mode", "push_to_talk")
-		var stt := str(file.get_value("mic", "stt", ""))
-		if not file.has_section_key("mic", "stt") or stt == "system" or stt == "parakeet":
-			file.set_value("mic", "stt", "gemini")
-		if file.has_section_key("mic", "stt_offline"):
-			file.erase_section_key("mic", "stt_offline")
-		var engine := str(file.get_value("voice", "engine", "system"))
-		if version < 9 and (engine == "gemini" or not file.has_section_key("voice", "tts_model")):
-			file.set_value("voice", "tts_model", "gemini-3.8-flash-lite-tts")
-		elif not file.has_section_key("voice", "tts_model"):
-			file.set_value("voice", "tts_model", "gemini-3.8-flash-lite-tts")
-		if version < 9 and (engine == "gemini" or not file.has_section_key("voice", "tts_auto")):
-			file.set_value("voice", "tts_auto", true)
-		elif not file.has_section_key("voice", "tts_auto"):
-			file.set_value("voice", "tts_auto", true)
-		if not file.has_section_key("mic", "pause_ms"):
-			file.set_value("mic", "pause_ms", 700)
-		if not file.has_section_key("llm", "developer"):
-			file.set_value("llm", "developer", false)
-		if str(file.get_value("voice", "tts_model", "")) == "chirp-3-hd":
-			file.set_value("voice", "tts_model", "gemini-3.8-flash-lite-tts")
+		_transfer_from_v1(file)
 		file.set_value("llm", "settings_version", SETTINGS_VERSION)
+		changed = true
+	if _canon_role_models(file):
 		changed = true
 	if changed:
 		invalidate_cache()
 		file.save(path)
+
+
+## DATA_MODEL §5.1. Старый файл отдаёт ключ и несколько переключателей, остальное стирается.
+static func _transfer_from_v1(file: ConfigFile) -> void:
+	var legacy := str(file.get_value("llm", "dialogue_model", "")).strip_edges()
+	var model := legacy if is_dialogue_model(legacy) else DEFAULT_DIALOGUE_MODEL
+	for key in ["actor_model", "judge_model", "summary_model", "stt_model"]:
+		file.set_value("llm", key, model)
+	if not EDITOR_MODELS.has(str(file.get_value("llm", "editor_model", "")).strip_edges()):
+		file.set_value("llm", "editor_model", DEFAULT_EDITOR_MODEL)
+	var key := str(file.get_value("llm", "api_key", ""))
+	file.set_value("llm", "api_key", key.strip_edges())
+	if file.has_section_key("llm", "dialogue_model"):
+		file.erase_section_key("llm", "dialogue_model")
+	if not file.has_section_key("voice", "enabled"):
+		file.set_value("voice", "enabled", false)
+	if not file.has_section_key("mic", "enabled"):
+		file.set_value("mic", "enabled", false)
+	if not file.has_section_key("mic", "mode"):
+		file.set_value("mic", "mode", "push_to_talk")
+	if not file.has_section_key("mic", "pause_ms"):
+		file.set_value("mic", "pause_ms", 700)
+	if not file.has_section_key("voice", "fillers"):
+		file.set_value("voice", "fillers", true)
+	if not file.has_section_key("llm", "developer"):
+		file.set_value("llm", "developer", false)
+	file.set_value("mic", "merged", true)
+	if not file.has_section_key("voice", "tts_models"):
+		file.set_value("voice", "tts_models", PackedStringArray([
+			"gemini-3.8-flash-lite-tts",
+			"gemini-3.8-flash-tts",
+		]))
+	for pair in [
+		["voice", "engine"],
+		["voice", "intonation"],
+		["voice", "tts_auto"],
+		["voice", "tts_model"],
+		["voice", "chirp_key"],
+		["mic", "stt"],
+		["mic", "stt_offline"],
+		["dialogue", "profanity"],
+	]:
+		if file.has_section_key(pair[0], pair[1]):
+			file.erase_section_key(pair[0], pair[1])
+
+
+static func _canon_role_models(file: ConfigFile) -> bool:
+	var changed := false
+	for key in ["actor_model", "judge_model", "summary_model", "stt_model"]:
+		var name := str(file.get_value("llm", key, "")).strip_edges()
+		if is_dialogue_model(name):
+			continue
+		var fallback := DEFAULT_DIALOGUE_MODEL
+		if key == "actor_model":
+			var legacy := str(file.get_value("llm", "dialogue_model", "")).strip_edges()
+			if is_dialogue_model(legacy):
+				fallback = legacy
+		file.set_value("llm", key, fallback)
+		changed = true
+	var editor := str(file.get_value("llm", "editor_model", "")).strip_edges()
+	if editor != "" and not EDITOR_MODELS.has(editor):
+		file.set_value("llm", "editor_model", DEFAULT_EDITOR_MODEL)
+		changed = true
+	var legacy := str(file.get_value("llm", "dialogue_model", "")).strip_edges()
+	if legacy != "" and not is_dialogue_model(legacy):
+		file.erase_section_key("llm", "dialogue_model")
+		changed = true
+	return changed
 
 
 static func _file_hash() -> String:

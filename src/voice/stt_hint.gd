@@ -8,11 +8,11 @@ const LINE_LIMIT := 200
 const LIST_LIMIT := 900
 
 
-static func for_turn(_backend: String, case_data: CaseData, state: GameState, agent_id: String, last_line: String) -> String:
+static func for_turn(_backend: String, case_data, state, agent_id: String, last_line: String) -> String:
 	return build(case_data, state, agent_id, last_line)
 
 
-static func build(case_data: CaseData, state: GameState, _agent_id: String, last_line: String) -> String:
+static func build(case_data, state, _agent_id: String, last_line: String) -> String:
 	if case_data == null:
 		return ""
 	var words: PackedStringArray = PackedStringArray()

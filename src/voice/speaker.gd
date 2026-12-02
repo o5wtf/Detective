@@ -211,13 +211,17 @@ func _wait_frame() -> void:
 
 
 func _play_filler(agent_id: String, token: int) -> void:
-	if token != _filler_token or Game.case_data == null:
+	if token != _filler_token:
 		return
-	var agent: CaseData.Agent = Game.case_data.agent_by_id.get(agent_id) as CaseData.Agent
-	var text := FillerBank.pick(FillerBank.lines_for(agent))
+	var person = null
+	var lines := FillerBank.standard_lines()
+	if Game.case_data != null:
+		person = Game.case_data.agent_by_id.get(agent_id)
+		lines = FillerBank.lines_for(person)
+	var text := FillerBank.pick(lines)
 	if text == "":
 		return
-	var voice := VoiceCast.voice_for(agent)
+	var voice := VoiceCast.voice_for(person)
 	var path := FillerBank.builtin_path(voice, text)
 	if path != "":
 		var stream := load(path) as AudioStream
@@ -442,13 +446,10 @@ func _on_error(line_id: String, kind: String) -> void:
 func _voice_for(agent_id: String) -> String:
 	if Game.case_data == null:
 		return ""
-	var agent: CaseData.Agent = Game.case_data.agent_by_id.get(agent_id) as CaseData.Agent
-	return VoiceCast.voice_for(agent)
+	return VoiceCast.voice_for(Game.case_data.agent_by_id.get(agent_id))
 
 
 func _style_for(_agent_id: String) -> String:
-	if not SettingsStore.load_current().voice_intonation:
-		return ""
 	return Game.speech_style.strip_edges()
 
 

@@ -246,20 +246,18 @@ func test_gemini_settings_migrate_to_google_lite_and_auto() -> void:
 
 
 func test_settings_lists_models_from_the_chain() -> void:
+	TtsQuota.selected_override = null
+	TtsQuota.fallback_override = null
+	assert_eq(TtsQuota.chain().size(), 2)
+	assert_true(TtsQuota.chain().has(TtsQuota.selected()))
+	assert_true(TtsQuota.fallback_enabled())
 	var root: Window = (Engine.get_main_loop() as SceneTree).root
 	var screen := (load("res://ui/screens/settings.tscn") as PackedScene).instantiate()
 	root.add_child(screen)
 	await (Engine.get_main_loop() as SceneTree).process_frame
-	var models := screen.find_child("VoiceModel", true, false) as OptionButton
-	var auto := screen.find_child("VoiceAuto", true, false) as CheckBox
-	assert_eq(models.item_count, TtsQuota.chain().size())
-	for index in TtsQuota.chain().size():
-		assert_eq(models.get_item_text(index), TtsQuota.label_for(TtsQuota.chain()[index]))
-	assert_eq(auto.text, "Автопереключение")
-	assert_true(models.visible)
-	assert_true(auto.visible)
-	var note := screen.find_child("VoiceModelNote", true, false) as Label
-	assert_true(note.text.contains("Сейчас голос:"))
+	assert_true(screen.find_child("KeyField", true, false) != null)
+	assert_true(screen.find_child("VoiceModel", true, false) == null)
+	assert_true(screen.find_child("VoiceAuto", true, false) == null)
 	assert_true(screen.find_child("VoiceEngine", true, false) == null)
 	assert_true(screen.find_child("ChirpKeyField", true, false) == null)
 	assert_true(screen.find_child("SttChoice", true, false) == null)

@@ -1,14 +1,11 @@
 extends Control
 
-signal new_case_pressed
 signal settings_pressed
-signal continue_pressed
-signal restart_pressed
-signal editor_pressed
+signal service_pressed
 
-var _continue: Button
-var _restart: Button
-var _problem: Label
+var _key_hint: Label
+var _service: Button
+var _version: Label
 
 
 func _ready() -> void:
@@ -22,68 +19,57 @@ func _ready() -> void:
 	add_child(center)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size = Vector2(420, 0)
+	box.add_theme_constant_override("separation", 12)
 	center.add_child(box)
-	var title := UiWidgets.label("Детектив")
+	var title := UiWidgets.label("Детектив", "TitleLabel")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 36)
+	title.add_theme_font_size_override("font_size", 48)
+	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	var serif := NoirTheme.serif()
+	if serif != null:
+		title.add_theme_font_override("font", serif)
 	box.add_child(title)
-	box.add_child(_spacer(24))
-	var new_case := UiWidgets.button(UiStrings.NEW_CASE, "NewCaseButton")
-	new_case.pressed.connect(func() -> void: new_case_pressed.emit())
-	box.add_child(new_case)
-	_continue = UiWidgets.button(UiStrings.CONTINUE, "ContinueButton")
-	_continue.visible = false
-	_continue.focus_mode = Control.FOCUS_NONE
-	_continue.pressed.connect(func() -> void: continue_pressed.emit())
-	box.add_child(_continue)
-	_restart = UiWidgets.button(UiStrings.RESTART, "RestartButton")
-	_restart.visible = false
-	_restart.pressed.connect(func() -> void: restart_pressed.emit())
-	box.add_child(_restart)
-	_problem = UiWidgets.label("", "SaveProblemLabel")
-	_problem.visible = false
-	box.add_child(_problem)
-	var editor := UiWidgets.button(UiStrings.EDITOR, "EditorButton")
-	editor.pressed.connect(func() -> void: editor_pressed.emit())
-	box.add_child(editor)
+	box.add_child(_spacer(28))
+	_key_hint = UiWidgets.label(UiStrings.NEED_KEY, "KeyHint")
+	_key_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_key_hint.add_theme_color_override("font_color", NoirTheme.GOLD)
+	box.add_child(_key_hint)
 	var settings := UiWidgets.button(UiStrings.SETTINGS, "SettingsButton")
 	settings.pressed.connect(func() -> void: settings_pressed.emit())
 	box.add_child(settings)
+	_service = UiWidgets.button(UiStrings.SERVICE, "ServiceButton")
+	_service.visible = false
+	_service.pressed.connect(func() -> void: service_pressed.emit())
+	box.add_child(_service)
+	if OS.get_name() == "Windows":
+		var leave := UiWidgets.button(UiStrings.EXIT_YES, "ExitButton")
+		leave.pressed.connect(func() -> void: get_tree().quit())
+		box.add_child(leave)
 	for child in box.get_children():
 		if child is Button:
 			(child as Button).custom_minimum_size = Vector2(280, 48)
+	_version = UiWidgets.label("", "VersionLabel")
+	_version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_version.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_version.add_theme_font_size_override("font_size", 14)
+	_version.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_version.offset_bottom = -16
+	_version.offset_top = -40
+	add_child(_version)
+	refresh()
 
 
-func refresh_for(case_path: String) -> void:
-	var case_id := SaveState.case_id_from_path(case_path)
-	var present := SaveState.exists(case_id)
-	if _continue != null:
-		_continue.visible = present
-	if _restart != null:
-		_restart.visible = present
-	if _problem != null and not present:
-		_problem.visible = false
-	var editor := find_child("EditorButton", true, false) as Button
-	if editor != null:
-		editor.visible = SettingsStore.load_current().developer
-
-
-func show_save_problem(reason: String) -> void:
-	if _problem == null:
-		return
-	match reason:
-		"hash":
-			_problem.text = UiStrings.SAVE_HASH
-		"version":
-			_problem.text = UiStrings.SAVE_VERSION
-		_:
-			_problem.text = UiStrings.SAVE_CORRUPT
-	_problem.visible = true
-	if _restart != null:
-		_restart.visible = true
+func refresh() -> void:
+	var store := SettingsStore.load_current()
+	if _key_hint != null:
+		_key_hint.visible = store.provider != "mock" and store.api_key.strip_edges() == ""
+	if _service != null:
+		_service.visible = store.developer
+	if _version != null:
+		_version.text = BuildInfo.version_line()
 
 
 func _spacer(height: float) -> Control:
-	var control := Control.new()
-	control.custom_minimum_size = Vector2(0, height)
-	return control
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, height)
+	return gap

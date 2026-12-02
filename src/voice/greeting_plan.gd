@@ -3,7 +3,7 @@ extends RefCounted
 ## Короткие приветствия из поля greeting. Сюжета дела здесь нет.
 
 
-static func jobs(case_data: CaseData, voice_on: bool, gemini: bool) -> Array:
+static func jobs(case_data, voice_on: bool, gemini: bool) -> Array:
 	var planned: Array = []
 	if case_data == null or not voice_on or not gemini:
 		return planned

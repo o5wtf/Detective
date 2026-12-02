@@ -138,6 +138,9 @@ jobs:
           echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=${keystore}" >> "$GITHUB_ENV"
           echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=${alias}" >> "$GITHUB_ENV"
 
+      - name: Номер сборки
+        run: python3 tools/write_build_info.py "$GITHUB_RUN_NUMBER" "$GITHUB_SHA"
+
       - name: Экспорт
         run: |
           set -euo pipefail

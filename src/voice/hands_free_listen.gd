@@ -132,7 +132,7 @@ func _recognize(pcm: PackedByteArray) -> void:
 	var hint := ""
 	if hint_source.is_valid():
 		hint = str(hint_source.call())
-	if SttGuard.reject(text, Game.case_data, Game.state, hint):
+	if SpeechJunk.reject_transcript(text, hint):
 		_log("vad junk")
 		hint_changed.emit(GameLanguage.text("stt_repeat"))
 		_set_state(_idle_state())
