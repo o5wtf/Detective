@@ -34,6 +34,7 @@ func _ready() -> void:
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 12)
 	scroll.add_child(box)
+	UiWidgets.follow_width(scroll, box)
 	var title := UiWidgets.label(UiStrings.SERVICE, "TitleLabel")
 	title.add_theme_font_size_override("font_size", 32)
 	title.add_theme_color_override("font_color", NoirTheme.GOLD)

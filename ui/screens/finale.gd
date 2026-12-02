@@ -42,6 +42,7 @@ func _ready() -> void:
 	page.add_child(scroll)
 	_text = UiWidgets.label(str(finale.get("final_text", "")), "FinalText")
 	scroll.add_child(_text)
+	UiWidgets.follow_width(scroll, _text)
 	var menu := UiWidgets.button(UiStrings.TO_MAIN_MENU, "MenuButton")
 	menu.custom_minimum_size = Vector2(280, 48)
 	menu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

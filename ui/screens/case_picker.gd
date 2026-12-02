@@ -50,6 +50,7 @@ func _ready() -> void:
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_list.add_theme_constant_override("separation", 10)
 	scroll.add_child(_list)
+	UiWidgets.follow_width(scroll, _list)
 	for item in CaseLoader.list_builtin():
 		_add_card(item)
 	_issues = CaseIssues.new()
@@ -81,71 +82,135 @@ func _add_card(item: Dictionary) -> void:
 	var card := Button.new()
 	card.name = "Case_%s" % case_id
 	card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	card.clip_contents = true
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.custom_minimum_size = Vector2(0, 76)
-	var row := HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 12)
-	card.add_child(row)
-	var words := VBoxContainer.new()
-	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(words)
-	words.add_child(_heading(str(item.get("title", case_id))))
-	var status := UiWidgets.label("", "StatusLabel")
-	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var row := _row()
+	_mount(card, row)
+	row.add_child(_heading(str(item.get("title", case_id))))
 	if ok:
-		status.text = UiStrings.case_status(str(info.get("status", "new")))
-		status.add_theme_color_override("font_color", NoirTheme.MUTED)
+		row.add_child(_pill(UiStrings.case_status(str(info.get("status", "new"))), false))
 	else:
-		status.text = "⚠ %s" % UiStrings.CASE_BROKEN_HINT
-		status.add_theme_color_override("font_color", NoirTheme.GOLD)
-	words.add_child(status)
+		var hint := _plain("⚠ %s" % UiStrings.CASE_BROKEN_HINT, "StatusLabel")
+		hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hint.add_theme_color_override("font_color", NoirTheme.GOLD)
+		row.add_child(hint)
 	card.pressed.connect(_open.bind(item, info))
 	_list.add_child(card)
 
 
 func _add_playing(item: Dictionary) -> void:
 	var case_id := str(item.get("id", "case"))
+	var line := HBoxContainer.new()
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_theme_constant_override("separation", 12)
 	var card := PanelContainer.new()
 	card.name = "Case_%s" % case_id
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.custom_minimum_size = Vector2(0, 76)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 12)
 	margin.add_theme_constant_override("margin_right", 12)
 	margin.add_theme_constant_override("margin_top", 10)
 	margin.add_theme_constant_override("margin_bottom", 10)
 	card.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	margin.add_child(box)
-	box.add_child(_heading(str(item.get("title", case_id))))
-	var status := UiWidgets.label(UiStrings.CASE_PLAYING, "StatusLabel")
-	status.add_theme_color_override("font_color", NoirTheme.MUTED)
-	box.add_child(status)
-	var buttons := HBoxContainer.new()
-	buttons.add_theme_constant_override("separation", 10)
-	box.add_child(buttons)
+	var row := _row()
+	margin.add_child(row)
+	row.add_child(_heading(str(item.get("title", case_id))))
+	row.add_child(_pill(UiStrings.CASE_PLAYING, true))
+	line.add_child(card)
+	var buttons := VBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 8)
 	var resume := UiWidgets.button(UiStrings.CONTINUE, "ResumeButton")
-	resume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	resume.custom_minimum_size = Vector2(200, 48)
+	_gold(resume)
 	resume.pressed.connect(func() -> void: continue_requested.emit(str(item.get("path", ""))))
 	buttons.add_child(resume)
 	var restart := UiWidgets.button(UiStrings.RESTART, "RestartButton")
-	restart.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	restart.custom_minimum_size = Vector2(200, 48)
 	restart.pressed.connect(_ask_restart.bind(item))
 	buttons.add_child(restart)
-	_list.add_child(card)
+	line.add_child(buttons)
+	_list.add_child(line)
+
+
+func _row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 16)
+	return row
+
+
+## Кнопка сама детей не раскладывает: без якорей подпись с переносом
+## получает нулевую ширину и рисуется столбиком за краем панели.
+func _mount(host: Control, child: Control) -> void:
+	child.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	child.offset_left = 16
+	child.offset_top = 8
+	child.offset_right = -16
+	child.offset_bottom = -8
+	child.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	host.add_child(child)
 
 
 func _heading(text: String) -> Label:
-	var heading := UiWidgets.label(text, "CaseTitle")
-	heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	heading.add_theme_font_size_override("font_size", 20)
+	var heading := _plain(text, "CaseTitle")
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.add_theme_font_size_override("font_size", 22)
+	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var serif := NoirTheme.serif()
 	if serif != null:
 		heading.add_theme_font_override("font", serif)
 	return heading
+
+
+func _plain(text: String, node_name: String) -> Label:
+	var label := Label.new()
+	label.name = node_name
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return label
+
+
+func _pill(text: String, accent: bool) -> Control:
+	var pill := PanelContainer.new()
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.size_flags_horizontal = Control.SIZE_SHRINK_END
+	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var style := StyleBoxFlat.new()
+	style.bg_color = NoirTheme.GOLD if accent else Color("3a342c")
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 6
+	style.content_margin_bottom = 6
+	pill.add_theme_stylebox_override("panel", style)
+	var label := _plain(text, "StatusLabel")
+	label.add_theme_color_override("font_color", NoirTheme.INK if accent else NoirTheme.PAPER)
+	pill.add_child(label)
+	return pill
+
+
+func _gold(button: Button) -> void:
+	var box := StyleBoxFlat.new()
+	box.bg_color = NoirTheme.GOLD
+	box.set_corner_radius_all(6)
+	box.content_margin_left = 14
+	box.content_margin_right = 14
+	box.content_margin_top = 8
+	box.content_margin_bottom = 8
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	button.add_theme_color_override("font_color", NoirTheme.INK)
+	button.add_theme_color_override("font_hover_color", NoirTheme.INK)
+	button.add_theme_color_override("font_pressed_color", NoirTheme.INK)
 
 
 func _open(item: Dictionary, info: Dictionary) -> void:
