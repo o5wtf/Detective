@@ -40,7 +40,7 @@ func test_old_config_keeps_the_key_and_drops_removed_fields() -> void:
 func test_version_line_names_the_step() -> void:
 	var line := BuildInfo.version_line()
 	assert_true(line.contains("v2"))
-	assert_true(line.contains("шаг 6б"))
+	assert_true(line.contains("шаг 7а"))
 	assert_false(line.contains("api_key"))
 
 
@@ -60,7 +60,7 @@ func test_report_copies_errors_and_hides_the_key() -> void:
 	ErrorLog.write_line("сбой frame-secret-key в ходе")
 	SpendMeter.note("gemini-3.5-flash-lite", 10, 0, 1)
 	var report := DiagnosticReport.text()
-	assert_true(report.contains("шаг 6б"))
+	assert_true(report.contains("шаг 7а"))
 	assert_true(report.contains("сбой"))
 	assert_true(report.contains("stt=gemini"))
 	assert_false(report.contains("frame-secret-key"))

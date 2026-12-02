@@ -42,7 +42,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	var base: Array = []
 	var outcome := await _actor(client, config, rules, case_data, state, character_id, player_text, turn, base)
 	if bool(outcome.get("shown", false)):
-		return _finish(_ready(outcome.get("data", {}), false, false, false, false, bool(outcome.get("tail_lost", false))))
+		return _accept(rules, state, character_id, outcome.get("data", {}), false, false, false, false, bool(outcome.get("tail_lost", false)))
 	if not outcome.get("ok", false):
 		return _finish(outcome)
 	var data: Dictionary = outcome.get("data", {})
@@ -52,7 +52,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 		format_note.append(PromptCopy.text("format_retry"))
 		outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, format_note)
 		if bool(outcome.get("shown", false)):
-			return _finish(_ready(outcome.get("data", {}), false, false, false, false, bool(outcome.get("tail_lost", false))))
+			return _accept(rules, state, character_id, outcome.get("data", {}), false, false, false, false, bool(outcome.get("tail_lost", false)))
 		if not outcome.get("ok", false):
 			return _finish(outcome)
 		data = outcome.get("data", {})
@@ -70,7 +70,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			verbatim_note.append(PromptCopy.text("remark_retry"))
 		outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, verbatim_note)
 		if bool(outcome.get("shown", false)):
-			return _finish(_ready(outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false))))
+			return _accept(rules, state, character_id, outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false)))
 		if not outcome.get("ok", false):
 			return _finish(outcome)
 		data = outcome.get("data", {})
@@ -79,14 +79,14 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			verbatim_format.append(PromptCopy.text("format_retry"))
 			outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, verbatim_format)
 			if bool(outcome.get("shown", false)):
-				return _finish(_ready(outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false))))
+				return _accept(rules, state, character_id, outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false)))
 			if not outcome.get("ok", false):
 				return _finish(outcome)
 			data = outcome.get("data", {})
 			if ReplyCheck.hard_problem(data, language) != "":
 				return _finish(_fail("bad_response", UiStrings.NO_ANSWER, true, false))
 	var card := _card(state, character_id)
-	var allowed := ActorPrompt.allowed_emotions(ActorPrompt.step_of(int(card.get("tension", 10))))
+	var allowed := ActorPrompt.every_emotion()
 	data = ReplyCheck.soften(data, allowed, str(card.get("emotion", "neutral")))
 	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), base)
 	var suspicion := FactFilter.scan(str(data.get("reply", "")), str(data.get("remark", "")), str(built.get("seen", "")))
@@ -113,7 +113,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 				return _finish(outcome)
 			data = ReplyCheck.soften(outcome.get("data", {}), allowed, str(card.get("emotion", "neutral")))
 			if bool(outcome.get("shown", false)):
-				return _finish(_ready(data, true, true, false, false, bool(outcome.get("tail_lost", false))))
+				return _accept(rules, state, character_id, data, true, true, false, false, bool(outcome.get("tail_lost", false)))
 			if ReplyCheck.hard_problem(data, language) != "":
 				return _finish(_fail("bad_response", UiStrings.NO_ANSWER, true, false))
 			var rebuilt := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), forbid)
@@ -121,8 +121,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			if not still.is_empty():
 				invented = true
 			repeated = true
-	var ready := _ready(data, repeated, fact_check, fact_failed, invented, bool(outcome.get("tail_lost", false)))
-	return _finish(ready)
+	return _accept(rules, state, character_id, data, repeated, fact_check, fact_failed, invented, bool(outcome.get("tail_lost", false)))
 
 
 static func note_memory(state: Dictionary, character_id: String, action: Dictionary, turn: Dictionary) -> void:
@@ -192,7 +191,7 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), extra)
 	var language := str(case_data.get("language", "ru"))
 	var card := _card(state, character_id)
-	var allowed := ActorPrompt.allowed_emotions(ActorPrompt.step_of(int(card.get("tension", 10))))
+	var allowed := ActorPrompt.every_emotion()
 	var previous := str(card.get("emotion", "neutral"))
 	var spoken := _spoken(state, character_id)
 	var gestures := ActorPrompt.recent_remarks(state, character_id)
@@ -370,6 +369,19 @@ func _expired() -> bool:
 	return Time.get_ticks_msec() - _started >= DEADLINE_MS
 
 
+func _accept(rules: RulesEngine, state: Dictionary, character_id: String, data: Dictionary, repeated: bool, fact_check: bool, fact_failed: bool, invented: bool, tail_lost: bool) -> Dictionary:
+	var ready := _ready(data, repeated, fact_check, fact_failed, invented, tail_lost)
+	var body: Dictionary = data if data is Dictionary else {}
+	ready["voiced"] = _mark_list(body.get("voiced"))
+	ready["gives_evidence"] = _mark_list(body.get("gives_evidence"))
+	if tail_lost:
+		ready["rejected_marks"] = []
+	else:
+		var preview := ActorMarks.apply(rules, state.duplicate(true), character_id, body)
+		ready["rejected_marks"] = preview.get("rejected", [])
+	return _finish(ready)
+
+
 func _ready(data: Dictionary, repeated: bool, fact_check: bool, fact_failed: bool, invented: bool, tail_lost: bool = false) -> Dictionary:
 	return {
 		"ok": true,
@@ -433,6 +445,8 @@ func _finish(result: Dictionary) -> Dictionary:
 	}
 	if result.get("ok", false):
 		row["reply_ready_s"] = float(result.get("reply_ready_s", 0.0))
+	if result.has("rejected_marks"):
+		row["rejected_marks"] = result.get("rejected_marks")
 	TurnLog.write(row)
 	return result
 
@@ -482,6 +496,14 @@ static func _keep(found: PackedStringArray, seen: Dictionary, text: String) -> v
 		return
 	seen[trimmed] = true
 	found.append(trimmed)
+
+
+static func _mark_list(value: Variant) -> Array:
+	var found: Array = []
+	if value is Array:
+		for item in value:
+			found.append(str(item))
+	return found
 
 
 static func _lines(turn: Dictionary) -> Array:

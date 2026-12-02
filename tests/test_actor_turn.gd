@@ -415,10 +415,75 @@ func test_stream_keeps_the_reply_when_the_tail_is_lost() -> void:
 	assert_true(reply.contains("стойки"))
 	assert_true(tail)
 	assert_false(Game.is_busy)
+	assert_eq(Game.notebook_rows().size(), 0)
 	screen.free()
 	LLM.client = parked
 	client.free()
 	live.free()
+	_end()
+
+
+func test_broken_tail_with_marks_is_not_applied_or_repeated() -> void:
+	_begin()
+	SettingsStore.save_value("llm", "actor_stream", true)
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "developer", false)
+	LLMConfig.invalidate_cache()
+	LLM.reload_client()
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var label := _label_of(rules, state, "malone", _important_id(rules, state, "malone"))
+	assert_true(label != "")
+	var chunk := "{\"tactic\":\"question\",\"impact\":0,\"emotion\":\"scared\",\"reply\":\"Я стоял у стойки и молчал.\",\"remark\":\"жмёт кулаки\",\"voiced\":[\"%s\"],\"gives_evidence\":[" % label
+	assert_true(Game.start_case(PATH))
+	var live := StreamClient.new()
+	live.chunks = PackedStringArray([chunk])
+	var parked := LLM.client
+	LLM.client = live
+	var screen := await _open()
+	var field := screen.find_child("QuestionField", true, false) as TextEdit
+	field.text = "Где ты был?"
+	assert_true(screen._submit())
+	assert_eq(live.calls.size(), 1)
+	assert_eq(Game.notebook_rows().size(), 0)
+	var header := screen.find_child("HeaderLabel", true, false) as Label
+	assert_true(header != null and header.text.contains("напуган"))
+	var blob := _feed_text(screen)
+	assert_true(blob.contains("жмёт кулаки"))
+	assert_true(blob.contains(UiStrings.TAIL_LOST))
+	assert_false(blob.contains("Новая улика"))
+	screen.free()
+	LLM.client = parked
+	live.free()
+	_end()
+
+
+func test_any_emotion_and_remark_reach_the_header_and_feed() -> void:
+	_begin()
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "developer", false)
+	SettingsStore.save_value("llm", "actor_stream", false)
+	LLMConfig.invalidate_cache()
+	LLM.reload_client()
+	var rules := RulesEngine.load_path(PATH)
+	var built := ActorPrompt.build(_case(), rules, rules.fresh_state(), "malone", "Где ты был?", [], [])
+	var emotions: Array = (built.get("schema") as Dictionary).get("properties", {}).get("emotion", {}).get("enum", [])
+	assert_eq(emotions.size(), 11)
+	assert_true(emotions.has("scared"))
+	assert_true(emotions.has("confused"))
+	assert_true(emotions.has("pleased"))
+	assert_true(str(built.get("system", "")).contains("scared (напуган)"))
+	var client := LLM.client as MockLLMClient
+	client.enqueue(_reply_marked("Я был у стойки, коп.", "Скрещивает руки.", "scared", [], []))
+	assert_true(Game.start_case(PATH))
+	var screen := await _open()
+	var field := screen.find_child("QuestionField", true, false) as TextEdit
+	field.text = "Где ты был?"
+	assert_true(screen._submit())
+	var header := screen.find_child("HeaderLabel", true, false) as Label
+	assert_true(header.text.contains("напуган"))
+	assert_true(_feed_text(screen).contains("скрещивает руки"))
+	screen.free()
 	_end()
 
 
@@ -471,6 +536,51 @@ func test_remarks_and_life_talk_stay_outside_the_stable_prefix() -> void:
 
 func _reply(text: String) -> Dictionary:
 	return _reply_with(text, "")
+
+
+func _reply_marked(text: String, remark: String, emotion: String, voiced: Array, gives: Array) -> Dictionary:
+	return {
+		"ok": true,
+		"json": {
+			"tactic": "question",
+			"impact": 0,
+			"emotion": emotion,
+			"reply": text,
+			"remark": remark,
+			"voiced": voiced,
+			"gives_evidence": gives,
+		},
+		"raw_text": text,
+		"error": "",
+	}
+
+
+func _label_of(rules: RulesEngine, state: Dictionary, character_id: String, element_id: String) -> String:
+	var labels := ActorPrompt.label_map(rules, state, character_id)
+	for key in labels.keys():
+		if str(labels[key]) == element_id:
+			return str(key)
+	return ""
+
+
+func _important_id(rules: RulesEngine, state: Dictionary, character_id: String) -> String:
+	var rows: Array = rules.visible_statement_ids(state, character_id)
+	if rows.is_empty():
+		return ""
+	return str(rows[0])
+
+
+func _feed_text(screen: Control) -> String:
+	var parts: PackedStringArray = []
+	_collect_text(screen, parts)
+	return "\n".join(parts)
+
+
+func _collect_text(node: Node, parts: PackedStringArray) -> void:
+	if node is Label:
+		parts.append((node as Label).text)
+	for child in node.get_children():
+		_collect_text(child, parts)
 
 
 func _reply_with(text: String, remark: String) -> Dictionary:

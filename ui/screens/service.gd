@@ -69,6 +69,7 @@ func _ready() -> void:
 	box.add_child(_check)
 	box.add_child(_action(UiStrings.PLAY_MIDPOINT, "PlayMidpointButton", _play_midpoint))
 	box.add_child(_action(UiStrings.EVIDENCE_OPEN_ALL, "OpenAllEvidenceButton", _open_all_evidence))
+	box.add_child(_action(UiStrings.RECORD_STATEMENTS, "RecordStatementsButton", _record_statements))
 	box.add_child(_action(UiStrings.SPOIL_SAVE, "SpoilSaveButton", _spoil.bind(false)))
 	box.add_child(_action(UiStrings.SPOIL_BOTH, "SpoilBothButton", _spoil.bind(true)))
 	for slot in [1, 2, 3]:
@@ -111,6 +112,10 @@ func _play_midpoint() -> void:
 
 func _open_all_evidence() -> void:
 	_save.text = Game.dev_open_all_evidence()
+
+
+func _record_statements() -> void:
+	_save.text = Game.dev_record_statements()
 
 
 func _spoil(both: bool) -> void:

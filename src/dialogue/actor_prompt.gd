@@ -2,6 +2,8 @@ class_name ActorPrompt
 extends RefCounted
 ## Промпт актёра. Порядок блоков — AI_PROTOCOL §2.1. Постоянное начало не меняется от хода к ходу.
 
+## До шага 7в эмоция выбирается из всех одиннадцати, без рамок ступени.
+const ALL_EMOTIONS := ["calm", "neutral", "nervous", "scared", "sad", "angry", "controlled", "contemptuous", "confused", "guilty", "pleased"]
 const EMOTIONS := {
 	"relaxed": ["calm", "neutral", "controlled", "contemptuous", "sad", "guilty", "pleased"],
 	"wary": ["neutral", "controlled", "nervous", "calm", "contemptuous", "sad", "angry", "confused", "guilty", "pleased"],
@@ -29,6 +31,16 @@ static func allowed_emotions(step: String) -> Array:
 	return (rows as Array).duplicate()
 
 
+static func every_emotion() -> Array:
+	return ALL_EMOTIONS.duplicate()
+
+
+static func label_map(rules: RulesEngine, state: Dictionary, character_id: String) -> Dictionary:
+	var picture := _picture(rules, state, character_id)
+	var labels = picture.get("labels", {})
+	return (labels as Dictionary).duplicate() if labels is Dictionary else {}
+
+
 static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String, player_text: String, turn_lines: Array, extra_lines: Array = []) -> Dictionary:
 	var character := _character(case_data, character_id)
 	var stable := _stable(case_data, rules, character)
@@ -41,7 +53,7 @@ static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, 
 	var remarks := _remarks_block(state, character_id)
 	if remarks != "":
 		blocks.append(remarks)
-	blocks.append(_turn(case_data, state, character, player_text, turn_lines, extra_lines))
+	blocks.append(_turn(case_data, rules, state, character, player_text, turn_lines, extra_lines))
 	return {
 		"stable": stable,
 		"system": "\n\n".join(blocks),
@@ -277,7 +289,7 @@ static func own_lines(state: Dictionary, character_id: String, limit: int = 4) -
 	return found
 
 
-static func _turn(case_data: Dictionary, state: Dictionary, character: Dictionary, player_text: String, turn_lines: Array, extra_lines: Array) -> String:
+static func _turn(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character: Dictionary, player_text: String, turn_lines: Array, extra_lines: Array) -> String:
 	var lines: PackedStringArray = [PromptCopy.text("turn_title")]
 	for row in turn_lines:
 		var text := str(row).strip_edges()
@@ -291,15 +303,18 @@ static func _turn(case_data: Dictionary, state: Dictionary, character: Dictionar
 	var step := step_of(int(card.get("tension", 10)))
 	var previous := str(card.get("emotion", "neutral"))
 	var allowed := PackedStringArray()
-	for emotion in allowed_emotions(step):
+	for emotion in every_emotion():
 		allowed.append("%s (%s)" % [str(emotion), _emotion_name(str(emotion))])
 	lines.append(PromptCopy.format("state", [_step_name(step), _emotion_name(previous), ", ".join(allowed)]))
 	if str(card.get("shown_step", "")) != step:
 		lines.append("Ты стал(а) на другой ступени: был(а) %s, теперь %s. Покажи это ремаркой." % [_step_name(str(card.get("shown_step", "relaxed"))), _step_name(step)])
 	if card.get("returned") == true and step != "relaxed":
 		lines.append("Тебя снова позвали в допросную. Ты всё ещё %s: покажи это первой ремаркой." % _step_name(step))
-	if not _as_array(card.get("pending_gives")).is_empty():
-		lines.append("В прошлой реплике ты, похоже, согласился(ась) показать или отдать улику. Если так — отметь это сейчас; если нет — не отмечай.")
+	for evidence_id in _as_array(card.get("pending_gives")):
+		var title := str(rules.evidence_info(str(evidence_id)).get("title", "")).strip_edges()
+		if title == "":
+			title = str(evidence_id)
+		lines.append("В прошлой реплике ты, похоже, согласился(ась) показать или отдать „%s“. Если так — отметь это сейчас; если нет — не отмечай." % title)
 	var life := _life_line(case_data, state, str(character.get("id", "")), player_text)
 	if life != "":
 		lines.append(life)
@@ -311,9 +326,7 @@ static func _turn(case_data: Dictionary, state: Dictionary, character: Dictionar
 	return "\n".join(lines)
 
 
-static func _schema(character: Dictionary, state: Dictionary, labels: Dictionary, unremovable: Array) -> Dictionary:
-	var card := _card_state(state, str(character.get("id", "")))
-	var step := step_of(int(card.get("tension", 10)))
+static func _schema(character: Dictionary, _state: Dictionary, labels: Dictionary, unremovable: Array) -> Dictionary:
 	var tactics: Array = TACTICS.duplicate()
 	var temper: Dictionary = character.get("temperament", {}) if character.get("temperament") is Dictionary else {}
 	var index := 1
@@ -332,7 +345,7 @@ static func _schema(character: Dictionary, state: Dictionary, labels: Dictionary
 		"properties": {
 			"tactic": {"type": "string", "enum": tactics},
 			"impact": {"type": "integer"},
-			"emotion": {"type": "string", "enum": allowed_emotions(step)},
+			"emotion": {"type": "string", "enum": every_emotion()},
 			"reply": {"type": "string"},
 			"remark": {"type": "string"},
 			"voiced": {"type": "array", "items": mark},

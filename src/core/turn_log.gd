@@ -5,6 +5,7 @@ extends RefCounted
 const ALLOWED: PackedStringArray = [
 	"t", "model", "role", "reply_ready_s", "requests", "retries", "ceiling",
 	"error", "fact_check", "actor_repeat", "invented", "fact_check_failed",
+	"rejected_marks",
 ]
 
 static var path := "user://logs/turns.log"

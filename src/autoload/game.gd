@@ -452,6 +452,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		_write_turn(draft, id, trimmed, turn, result)
 		if bool(result.get("tail_lost", false)):
 			_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
+	_apply_actor_marks(draft, id, result)
 	_party = draft
 	is_busy = false
 	pending = {}
@@ -461,7 +462,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 
 
 func _write_turn(draft: Dictionary, id: String, trimmed: String, turn: Dictionary, result: Dictionary) -> void:
-	_clear_notebook_badges()
+	_clear_badges_of(draft, "notebook")
 	if trimmed != "":
 		_rules.append_log(draft, id, {"kind": "player", "text": trimmed})
 		TurnSession.remember(draft, id, "player", trimmed)
@@ -494,6 +495,24 @@ func _patch_reply(draft: Dictionary, id: String, result: Dictionary) -> void:
 		TurnSession.commit_shown(draft, id, emotion)
 	if bool(result.get("tail_lost", false)):
 		_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
+
+
+func _apply_actor_marks(draft: Dictionary, character_id: String, result: Dictionary) -> void:
+	if not result.get("ok", false) or bool(result.get("tail_lost", false)) or _rules == null:
+		return
+	var marks := ActorMarks.apply(_rules, draft, character_id, {
+		"voiced": result.get("voiced", []),
+		"gives_evidence": result.get("gives_evidence", []),
+		"reply": str(result.get("reply", "")),
+		"remark": str(result.get("remark", "")),
+	})
+	for statement_id in marks.get("added", []):
+		_badge_on(draft, "notebook", str(statement_id))
+	for evidence_id in marks.get("opened", []):
+		_badge_on(draft, "evidence", str(evidence_id))
+	for row in marks.get("feed", []):
+		if row is Dictionary:
+			_rules.append_log(draft, character_id, row)
 
 
 func evidence_audience(evidence_id: String) -> Array:
@@ -535,6 +554,23 @@ func notebook_badges() -> Array:
 func mark_evidence_seen(evidence_id: String) -> void:
 	_badge_remove("evidence", evidence_id)
 	state = _party
+
+
+func dev_record_statements() -> String:
+	if not _playing or _rules == null:
+		return UiStrings.SPOIL_NONE
+	var count := 0
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	for character_id in characters.keys():
+		var heard := _rules.hear(_party, str(character_id), _rules.visible_statement_ids(_party, str(character_id)))
+		_party = heard.get("state", _party)
+		for statement_id in heard.get("added", []):
+			_badge_add("notebook", str(statement_id))
+			count += 1
+	state = _party
+	if not save_now():
+		return UiStrings.SAVE_FAILED
+	return UiStrings.statements_recorded(count)
 
 
 func dev_open_all_evidence() -> String:
@@ -666,6 +702,27 @@ func _badges() -> Dictionary:
 func _badge_list(key: String) -> Array:
 	var list = _badges().get(key, [])
 	return (list as Array).duplicate() if list is Array else []
+
+
+func _clear_badges_of(state: Dictionary, key: String) -> void:
+	var badges: Dictionary = state.get("badges", {}) if state.get("badges") is Dictionary else {}
+	var list: Array = badges.get(key, []) if badges.get(key) is Array else []
+	if list.is_empty():
+		return
+	badges[key] = []
+	state["badges"] = badges
+
+
+func _badge_on(state: Dictionary, key: String, item_id: String) -> void:
+	if item_id == "":
+		return
+	var badges: Dictionary = state.get("badges", {}) if state.get("badges") is Dictionary else {}
+	var list: Array = badges.get(key, []) if badges.get(key) is Array else []
+	if list.has(item_id):
+		return
+	list.append(item_id)
+	badges[key] = list
+	state["badges"] = badges
 
 
 func _badge_add(key: String, item_id: String) -> void:
