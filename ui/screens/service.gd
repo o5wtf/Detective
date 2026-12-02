@@ -46,6 +46,9 @@ func _ready() -> void:
 	box.add_child(version)
 	var last := UiWidgets.label("", "LastTurnLabel")
 	box.add_child(last)
+	var stream := UiWidgets.button(UiStrings.stream_mode(SettingsStore.actor_streams()), "StreamModeButton")
+	stream.pressed.connect(_toggle_stream)
+	box.add_child(stream)
 	_requests = UiWidgets.label("", "RequestsLabel")
 	box.add_child(_requests)
 	_spend = UiWidgets.label("", "SpendLabel")
@@ -177,6 +180,14 @@ func _check_broken() -> void:
 		for err in loaded.get("errors", []):
 			rows.append(err)
 	_issues.open(rows, UiStrings.BROKEN_SAMPLES)
+
+
+func _toggle_stream() -> void:
+	var next := not SettingsStore.actor_streams()
+	SettingsStore.save_value("llm", "actor_stream", next)
+	var button := find_child("StreamModeButton", true, false) as Button
+	if button != null:
+		button.text = UiStrings.stream_mode(next)
 
 
 func _refresh_spend() -> void:

@@ -133,6 +133,26 @@ func test_idle_connection_older_than_the_limit_is_not_reused() -> void:
 	HttpSession.maker = Callable()
 
 
+func test_warm_pool_opens_four_connections() -> void:
+	HttpSession.reset()
+	var made: Array = []
+	HttpSession.maker = func(_host: String) -> FakeLink:
+		var link := FakeLink.new()
+		made.append(link)
+		return link
+	var host := Node.new()
+	_attach(host)
+	await HttpSession.warm_pool(host, HttpSession.WARM_POOL)
+	assert_eq(HttpSession.WARM_POOL, 4)
+	assert_eq(made.size(), 4)
+	var again := HttpSession.checkout("generativelanguage.googleapis.com")
+	assert_true(bool(again.get("reused", false)))
+	assert_eq(made.size(), 4)
+	HttpSession.reset()
+	HttpSession.maker = Callable()
+	host.free()
+
+
 func _attach(node: Node) -> void:
 	(Engine.get_main_loop() as SceneTree).root.add_child(node)
 

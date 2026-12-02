@@ -418,7 +418,7 @@ Android может убить приложение в фоне без новог
 
 | Раздел | Ключи (по умолчанию) |
 |---|---|
-| `llm` | `api_key` (пусто; при записи пробелы по краям отбрасываются), `actor_model`, `judge_model`, `summary_model`, `stt_model` (все `gemini-3.5-flash-lite`), `editor_model` (`gemini-4-hydrogen`), `developer` (выкл), `settings_version` |
+| `llm` | `api_key` (пусто; при записи пробелы по краям отбрасываются), `actor_model`, `judge_model`, `summary_model`, `stt_model` (все `gemini-3.5-flash-lite`), `editor_model` (`gemini-4-hydrogen`), `developer` (выкл), `actor_stream` (вкл: ответ актёра читается потоком; выкл — запасной путь «целиком», ARCHITECTURE §5.2), `settings_version` |
 | `voice` | `enabled` (вкл), `fillers` (вкл), `on_tap` (выкл: озвучка только по ▶, ARCHITECTURE §6), `tts_models` (`gemini-3.8-flash-lite-tts`, `gemini-3.8-flash-tts`), `tts_day` (день счётчика по тихоокеанскому времени, `"ГГГГ-ММ-ДД"`), `tts_count` (`{ модель: число удачных озвучек за день }`), `tts_exhausted` (`{ модель: время последней пробы, Unix-секунды }` — модели, исчерпанные до сброса), `limit_note_day` (день, когда пометка о лимите уже была в ленте) |
 | `mic` | `enabled` (вкл), `mode` (`push_to_talk`), `key` (Пробел), `pause_ms` (700, от 400 до 2000), `merged` (вкл) |
 | `ui` | `text_scale` (1,0, от 0,85 до 1,4) |

@@ -162,6 +162,7 @@ const NO_ANSWER := "Не удалось получить ответ"
 const REPHRASE_TURN := "Персонаж не смог ответить на это. Попробуйте переформулировать"
 const CANCEL_TURN := "Отменить"
 const TYPING := "…"
+const TAIL_LOST := "Часть ответа не дошла — спросите ещё раз"
 const SERVICE := "Служебное"
 const COPY_REPORT := "Скопировать отчёт"
 const REPORT_COPIED := "Отчёт скопирован"
@@ -229,6 +230,12 @@ static func save_problem(reason: String) -> String:
 	if reason == "version" or reason == "case":
 		return SAVE_OTHER_GAME
 	return SAVE_FILE_BROKEN
+
+
+static func stream_mode(streaming: bool) -> String:
+	if streaming:
+		return "Поток / целиком: сейчас поток"
+	return "Поток / целиком: сейчас целиком"
 
 
 static func snapshot_save(slot: int) -> String:

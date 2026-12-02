@@ -38,6 +38,9 @@ static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, 
 	var own := _own_block(state, character_id)
 	if own != "":
 		blocks.append(own)
+	var remarks := _remarks_block(state, character_id)
+	if remarks != "":
+		blocks.append(remarks)
 	blocks.append(_turn(case_data, state, character, player_text, turn_lines, extra_lines))
 	return {
 		"stable": stable,
@@ -220,6 +223,29 @@ static func _speech(row: Variant) -> String:
 	return "%s: %s" % [who, str((row as Dictionary).get("text", ""))]
 
 
+static func recent_remarks(state: Dictionary, character_id: String, limit: int = 4) -> PackedStringArray:
+	var found: PackedStringArray = []
+	var card := _card_state(state, character_id)
+	for entry in _as_array(card.get("log")):
+		if entry is Dictionary and str((entry as Dictionary).get("kind", "")) == "reply":
+			var remark := str((entry as Dictionary).get("remark", "")).strip_edges()
+			if remark != "":
+				found.append(remark)
+	if found.size() > limit:
+		return found.slice(found.size() - limit)
+	return found
+
+
+static func _remarks_block(state: Dictionary, character_id: String) -> String:
+	var lines := recent_remarks(state, character_id)
+	if lines.is_empty():
+		return ""
+	var block: PackedStringArray = [PromptCopy.text("remarks_title")]
+	for line in lines:
+		block.append(PromptCopy.format("remark_line", [line]))
+	return "\n".join(block)
+
+
 static func _own_block(state: Dictionary, character_id: String) -> String:
 	var lines := own_lines(state, character_id, 4)
 	if lines.is_empty():
@@ -274,6 +300,9 @@ static func _turn(case_data: Dictionary, state: Dictionary, character: Dictionar
 		lines.append("Тебя снова позвали в допросную. Ты всё ещё %s: покажи это первой ремаркой." % _step_name(step))
 	if not _as_array(card.get("pending_gives")).is_empty():
 		lines.append("В прошлой реплике ты, похоже, согласился(ась) показать или отдать улику. Если так — отметь это сейчас; если нет — не отмечай.")
+	var life := _life_line(case_data, state, str(character.get("id", "")), player_text)
+	if life != "":
+		lines.append(life)
 	var said := player_text.strip_edges()
 	if said == "":
 		lines.append(PromptCopy.text("no_player"))
@@ -434,5 +463,99 @@ static func _emotion_name(emotion: String) -> String:
 	return named if named != "" else emotion
 
 
+static func _life_line(case_data: Dictionary, state: Dictionary, character_id: String, player_text: String) -> String:
+	var streak := _life_streak(case_data, state, character_id, player_text)
+	if streak <= 0:
+		return ""
+	if streak < 3:
+		return PromptCopy.text("life_hold")
+	return PromptCopy.text("life_return")
+
+
+static func _life_streak(case_data: Dictionary, state: Dictionary, character_id: String, player_text: String) -> int:
+	var lines := _player_lines(state, character_id)
+	var said := player_text.strip_edges()
+	if said != "":
+		lines.append(said)
+	var streak := 0
+	for index in range(lines.size() - 1, -1, -1):
+		if _about_case(case_data, lines[index]):
+			break
+		streak += 1
+	return streak
+
+
+static func _player_lines(state: Dictionary, character_id: String) -> PackedStringArray:
+	var found: PackedStringArray = []
+	var card := _card_state(state, character_id)
+	var memory: Dictionary = card.get("memory", {}) if card.get("memory") is Dictionary else {}
+	for key in ["unsummarized", "recent"]:
+		for row in _as_array(memory.get(key)):
+			if row is Dictionary and str((row as Dictionary).get("speaker", "")) == "player":
+				var text := str((row as Dictionary).get("text", "")).strip_edges()
+				if text != "":
+					found.append(text)
+	return found
+
+
+static func _about_case(case_data: Dictionary, text: String) -> bool:
+	var norm := text.to_lower()
+	if norm.strip_edges() == "":
+		return true
+	if _clock().search(norm) != null:
+		return true
+	for anchor in _anchors(case_data):
+		if anchor != "" and norm.contains(anchor):
+			return true
+	return false
+
+
+static func _anchors(case_data: Dictionary) -> PackedStringArray:
+	var found: PackedStringArray = _CASE_TALK.duplicate()
+	for raw in _as_array(case_data.get("characters")):
+		if raw is not Dictionary:
+			continue
+		_anchor_words(found, str((raw as Dictionary).get("name", "")))
+		var forms: Dictionary = (raw as Dictionary).get("name_forms", {}) if (raw as Dictionary).get("name_forms") is Dictionary else {}
+		for key in forms.keys():
+			_anchor_words(found, str(forms[key]))
+	for raw in _as_array(case_data.get("evidence")):
+		if raw is Dictionary:
+			_anchor_words(found, str((raw as Dictionary).get("title", "")))
+	return found
+
+
+static func _anchor_words(found: PackedStringArray, text: String) -> void:
+	for word in text.to_lower().split(" ", false):
+		var clean := ""
+		for index in word.length():
+			var ch := word.substr(index, 1)
+			if ch.to_lower() != ch.to_upper() or ch.is_valid_int():
+				clean += ch
+		if clean.length() >= 4 and not found.has(clean):
+			found.append(clean)
+
+
+static func _clock() -> RegEx:
+	if _CLOCK == null:
+		_CLOCK = RegEx.new()
+		_CLOCK.compile("\\d{1,2}[:.]\\d{2}")
+	return _CLOCK
+
+
 static func _as_array(value: Variant) -> Array:
 	return value if value is Array else []
+
+
+static var _CLOCK: RegEx = null
+
+
+const _CASE_TALK: PackedStringArray = [
+	"вечером", "вечера", "вечер", "ночью", "ночи", "антракт",
+	"убий", "выстрел", "пальто", "плащ", "кольт", "пистолет",
+	"катуш", "гроссбух", "гардероб", "труп", "хозяин", "алиби",
+	"лестниц", "гример", "гримёр", "контор", "сейф",
+	"где ты", "где вы", "что ты делал", "что вы делал",
+	"что случил", "кто убил", "кто стрелял", "наверху", "кабинет",
+	"в баре", "вэйл", "артур",
+]

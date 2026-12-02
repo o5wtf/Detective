@@ -7,15 +7,25 @@ const DEADLINE_MS := 45000
 
 var cancelled := false
 var instant := false
+var published := false
+var on_reply: Callable = Callable()
 
 var _requests := 0
 var _ceiling := false
 var _model := ""
 var _started := 0
+var _ready_at := -1
+var _stop := {"stop": false, "user": false}
 
 
 func _network_retries() -> int:
 	return 2
+
+
+func halt() -> void:
+	cancelled = true
+	_stop["stop"] = true
+	_stop["user"] = true
 
 
 func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, _action: Dictionary, player_text: String, turn: Dictionary) -> Dictionary:
@@ -23,11 +33,16 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	_ceiling = false
 	_model = ""
 	_started = Time.get_ticks_msec()
+	_ready_at = -1
+	published = false
+	_stop = {"stop": false, "user": false}
 	var language := str(case_data.get("language", "ru"))
 	var config := LLMConfig.load_settings()
 	_model = config.actor_model
 	var base: Array = []
 	var outcome := await _actor(client, config, rules, case_data, state, character_id, player_text, turn, base)
+	if bool(outcome.get("shown", false)):
+		return _finish(_ready(outcome.get("data", {}), false, false, false, false, bool(outcome.get("tail_lost", false))))
 	if not outcome.get("ok", false):
 		return _finish(outcome)
 	var data: Dictionary = outcome.get("data", {})
@@ -36,17 +51,26 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 		var format_note: Array = base.duplicate()
 		format_note.append(PromptCopy.text("format_retry"))
 		outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, format_note)
+		if bool(outcome.get("shown", false)):
+			return _finish(_ready(outcome.get("data", {}), false, false, false, false, bool(outcome.get("tail_lost", false))))
 		if not outcome.get("ok", false):
 			return _finish(outcome)
 		data = outcome.get("data", {})
 		if ReplyCheck.hard_problem(data, language) != "":
 			return _finish(_fail("bad_response", UiStrings.NO_ANSWER, true, false))
 	var repeated := false
-	if ReplyCheck.repeats(str(data.get("reply", "")), _spoken(state, character_id)):
+	var same_words := ReplyCheck.repeats(str(data.get("reply", "")), _spoken(state, character_id))
+	var same_gesture := ReplyCheck.remark_repeats(str(data.get("remark", "")), ActorPrompt.recent_remarks(state, character_id))
+	if same_words or same_gesture:
 		repeated = true
 		var verbatim_note: Array = base.duplicate()
-		verbatim_note.append(PromptCopy.text("verbatim_retry"))
+		if same_words:
+			verbatim_note.append(PromptCopy.text("verbatim_retry"))
+		if same_gesture:
+			verbatim_note.append(PromptCopy.text("remark_retry"))
 		outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, verbatim_note)
+		if bool(outcome.get("shown", false)):
+			return _finish(_ready(outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false))))
 		if not outcome.get("ok", false):
 			return _finish(outcome)
 		data = outcome.get("data", {})
@@ -54,6 +78,8 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			var verbatim_format: Array = verbatim_note.duplicate()
 			verbatim_format.append(PromptCopy.text("format_retry"))
 			outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, verbatim_format)
+			if bool(outcome.get("shown", false)):
+				return _finish(_ready(outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false))))
 			if not outcome.get("ok", false):
 				return _finish(outcome)
 			data = outcome.get("data", {})
@@ -86,6 +112,8 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			if not outcome.get("ok", false):
 				return _finish(outcome)
 			data = ReplyCheck.soften(outcome.get("data", {}), allowed, str(card.get("emotion", "neutral")))
+			if bool(outcome.get("shown", false)):
+				return _finish(_ready(data, true, true, false, false, bool(outcome.get("tail_lost", false))))
 			if ReplyCheck.hard_problem(data, language) != "":
 				return _finish(_fail("bad_response", UiStrings.NO_ANSWER, true, false))
 			var rebuilt := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), forbid)
@@ -93,7 +121,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			if not still.is_empty():
 				invented = true
 			repeated = true
-	var ready := _ready(data, repeated, fact_check, fact_failed, invented)
+	var ready := _ready(data, repeated, fact_check, fact_failed, invented, bool(outcome.get("tail_lost", false)))
 	return _finish(ready)
 
 
@@ -162,6 +190,16 @@ static func commit_shown(state: Dictionary, character_id: String, emotion: Strin
 
 func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, player_text: String, turn: Dictionary, extra: Array) -> Dictionary:
 	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), extra)
+	var language := str(case_data.get("language", "ru"))
+	var card := _card(state, character_id)
+	var allowed := ActorPrompt.allowed_emotions(ActorPrompt.step_of(int(card.get("tension", 10))))
+	var previous := str(card.get("emotion", "neutral"))
+	var spoken := _spoken(state, character_id)
+	var gestures := ActorPrompt.recent_remarks(state, character_id)
+	var seen := str(built.get("seen", ""))
+	var reader := ReplyStream.new()
+	var box := {"shown": false}
+	var streaming := _streams(client)
 	var request := {
 		"system": built.get("system", ""),
 		"user": built.get("user", ""),
@@ -173,15 +211,75 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		"temperature": 0.9,
 		"max_output_tokens": LLMConfig.REPLY_MAX_OUTPUT_TOKENS,
 	}
+	if streaming:
+		_stop = {"stop": false, "user": false}
+		request["stream"] = true
+		request["stop"] = _stop
+		request["on_reset"] = func() -> void:
+			reader.reset()
+		request["on_delta"] = func(piece: String) -> void:
+			reader.push_text(piece)
+			if box["shown"] or bool(_stop.get("stop", false)):
+				return
+			if not reader.closed("reply"):
+				return
+			var partial := ReplyCheck.soften(reader.fields(), allowed, previous)
+			if ReplyCheck.hard_problem(partial, language) != "":
+				_stop["stop"] = true
+				return
+			if ReplyCheck.repeats(str(partial.get("reply", "")), spoken):
+				_stop["stop"] = true
+				return
+			if reader.closed("remark") and ReplyCheck.remark_repeats(str(partial.get("remark", "")), gestures):
+				_stop["stop"] = true
+				return
+			var remark_now := str(partial.get("remark", "")) if reader.closed("remark") else ""
+			if not FactFilter.scan(str(partial.get("reply", "")), remark_now, seen).is_empty():
+				return
+			box["shown"] = true
+			_mark_ready()
+			_reveal(partial)
 	var result := await _with_network(client, request)
-	var error := str(result.get("error", ""))
-	if cancelled or error == "cancelled":
+	if cancelled or bool(_stop.get("user", false)):
 		return _fail("cancelled", "", false, false)
+	if reader.closed("reply"):
+		var data := ReplyCheck.soften(reader.fields(), allowed, previous)
+		var lost := not reader.complete() or reader.broken()
+		if box["shown"]:
+			if ReplyCheck.remark_repeats(str(data.get("remark", "")), gestures) or not FactFilter.scan("", str(data.get("remark", "")), seen).is_empty():
+				data["remark"] = ""
+			return {"ok": true, "data": data, "shown": true, "tail_lost": lost}
+		if str(result.get("error", "")) == "blocked":
+			return _fail("blocked", _notice("blocked"), false, false)
+		return {"ok": true, "data": data, "shown": false, "tail_lost": lost}
+	var error := str(result.get("error", ""))
 	if not result.get("ok", false):
 		if error == "bad_response" or error == "truncated":
 			return {"ok": true, "data": {}}
 		return _fail(error, _notice(error), _can_retry(error), _is_auth(error))
-	return {"ok": true, "data": ReplyCheck.read(result)}
+	return {"ok": true, "data": ReplyCheck.read(result), "tail_lost": bool(result.get("tail_lost", false))}
+
+
+func _streams(client: LLMClient) -> bool:
+	return SettingsStore.actor_streams() and client != null and client.has_method("generate_stream")
+
+
+func _reveal(partial: Dictionary) -> void:
+	published = true
+	if on_reply.is_valid():
+		on_reply.call(partial)
+
+
+func _mark_ready() -> void:
+	if _ready_at < 0:
+		_ready_at = Time.get_ticks_msec()
+
+
+func _seconds() -> float:
+	if instant:
+		return 0.0
+	_mark_ready()
+	return (_ready_at - _started) / 1000.0
 
 
 func _judge(client: LLMClient, config: LLMConfig, data: Dictionary, suspicion: PackedStringArray, known: String) -> Dictionary:
@@ -246,7 +344,11 @@ func _ask(client: LLMClient, request: Dictionary) -> Dictionary:
 	_requests += 1
 	if client == null:
 		return {"ok": false, "error": "offline", "json": {}}
-	var result: Dictionary = await client.generate(request)
+	var result: Dictionary
+	if bool(request.get("stream", false)) and client.has_method("generate_stream"):
+		result = await client.generate_stream(request)
+	else:
+		result = await client.generate(request)
 	var model := str(result.get("model", "")).strip_edges()
 	if model != "":
 		_model = model
@@ -268,12 +370,11 @@ func _expired() -> bool:
 	return Time.get_ticks_msec() - _started >= DEADLINE_MS
 
 
-func _ready(data: Dictionary, repeated: bool, fact_check: bool, fact_failed: bool, invented: bool) -> Dictionary:
-	var seconds := 0.0 if instant else (Time.get_ticks_msec() - _started) / 1000.0
+func _ready(data: Dictionary, repeated: bool, fact_check: bool, fact_failed: bool, invented: bool, tail_lost: bool = false) -> Dictionary:
 	return {
 		"ok": true,
 		"reply": str(data.get("reply", "")),
-		"remark": str(data.get("remark", "")),
+		"remark": ReplyCheck.shown_remark(str(data.get("remark", ""))),
 		"emotion": str(data.get("emotion", "")),
 		"notice": "",
 		"retry": false,
@@ -288,7 +389,9 @@ func _ready(data: Dictionary, repeated: bool, fact_check: bool, fact_failed: boo
 		"actor_repeat": repeated,
 		"invented": invented,
 		"model": _model,
-		"reply_ready_s": seconds,
+		"reply_ready_s": _seconds(),
+		"tail_lost": tail_lost,
+		"shown": published,
 	}
 
 
