@@ -1,16 +1,24 @@
 class_name RulesEngine
 extends RefCounted
-## Ядро правил v2: активные слои, засчитывание, каскад, картина мира,
-## строки «ложь сломана» и кандидаты судьи. Сети и экранов нет.
-## Улики у хранителя, блокнот, несостыковки и обвинение — шаг 3б.
+## Ядро правил v2: слои, засчитывание, каскад, картина мира, улики,
+## блокнот, несостыковки и обвинение. Сети и экранов нет.
 
 const CASE_PATH := "res://cases/blue_siren.json"
+const MARK_REFUTED := "опровергнуто"
+const ALREADY_FOUND := "Эта несостыковка уже собрана"
+const NOT_FOUND := "Противоречия не найдено"
 
 var ok := false
 var _rules: CaseRules
 var _truth := {}
 var _order := {}
 var _holders := {}
+var _conflicts: Array = []
+var _by_pair := {}
+var _cited := {}
+var _killer := ""
+var _motives: Array = []
+var _methods: Array = []
 
 
 static func load_path(path: String = CASE_PATH) -> RulesEngine:
@@ -23,6 +31,9 @@ func _init(data: Dictionary) -> void:
 	var file_id := str(data.get("id", ""))
 	var issues: Array = _rules.check(data, file_id)
 	ok = issues.is_empty() and not _rules.skipped
+	_index_conflicts()
+	_index_finale()
+	_cite_statements()
 	if not (data.get("characters") is Array):
 		return
 	for character in data.get("characters"):
@@ -53,6 +64,8 @@ func fresh_state() -> Dictionary:
 	return {
 		"opened_evidence": opened,
 		"heard_statements": [],
+		"inconsistencies": [],
+		"accusation": {"killer_found": false, "motive_found": false, "method_found": false},
 		"characters": characters,
 	}
 
@@ -93,25 +106,9 @@ func apply(state: Dictionary, character_id: String, action: Dictionary) -> Dicti
 			continue
 		oral_statements.append(id)
 		_grant_statement(draft, character_id, id)
-	var caught := {}
-	var removed_now: Array = []
-	var guard := 0
-	while guard < 64:
-		guard += 1
-		var pick := ""
-		var keys: Array = []
-		for layer_id in active_layers(draft, character_id):
-			var matched = _matched_way(_layer(layer_id), _keys_of(draft, character_id, layer_id))
-			if matched == null:
-				continue
-			pick = layer_id
-			keys = matched
-			break
-		if pick == "":
-			break
-		_remove_layer(draft, character_id, pick)
-		removed_now.append(pick)
-		caught[pick] = keys
+	var fell := _cascade(draft, character_id)
+	var caught: Dictionary = fell.get("caught", {})
+	var removed_now: Array = fell.get("removed", [])
 	var demand: Array = []
 	for evidence_id in oral_evidence:
 		if _needs_show(draft, character_id, str(evidence_id)):
@@ -184,6 +181,176 @@ func candidates(state: Dictionary, character_id: String) -> Array:
 	return found
 
 
+func give(state: Dictionary, character_id: String, evidence_ids: Array) -> Dictionary:
+	var draft: Dictionary = state.duplicate(true)
+	var opened: Array = []
+	var rejected: Array = []
+	var seen := {}
+	for evidence_id in evidence_ids:
+		var id := str(evidence_id)
+		if seen.has(id):
+			continue
+		seen[id] = true
+		if _open_holder(draft, character_id, id):
+			opened.append(id)
+		else:
+			rejected.append(id)
+	var feed: Array = []
+	for id in opened:
+		feed.append({
+			"kind": "new_evidence",
+			"text": "Новая улика от %s: %s" % [_form(character_id, "short"), _evidence_title(str(id))],
+			"evidence_id": str(id),
+		})
+	return {"state": draft, "opened": opened, "rejected": rejected, "feed": feed}
+
+
+func hear(state: Dictionary, character_id: String, statement_ids: Array) -> Dictionary:
+	var draft: Dictionary = state.duplicate(true)
+	var visible := {}
+	for statement_id in _visible_ids(draft, character_id):
+		visible[str(statement_id)] = true
+	var added: Array = []
+	var rejected: Array = []
+	var seen := {}
+	for statement_id in statement_ids:
+		var id := str(statement_id)
+		if seen.has(id):
+			continue
+		seen[id] = true
+		if not _can_hear(character_id, id, visible):
+			rejected.append(id)
+		elif _append_id(draft, "heard_statements", id):
+			added.append(id)
+	return {"state": draft, "added": added, "rejected": rejected}
+
+
+func notebook(state: Dictionary) -> Array:
+	var rows: Array = []
+	for statement_id in _id_list(state, "heard_statements"):
+		var id := str(statement_id)
+		var refuted := _refuted(state, id)
+		rows.append({
+			"id": id,
+			"character_id": _statement_owner(id),
+			"text": statement_quote(id),
+			"refuted": refuted,
+			"mark": MARK_REFUTED if refuted else "",
+		})
+	return rows
+
+
+func assemble(state: Dictionary, left: String, right: String) -> Dictionary:
+	var draft: Dictionary = state.duplicate(true)
+	var id := str(_by_pair.get(_pair_key(left, right), ""))
+	var description := _conflict_text(id)
+	if id == "" or not _side_ready(draft, left) or not _side_ready(draft, right):
+		return _assembly(draft, "none", "", NOT_FOUND, "")
+	if _id_list(draft, "inconsistencies").has(id):
+		return _assembly(draft, "already", id, ALREADY_FOUND, description)
+	_append_id(draft, "inconsistencies", id)
+	return _assembly(draft, "assembled", id, "", description)
+
+
+func accuse(state: Dictionary, killer_id: String, motive: String, method: String) -> Dictionary:
+	var draft: Dictionary = state.duplicate(true)
+	var flags := _accusation(draft)
+	var killer_ok := _killer != "" and killer_id == _killer
+	var motive_ok := _option_hit(_motives, motive)
+	var method_ok := _option_hit(_methods, method)
+	if killer_ok:
+		flags["killer_found"] = true
+	if motive_ok:
+		flags["motive_found"] = true
+	if method_ok:
+		flags["method_found"] = true
+	var solved := bool(flags.get("killer_found")) and bool(flags.get("motive_found")) and bool(flags.get("method_found"))
+	return {
+		"state": draft,
+		"killer_ok": killer_ok,
+		"motive_ok": motive_ok,
+		"method_ok": method_ok,
+		"solved": solved,
+	}
+
+
+## Проходимость, DATA_MODEL §6.2. Все показания текущих картин мира — ключи,
+## улика хранителя считается открытой, когда открыт её факт. Это модель редактора,
+## не ход игрока: снятие слоя само улику не открывает, её отдаёт give().
+func playable() -> Dictionary:
+	var state := fresh_state()
+	var step := 0
+	var stable := false
+	while step < 100:
+		step += 1
+		var changed := false
+		for character_id in _order.keys():
+			for statement_id in _visible_ids(state, str(character_id)):
+				if _append_id(state, "heard_statements", str(statement_id)):
+					changed = true
+		for evidence_id in _rules.evidence.keys():
+			var holder := _holder_fact(str(evidence_id))
+			if holder == "" or _id_list(state, "opened_evidence").has(evidence_id):
+				continue
+			if _fact_open(state, holder) and _append_id(state, "opened_evidence", str(evidence_id)):
+				changed = true
+		for character_id in _order.keys():
+			if _credit_known(state, str(character_id)):
+				changed = true
+			var fell := _cascade(state, str(character_id))
+			if not (fell.get("removed") as Array).is_empty():
+				changed = true
+		if not changed:
+			stable = true
+			break
+	var stuck_layers: Array = []
+	if not stable:
+		stuck_layers.append("не сошлось")
+	for layer_id in _rules.layers.keys():
+		if _layer(str(layer_id)).get("lock") == null:
+			continue
+		var owner := str((_rules.layers[str(layer_id)] as Dictionary).get("char", ""))
+		if not _removed(state, owner).has(layer_id):
+			stuck_layers.append(str(layer_id))
+	var stuck_evidence: Array = []
+	for evidence_id in _rules.evidence.keys():
+		if not _id_list(state, "opened_evidence").has(evidence_id):
+			stuck_evidence.append(str(evidence_id))
+	var stuck_statements: Array = []
+	var heard := _id_list(state, "heard_statements")
+	for row in _conflicts:
+		for side in [str(row.get("a", "")), str(row.get("b", ""))]:
+			if _rules.statements.has(side) and not heard.has(side) and not stuck_statements.has(side):
+				stuck_statements.append(side)
+	var ok_play := stuck_layers.is_empty() and stuck_evidence.is_empty() and stuck_statements.is_empty()
+	return {
+		"ok": ok_play,
+		"stuck_layers": stuck_layers,
+		"stuck_evidence": stuck_evidence,
+		"stuck_statements": stuck_statements,
+	}
+
+
+func conflicts() -> Array:
+	return _conflicts.duplicate(true)
+
+
+func finale() -> Dictionary:
+	return {
+		"killer_id": _killer,
+		"motive_options": _motives.duplicate(true),
+		"method_options": _methods.duplicate(true),
+	}
+
+
+func side_kind(id: String) -> String:
+	if _rules.statements.has(id):
+		return "statement"
+	if _rules.evidence.has(id):
+		return "evidence"
+	return ""
+
+
 func layer_ids(character_id: String) -> Array:
 	return _as_array(_order.get(character_id)).duplicate()
 
@@ -233,6 +400,246 @@ func statement_quote(statement_id: String) -> String:
 	if kind == "event":
 		return "%s: %s" % [_clock(int(row.get("from", 0))), str(row.get("text", ""))]
 	return "%s: %s" % [_span(int(row.get("from", 0)), int(row.get("to", 0))), str(row.get("text", ""))]
+
+
+func _cascade(state: Dictionary, character_id: String) -> Dictionary:
+	var caught := {}
+	var removed_now: Array = []
+	var guard := 0
+	while guard < 64:
+		guard += 1
+		var pick := ""
+		var keys: Array = []
+		for layer_id in active_layers(state, character_id):
+			var matched = _matched_way(_layer(layer_id), _keys_of(state, character_id, layer_id))
+			if matched == null:
+				continue
+			pick = layer_id
+			keys = matched
+			break
+		if pick == "":
+			break
+		_remove_layer(state, character_id, pick)
+		removed_now.append(pick)
+		caught[pick] = keys
+	return {"removed": removed_now, "caught": caught}
+
+
+func _credit_known(state: Dictionary, character_id: String) -> bool:
+	var added := false
+	for evidence_id in _id_list(state, "opened_evidence"):
+		if _grant_evidence(state, character_id, str(evidence_id), false):
+			added = true
+	for statement_id in _id_list(state, "heard_statements"):
+		if _grant_statement(state, character_id, str(statement_id)):
+			added = true
+	return added
+
+
+func _open_holder(state: Dictionary, character_id: String, evidence_id: String) -> bool:
+	if not _rules.evidence.has(evidence_id):
+		return false
+	var fact := _holder_fact(evidence_id)
+	if fact == "" or _fact_owner(fact) != character_id:
+		return false
+	if not _fact_open(state, fact):
+		return false
+	return _append_id(state, "opened_evidence", evidence_id)
+
+
+func _can_hear(character_id: String, statement_id: String, visible: Dictionary) -> bool:
+	if not _rules.statements.has(statement_id):
+		return false
+	if _statement_owner(statement_id) != character_id:
+		return false
+	if not visible.has(statement_id):
+		return false
+	return _important(statement_id)
+
+
+func _important(statement_id: String) -> bool:
+	if not _rules.statements.has(statement_id):
+		return false
+	var row: Dictionary = _rules.statements[statement_id]
+	if row.get("substitution", false) == true or row.get("layer", false) == true:
+		return true
+	if _cited.has(statement_id):
+		return true
+	return row.get("notebook", false) == true
+
+
+func _visible_ids(state: Dictionary, character_id: String) -> Array:
+	var found: Array = []
+	for item in world(state, character_id):
+		if not (item is Dictionary):
+			continue
+		var body := item as Dictionary
+		if str(body.get("role", "")) == "hidden":
+			continue
+		var id := str(body.get("id", ""))
+		if id != "" and _rules.statements.has(id) and not found.has(id):
+			found.append(id)
+	return found
+
+
+func _refuted(state: Dictionary, statement_id: String) -> bool:
+	if not _rules.statements.has(statement_id):
+		return false
+	var row: Dictionary = _rules.statements[statement_id]
+	var layer_id := ""
+	if row.get("substitution", false) == true:
+		layer_id = str(row.get("layer", ""))
+	elif row.get("layer", false) == true:
+		layer_id = statement_id
+	else:
+		return false
+	return _removed(state, str(row.get("char", ""))).has(layer_id)
+
+
+func _side_ready(state: Dictionary, id: String) -> bool:
+	if _rules.statements.has(id):
+		return _id_list(state, "heard_statements").has(id)
+	if _rules.evidence.has(id):
+		return _id_list(state, "opened_evidence").has(id)
+	return false
+
+
+func _assembly(state: Dictionary, status: String, id: String, message: String, description: String) -> Dictionary:
+	return {
+		"state": state,
+		"status": status,
+		"id": id,
+		"message": message,
+		"description": description,
+	}
+
+
+func _accusation(state: Dictionary) -> Dictionary:
+	var value = state.get("accusation")
+	if value is Dictionary:
+		var flags := value as Dictionary
+		for key in ["killer_found", "motive_found", "method_found"]:
+			if not flags.has(key):
+				flags[key] = false
+		return flags
+	var created := {"killer_found": false, "motive_found": false, "method_found": false}
+	state["accusation"] = created
+	return created
+
+
+func _option_hit(options: Array, text: String) -> bool:
+	var picked := text.strip_edges()
+	if picked == "":
+		return false
+	for option in options:
+		if not (option is Dictionary):
+			continue
+		var body := option as Dictionary
+		if str(body.get("text", "")).strip_edges() != picked:
+			continue
+		if body.get("correct", false) == true:
+			return true
+	return false
+
+
+func _fact_open(state: Dictionary, fact_id: String) -> bool:
+	if str((_truth.get(fact_id, {}) as Dictionary).get("kind", "")) != "fact":
+		return false
+	return _cover(state, _fact_owner(fact_id), fact_id) == ""
+
+
+func _fact_owner(fact_id: String) -> String:
+	return str((_truth.get(fact_id, {}) as Dictionary).get("char", ""))
+
+
+func _holder_fact(evidence_id: String) -> String:
+	var holder = (_rules.evidence.get(evidence_id, {}) as Dictionary).get("holder_fact")
+	if holder == null:
+		return ""
+	return str(holder)
+
+
+func _append_id(state: Dictionary, key: String, id: String) -> bool:
+	var list := _ensure_list(state, key)
+	if list.has(id):
+		return false
+	list.append(id)
+	return true
+
+
+func _ensure_list(state: Dictionary, key: String) -> Array:
+	var value = state.get(key)
+	if value is Array:
+		return value
+	var created: Array = []
+	state[key] = created
+	return created
+
+
+func _pair_key(left: String, right: String) -> String:
+	if left <= right:
+		return "%s\n%s" % [left, right]
+	return "%s\n%s" % [right, left]
+
+
+func _conflict_text(id: String) -> String:
+	for row in _conflicts:
+		if str((row as Dictionary).get("id", "")) == id:
+			return str((row as Dictionary).get("description", ""))
+	return ""
+
+
+func _index_conflicts() -> void:
+	_conflicts = []
+	_by_pair = {}
+	for row in _as_array(_rules.data.get("conflicts")):
+		if not (row is Dictionary):
+			continue
+		var body := row as Dictionary
+		var left := str(body.get("a", ""))
+		var right := str(body.get("b", ""))
+		var id := str(body.get("id", ""))
+		var packed := {"id": id, "a": left, "b": right, "description": str(body.get("description", ""))}
+		_conflicts.append(packed)
+		_by_pair[_pair_key(left, right)] = id
+
+
+func _index_finale() -> void:
+	var finale = _rules.data.get("finale")
+	if not (finale is Dictionary):
+		return
+	var body := finale as Dictionary
+	_killer = str(body.get("killer_id", ""))
+	_motives = _option_rows(body.get("motive_options"))
+	_methods = _option_rows(body.get("method_options"))
+
+
+func _option_rows(rows) -> Array:
+	var found: Array = []
+	for row in _as_array(rows):
+		if not (row is Dictionary):
+			continue
+		var body := row as Dictionary
+		found.append({
+			"text": str(body.get("text", "")),
+			"correct": body.get("correct", false) == true,
+		})
+	return found
+
+
+func _cite_statements() -> void:
+	_cited = {}
+	for layer_id in _rules.layers.keys():
+		for way in _ways(_layer(str(layer_id))):
+			for cond in way:
+				if cond is Dictionary and (cond as Dictionary).has("statement"):
+					_cited[str((cond as Dictionary).get("statement"))] = true
+	for row in _conflicts:
+		if not (row is Dictionary):
+			continue
+		for side in [str((row as Dictionary).get("a", "")), str((row as Dictionary).get("b", ""))]:
+			if _rules.statements.has(side):
+				_cited[side] = true
 
 
 func _index_character(character: Dictionary) -> void:
@@ -542,7 +949,8 @@ func _break_note(layer_id: String) -> String:
 	return _text(_layer(layer_id).get("break_note", "")).strip_edges()
 
 
-func _grant_evidence(state: Dictionary, character_id: String, evidence_id: String, oral: bool) -> void:
+func _grant_evidence(state: Dictionary, character_id: String, evidence_id: String, oral: bool) -> bool:
+	var added := false
 	for layer_id in _as_array(_order.get(character_id)):
 		if _removed(state, character_id).has(layer_id):
 			continue
@@ -551,15 +959,20 @@ func _grant_evidence(state: Dictionary, character_id: String, evidence_id: Strin
 			continue
 		if oral and _require_show(body, evidence_id):
 			continue
-		_add_key(state, character_id, str(layer_id), "evidence:%s" % evidence_id)
+		if _add_key(state, character_id, str(layer_id), "evidence:%s" % evidence_id):
+			added = true
+	return added
 
 
-func _grant_statement(state: Dictionary, character_id: String, statement_id: String) -> void:
+func _grant_statement(state: Dictionary, character_id: String, statement_id: String) -> bool:
+	var added := false
 	for layer_id in _as_array(_order.get(character_id)):
 		if _removed(state, character_id).has(layer_id):
 			continue
 		if _mentions(_layer(str(layer_id)), "statement", statement_id):
-			_add_key(state, character_id, str(layer_id), "statement:%s" % statement_id)
+			if _add_key(state, character_id, str(layer_id), "statement:%s" % statement_id):
+				added = true
+	return added
 
 
 func _needs_show(state: Dictionary, character_id: String, evidence_id: String) -> bool:
@@ -585,14 +998,16 @@ func _remove_layer(state: Dictionary, character_id: String, layer_id: String) ->
 	card["lock_progress"] = progress
 
 
-func _add_key(state: Dictionary, character_id: String, layer_id: String, key: String) -> void:
+func _add_key(state: Dictionary, character_id: String, layer_id: String, key: String) -> bool:
 	var card: Dictionary = (state.get("characters") as Dictionary)[character_id]
 	var progress: Dictionary = card.get("lock_progress", {})
 	var keys: Array = progress.get(layer_id, []) if progress.get(layer_id) is Array else []
-	if not keys.has(key):
-		keys.append(key)
+	if keys.has(key):
+		return false
+	keys.append(key)
 	progress[layer_id] = keys
 	card["lock_progress"] = progress
+	return true
 
 
 func _matched_way(body: Dictionary, progress: Array):

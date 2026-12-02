@@ -114,19 +114,39 @@ func test_agnes_picture_matches_the_opening_and_hides_covered_truth() -> void:
 	assert_false(blob.contains("Нащупала, когда поправляла пальто"))
 
 
+func test_holder_evidence_opens_only_with_the_fact() -> void:
+	assert_eq(RulesCheck.holder_evidence(), "")
+
+
+func test_notebook_keeps_one_line_and_marks_a_fallen_legend() -> void:
+	assert_eq(RulesCheck.notebook_entries(), "")
+
+
+func test_all_twelve_conflicts_assemble_once() -> void:
+	assert_eq(RulesCheck.inconsistency_pairs(), "")
+
+
+func test_correct_accusation_sticks() -> void:
+	assert_eq(RulesCheck.accusation_flags(), "")
+
+
+func test_every_lock_is_reachable() -> void:
+	assert_eq(RulesCheck.play_through(), "")
+
+
 func test_self_check_passes_and_the_service_button_reports_it() -> void:
 	var report := RulesCheck.run()
 	for err in report.get("errors", []):
 		fail("%s — %s" % [err.get("name", ""), err.get("what", "")])
-	assert_eq(int(report.get("checks", 0)), 15)
-	assert_true(str(report.get("summary", "")).begins_with("Проверок: 15, ошибок: 0"))
+	assert_eq(int(report.get("checks", 0)), 20)
+	assert_true(str(report.get("summary", "")).begins_with("Проверок: 20, ошибок: 0"))
 	var root := (Engine.get_main_loop() as SceneTree).root
 	var screen: Node = load("res://ui/screens/service.tscn").instantiate()
 	root.add_child(screen)
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	(screen.find_child("CheckRulesButton", true, false) as Button).pressed.emit()
 	var status := screen.find_child("CheckStatus", true, false) as Label
-	assert_true(status.text.begins_with("Проверок: 15, ошибок: 0"))
+	assert_true(status.text.begins_with("Проверок: 20, ошибок: 0"))
 	screen.free()
 
 

@@ -29,6 +29,11 @@ static func run() -> Dictionary:
 		checks += _one(errors, "пометка о снятой лжи", break_notes())
 		checks += _one(errors, "общая пометка по роду", gender_line())
 		checks += _one(errors, "кандидаты судьи", judge_candidates())
+		checks += _one(errors, "улики у хранителя", holder_evidence())
+		checks += _one(errors, "блокнот", notebook_entries())
+		checks += _one(errors, "несостыковки", inconsistency_pairs())
+		checks += _one(errors, "обвинение", accusation_flags())
+		checks += _one(errors, "проходимость", play_through())
 	var lines: PackedStringArray = PackedStringArray()
 	lines.append("Проверок: %d, ошибок: %d" % [checks, errors.size()])
 	for err in errors:
@@ -312,6 +317,194 @@ static func judge_candidates() -> String:
 	return ""
 
 
+static func holder_evidence() -> String:
+	var rules := engine()
+	var state := rules.fresh_state()
+	var opened: Array = state.get("opened_evidence", [])
+	for evidence_id in ["ev_scene", "ev_autopsy", "ev_program"]:
+		if not opened.has(evidence_id):
+			return "стартовая улика закрыта: %s" % evidence_id
+	for evidence_id in ["ev_pistol", "ev_cloakbook", "ev_reel", "ev_policy", "ev_ledger"]:
+		if opened.has(evidence_id):
+			return "улика хранителя открыта сразу: %s" % evidence_id
+	var early := rules.give(state, "agnes", ["ev_reel", "ev_pistol"])
+	if not (early.get("opened") as Array).is_empty():
+		return "улика открылась, пока факт закрыт: %s" % [early.get("opened")]
+	var heard := rules.hear(state, "pratt", ["p_f_gun"])
+	if heard.get("added") != ["p_f_gun"]:
+		return "Пратт не записал слова о кольте: %s" % [heard.get("added")]
+	var sand := rules.apply(heard.get("state"), "agnes", {"retell": ["p_f_gun"]})
+	if sand.get("removed_active") != ["agnes_l_sand"]:
+		return "песок не снялся: %s" % [sand.get("removed_active")]
+	if ((sand.get("state") as Dictionary).get("opened_evidence") as Array).has("ev_pistol"):
+		return "снятие слоя открыло кольт"
+	var stranger := rules.give(sand.get("state"), "malone", ["ev_pistol"])
+	if not (stranger.get("opened") as Array).is_empty():
+		return "кольт открыл не хранитель"
+	var pistol := rules.give(sand.get("state"), "agnes", ["ev_pistol"])
+	if pistol.get("opened") != ["ev_pistol"]:
+		return "кольт не открылся при открытом факте: %s" % [pistol.get("opened")]
+	if _feed_texts(pistol) != ["Новая улика от Агнес: Кольт из пожарного ящика"]:
+		return "лента кольта: %s" % [_feed_texts(pistol)]
+	var repeat_pistol := rules.give(pistol.get("state"), "agnes", ["ev_pistol"])
+	if not (repeat_pistol.get("opened") as Array).is_empty():
+		return "кольт открылся второй раз"
+	var too_soon := rules.give(pistol.get("state"), "agnes", ["ev_reel"])
+	if not (too_soon.get("opened") as Array).is_empty():
+		return "катушка открылась до снятия пальто"
+	var ready: Dictionary = pistol.get("state")
+	for statement_id in ["m_e_alone", "vivian_l_cigs"]:
+		if not (ready.get("heard_statements") as Array).has(statement_id):
+			(ready.get("heard_statements") as Array).append(statement_id)
+	var coat := rules.apply(ready, "agnes", {"show": ["ev_pistol"], "retell": ["m_e_alone", "vivian_l_cigs"]})
+	if not (coat.get("removed") as Array).has("agnes_l_coat"):
+		return "пальто не снялось: %s" % [coat.get("removed")]
+	if ((coat.get("state") as Dictionary).get("opened_evidence") as Array).has("ev_reel"):
+		return "снятие пальто открыло катушку"
+	var reel := rules.give(coat.get("state"), "agnes", ["ev_reel"])
+	if reel.get("opened") != ["ev_reel"]:
+		return "катушка не открылась: %s" % [reel.get("opened")]
+	if _feed_texts(reel) != ["Новая улика от Агнес: Катушка из пальто Вивиан"]:
+		return "лента катушки: %s" % [_feed_texts(reel)]
+	return ""
+
+
+static func notebook_entries() -> String:
+	var rules := engine()
+	var state := rules.fresh_state()
+	if not _ids(rules.world(state, "malone")).has("m_p_phone"):
+		return "место у телефона не в картине Мэлоуна"
+	var quiet := rules.hear(state, "malone", ["m_p_phone"])
+	var quiet_heard: Array = (quiet.get("state") as Dictionary).get("heard_statements", [])
+	if not (quiet.get("added") as Array).is_empty() or not quiet_heard.is_empty():
+		return "неважное место попало в блокнот"
+	var covered := rules.hear(state, "agnes", ["a_f_coat"])
+	if not (covered.get("added") as Array).is_empty():
+		return "закрытый факт про пальто записался"
+	var legend := rules.hear(state, "malone", ["malone_l_bar"])
+	if legend.get("added") != ["malone_l_bar"]:
+		return "легенда бара не записалась: %s" % [legend.get("added")]
+	var twice := rules.hear(legend.get("state"), "malone", ["malone_l_bar"])
+	if not (twice.get("added") as Array).is_empty():
+		return "легенда записалась второй раз"
+	if (twice.get("state") as Dictionary).get("heard_statements") != ["malone_l_bar"]:
+		return "повтор изменил блокнот"
+	var book := rules.give(twice.get("state"), "agnes", ["ev_cloakbook"])
+	if book.get("opened") != ["ev_cloakbook"]:
+		return "книга не открылась: %s" % [book.get("opened")]
+	var broken := rules.apply(book.get("state"), "malone", {"show": ["ev_cloakbook"]})
+	if not (broken.get("removed") as Array).has("malone_l_bar"):
+		return "легенда бара не снялась"
+	if (broken.get("state") as Dictionary).get("heard_statements") != ["malone_l_bar"]:
+		return "запись пропала после снятия: %s" % [(broken.get("state") as Dictionary).get("heard_statements")]
+	var rows: Array = rules.notebook(broken.get("state"))
+	if rows.size() != 1 or (rows[0] as Dictionary).get("refuted") != true or str((rows[0] as Dictionary).get("mark")) != RulesEngine.MARK_REFUTED:
+		return "снятая легенда не помечена «опровергнуто»: %s" % [rows]
+	var fact := rules.hear(broken.get("state"), "agnes", ["a_f_book"])
+	if fact.get("added") != ["a_f_book"]:
+		return "открытый факт Агнес не записался: %s" % [fact.get("added")]
+	var notes: Array = rules.notebook(fact.get("state"))
+	if notes.size() != 2:
+		return "записи не копятся: %s" % [_ids(notes)]
+	if str((notes[0] as Dictionary).get("mark")) != RulesEngine.MARK_REFUTED:
+		return "пометка стёрлась"
+	if (notes[1] as Dictionary).get("refuted") == true:
+		return "правда помечена опровергнутой"
+	var data: Dictionary = CaseLoader.load_path(RulesEngine.CASE_PATH).get("data", {}).duplicate(true)
+	if not _flag_notebook(data, "m_e_alone", false):
+		return "не нашёл показание m_e_alone"
+	var custom := RulesEngine.new(data)
+	if not custom.ok:
+		return "дело с выключенной важностью не открылось"
+	var forced := custom.hear(custom.fresh_state(), "malone", ["m_e_alone"])
+	if forced.get("added") != ["m_e_alone"]:
+		return "показание из замка не стало важным: %s" % [forced.get("added")]
+	return ""
+
+
+static func inconsistency_pairs() -> String:
+	var rules := engine()
+	var rows: Array = rules.conflicts()
+	if rows.size() != 12:
+		return "в деле не 12 конфликтов: %d" % rows.size()
+	var bare := rules.assemble(rules.fresh_state(), "vivian_l_dressing", "a_e_viv_up")
+	if bare.get("status") != "none" or str(bare.get("message")) != RulesEngine.NOT_FOUND:
+		return "несостыковка собралась без записей: %s" % [bare.get("status")]
+	var bare_list: Array = (bare.get("state") as Dictionary).get("inconsistencies", [])
+	if not bare_list.is_empty():
+		return "пустая пара изменила список"
+	var state := rules.fresh_state()
+	for row in rows:
+		for side in [str((row as Dictionary).get("a", "")), str((row as Dictionary).get("b", ""))]:
+			_keep_side(state, rules, side)
+	if not (state.get("heard_statements") as Array).has("a_f_book"):
+		(state.get("heard_statements") as Array).append("a_f_book")
+	if not (state.get("heard_statements") as Array).has("p_f_gun"):
+		(state.get("heard_statements") as Array).append("p_f_gun")
+	var foreign := rules.assemble(state, "a_f_book", "ev_scene")
+	if foreign.get("status") != "none" or str(foreign.get("message")) != RulesEngine.NOT_FOUND:
+		return "чужая пара улики собралась: %s" % [foreign.get("message")]
+	var other := rules.assemble(foreign.get("state"), "a_f_book", "p_f_gun")
+	var other_list: Array = (other.get("state") as Dictionary).get("inconsistencies", [])
+	if other.get("status") != "none" or not other_list.is_empty():
+		return "чужая пара показаний собралась"
+	var current: Dictionary = other.get("state")
+	var built: Array = []
+	for row in rows:
+		var body := row as Dictionary
+		var turn := rules.assemble(current, str(body.get("a", "")), str(body.get("b", "")))
+		if turn.get("status") != "assembled" or str(turn.get("id")) != str(body.get("id")):
+			return "не собралась %s: %s" % [body.get("id"), turn.get("status")]
+		current = turn.get("state")
+		built.append(str(body.get("id")))
+	if (current.get("inconsistencies") as Array) != built:
+		return "порядок несостыковок: %s" % [current.get("inconsistencies")]
+	var first := rows[0] as Dictionary
+	var again := rules.assemble(current, str(first.get("b", "")), str(first.get("a", "")))
+	if again.get("status") != "already" or str(again.get("message")) != RulesEngine.ALREADY_FOUND:
+		return "повтор: %s / %s" % [again.get("status"), again.get("message")]
+	if (again.get("state") as Dictionary).get("inconsistencies") != built:
+		return "повтор дописал список"
+	return ""
+
+
+static func accusation_flags() -> String:
+	var rules := engine()
+	var card := rules.finale()
+	var killer := str(card.get("killer_id", ""))
+	var motives := _right_and_wrong(card.get("motive_options"))
+	var methods := _right_and_wrong(card.get("method_options"))
+	if killer == "" or str(motives[0]) == "" or str(motives[1]) == "" or str(methods[0]) == "" or str(methods[1]) == "":
+		return "в финале не хватает верного и неверного пункта"
+	var other := "malone" if killer != "malone" else "vivian"
+	var wrong := rules.accuse(rules.fresh_state(), other, str(motives[1]), str(methods[1]))
+	if _flag(wrong, "killer_found") or _flag(wrong, "motive_found") or _flag(wrong, "method_found"):
+		return "неверная попытка что-то закрепила"
+	var killer_only := rules.accuse(wrong.get("state"), killer, str(motives[1]), str(methods[1]))
+	if not _flag(killer_only, "killer_found") or _flag(killer_only, "motive_found") or _flag(killer_only, "method_found"):
+		return "убийца не закрепился один"
+	var with_motive := rules.accuse(killer_only.get("state"), other, str(motives[0]), str(methods[1]))
+	if not _flag(with_motive, "killer_found") or not _flag(with_motive, "motive_found") or _flag(with_motive, "method_found"):
+		return "мотив не закрепился или сбросил убийцу"
+	var back := rules.accuse(with_motive.get("state"), other, str(motives[1]), str(methods[1]))
+	if not _flag(back, "killer_found") or not _flag(back, "motive_found") or _flag(back, "method_found"):
+		return "неверная попытка сняла верный пункт"
+	var solved := rules.accuse(back.get("state"), other, str(motives[1]), str(methods[0]))
+	if solved.get("solved") != true or not _flag(solved, "method_found"):
+		return "дело не раскрыто, когда верны все три"
+	var after := rules.accuse(solved.get("state"), other, str(motives[1]), str(methods[1]))
+	if after.get("solved") != true or not _flag(after, "killer_found") or not _flag(after, "motive_found") or not _flag(after, "method_found"):
+		return "после победы пункт снялся"
+	return ""
+
+
+static func play_through() -> String:
+	var report := engine().playable()
+	if report.get("ok") == true:
+		return ""
+	return "не снялись слои %s; улики %s; показания %s" % [report.get("stuck_layers"), report.get("stuck_evidence"), report.get("stuck_statements")]
+
+
 static func _alibi(field: String, statement_id: String) -> String:
 	var rules := engine()
 	var action := {}
@@ -533,6 +726,61 @@ static func _blob(picture: Array) -> String:
 		parts.append(str(body.get("lie_motive", "")))
 		parts.append(str(body.get("weak_spots", "")))
 	return "\n".join(parts)
+
+
+static func _keep_side(state: Dictionary, rules: RulesEngine, id: String) -> void:
+	if rules.side_kind(id) == "statement":
+		if not (state.get("heard_statements") as Array).has(id):
+			(state.get("heard_statements") as Array).append(id)
+	elif rules.side_kind(id) == "evidence":
+		if not (state.get("opened_evidence") as Array).has(id):
+			(state.get("opened_evidence") as Array).append(id)
+
+
+static func _right_and_wrong(options) -> Array:
+	var right := ""
+	var wrong := ""
+	if options is Array:
+		for option in options:
+			if not (option is Dictionary):
+				continue
+			var text := str((option as Dictionary).get("text", ""))
+			if (option as Dictionary).get("correct", false) == true and right == "":
+				right = text
+			elif wrong == "":
+				wrong = text
+	return [right, wrong]
+
+
+static func _flag(turn: Dictionary, key: String) -> bool:
+	var state: Dictionary = turn.get("state", {})
+	var flags = state.get("accusation", {})
+	if flags is Dictionary:
+		return (flags as Dictionary).get(key, false) == true
+	return false
+
+
+static func _flag_notebook(data: Dictionary, element_id: String, value: bool) -> bool:
+	var found := {"ok": false}
+	for character in data.get("characters", []):
+		if character is Dictionary:
+			_flag_rows((character as Dictionary).get("timeline"), element_id, value, found)
+			_flag_rows((character as Dictionary).get("facts"), element_id, value, found)
+	return found.get("ok", false) == true
+
+
+static func _flag_rows(rows, element_id: String, value: bool, found: Dictionary) -> void:
+	if not (rows is Array):
+		return
+	for row in rows:
+		if not (row is Dictionary):
+			continue
+		var body := row as Dictionary
+		if str(body.get("id", "")) == element_id:
+			body["notebook_important"] = value
+			found["ok"] = true
+		_flag_rows(body.get("activities"), element_id, value, found)
+		_flag_rows(body.get("events"), element_id, value, found)
 
 
 static func _candidate_ids(rows: Array) -> Array:
