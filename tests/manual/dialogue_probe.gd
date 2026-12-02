@@ -7,6 +7,11 @@ extends SceneTree
 
 
 func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	if ProbeReport.wants_help(args):
+		print(ProbeReport.usage())
+		quit(0)
+		return
 	var key := OS.get_environment("GEMINI_API_KEY").strip_edges()
 	if key == "":
 		print("Нужен ключ Gemini API. Задайте переменную окружения GEMINI_API_KEY и запустите скрипт снова.")
