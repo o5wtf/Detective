@@ -25,6 +25,10 @@ var _saved := ""
 var _playing := false
 var _turn_token := 0
 var _session: TurnSession
+var _fold_epoch := 0
+var _fold_busy := false
+var _fold_pending: Dictionary = {}
+var _summary_client: GeminiClient
 
 
 func _ready() -> void:
@@ -42,6 +46,7 @@ func party_state() -> Dictionary:
 
 
 func clear_party() -> void:
+	_retire_fold()
 	_playing = false
 	_party = {}
 	_saved = ""
@@ -97,6 +102,7 @@ func continue_available() -> bool:
 func start_case(path: String) -> bool:
 	if not _bind_path(path):
 		return false
+	_retire_fold()
 	_party = _rules.fresh_state()
 	if not save_now():
 		clear_party()
@@ -114,6 +120,7 @@ func open_case(path: String) -> Dictionary:
 	if reason != "":
 		clear_party()
 		return {"ok": false, "reason": reason}
+	_retire_fold()
 	_party = _rules.normalize(loaded.get("state"))
 	_playing = true
 	state = _party
@@ -138,6 +145,7 @@ func force_load(path: String, snapshot_slot: int = 0) -> bool:
 	if SaveState.problem(loaded, case_id, case_hash) != "hash":
 		clear_party()
 		return false
+	_retire_fold()
 	_party = _rules.reconcile(loaded.get("state"))
 	_playing = true
 	state = _party
@@ -168,6 +176,7 @@ func play_midpoint() -> String:
 			return UiStrings.SAVE_FAILED
 	if not _bind_path(str(item.get("path", ""))):
 		return UiStrings.SAVE_FAILED
+	_retire_fold()
 	_party = _rules.normalize(RulesCheck.play_midpoint())
 	_playing = true
 	state = _party
@@ -216,6 +225,7 @@ func load_snapshot(slot: int) -> Dictionary:
 	if reason != "":
 		clear_party()
 		return {"ok": false, "reason": reason}
+	_retire_fold()
 	_party = _rules.normalize(loaded.get("state"))
 	_playing = true
 	state = _party
@@ -251,6 +261,9 @@ func cancel_turn() -> void:
 		pending = {"restore": restore} if restore != "" else {}
 	is_busy = false
 	_session = null
+	_flush_fold()
+	if published:
+		_fold_memory(current_character_id())
 	turn_settled.emit()
 
 
@@ -429,6 +442,8 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 			pending = {}
 			state = _party
 			save_now()
+			_flush_fold()
+			_fold_memory(id)
 			turn_settled.emit()
 			return
 		if result.get("cancelled", false):
@@ -444,6 +459,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 			"typing": false,
 		}
 		is_busy = false
+		_flush_fold()
 		turn_settled.emit()
 		return
 	if box["logged"]:
@@ -458,7 +474,98 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 	pending = {}
 	state = _party
 	save_now()
+	_flush_fold()
+	_fold_memory(id)
 	turn_settled.emit()
+
+
+## Сжатие идёт само и не ждёт ход. Пока одно не закончилось, второе не стартует.
+func _fold_memory(character_id: String) -> void:
+	if _fold_busy or uses_stub() or not _playing or _rules == null or character_id == "":
+		return
+	if not MemoryFold.due(_party, character_id):
+		return
+	var model := LLMConfig.load_settings().summary_model
+	var data: Dictionary = case_data if case_data is Dictionary else {}
+	var snapshot := MemoryFold.waiting(_party, character_id)
+	var request := MemoryFold.request(data, _rules, _party, character_id, model, snapshot)
+	_fold_busy = true
+	_run_fold(_fold_epoch, case_id, character_id, snapshot, request, model)
+
+
+func _run_fold(epoch: int, case_now: String, character_id: String, snapshot: Array, request: Dictionary, model: String) -> void:
+	var client := _fold_client()
+	if client == null:
+		_fold_busy = false
+		return
+	var result: Dictionary = await client.generate(request)
+	if not _fold_same(epoch, case_now):
+		_fold_busy = false
+		return
+	var summary := MemoryFold.read_summary(result)
+	if summary == "":
+		_fold_busy = false
+		return
+	if MemoryFold.too_long(summary):
+		var shorter: Dictionary = await client.generate(MemoryFold.shorten_request(summary, model))
+		if not _fold_same(epoch, case_now):
+			_fold_busy = false
+			return
+		var compact := MemoryFold.read_summary(shorter)
+		if compact != "":
+			summary = compact
+	_fold_pending = {
+		"epoch": epoch,
+		"case_id": case_now,
+		"character_id": character_id,
+		"snapshot": snapshot,
+		"summary": summary,
+	}
+	_flush_fold()
+
+
+func _flush_fold() -> void:
+	if _fold_pending.is_empty() or is_busy:
+		return
+	var pending := _fold_pending.duplicate(true)
+	_fold_pending = {}
+	if not _fold_same(int(pending.get("epoch", -1)), str(pending.get("case_id", ""))) or not _playing:
+		_fold_busy = false
+		return
+	var rows: Array = pending.get("snapshot", []) if pending.get("snapshot") is Array else []
+	MemoryFold.land(_party, str(pending.get("character_id", "")), rows, str(pending.get("summary", "")))
+	state = _party
+	save_now()
+	_fold_busy = false
+
+
+func _fold_same(epoch: int, case_now: String) -> bool:
+	return epoch == _fold_epoch and case_now == case_id
+
+
+func _retire_fold() -> void:
+	_fold_epoch += 1
+	_fold_pending = {}
+
+
+## Отдельный клиент, чтобы сжатие не занимало очередь хода.
+func _fold_client() -> LLMClient:
+	var main := LLM.client
+	if main == null:
+		return null
+	if main is GeminiClient:
+		return _summary_gemini()
+	return main
+
+
+func _summary_gemini() -> GeminiClient:
+	if _summary_client == null or not is_instance_valid(_summary_client):
+		_summary_client = GeminiClient.new()
+		_summary_client.apply_config(LLMConfig.load_settings())
+		add_child(_summary_client)
+	else:
+		_summary_client.apply_config(LLMConfig.load_settings())
+	return _summary_client
 
 
 func _write_turn(draft: Dictionary, id: String, trimmed: String, turn: Dictionary, result: Dictionary) -> void:

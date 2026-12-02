@@ -196,6 +196,42 @@ static func _picture_line(rules: RulesEngine, item: Dictionary, label: String) -
 	return "\n".join(extra)
 
 
+static func world_brief(rules: RulesEngine, state: Dictionary, character_id: String) -> PackedStringArray:
+	var lines: PackedStringArray = []
+	for raw in rules.world(state, character_id):
+		if not (raw is Dictionary):
+			continue
+		var item: Dictionary = raw
+		if str(item.get("role", "")) == "hidden":
+			continue
+		var line := _short_fact(rules, item)
+		if line != "":
+			lines.append(line)
+	return lines
+
+
+static func character_name(case_data: Dictionary, character_id: String) -> String:
+	var name := str(_character(case_data, character_id).get("name", "")).strip_edges()
+	return name if name != "" else character_id
+
+
+static func _short_fact(rules: RulesEngine, item: Dictionary) -> String:
+	var legend := str(item.get("role", "")) == "legend"
+	var bits: PackedStringArray = []
+	var clock := rules.format_span(item.get("from_min"), item.get("to_min"))
+	if clock != "":
+		bits.append(clock)
+	if legend:
+		bits.append(str(item.get("text", "")))
+	else:
+		var body := str(item.get("text", ""))
+		var place := str(item.get("place", "")).strip_edges()
+		if place != "":
+			body = "%s, %s" % [place, body]
+		bits.append("%s: %s" % [_kind_name(str(item.get("kind", ""))), body])
+	return " ".join(bits)
+
+
 static func _memory(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String) -> String:
 	var lines: PackedStringArray = [PromptCopy.text("memory_title")]
 	var card := _card_state(state, character_id)
@@ -218,6 +254,10 @@ static func _memory(case_data: Dictionary, rules: RulesEngine, state: Dictionary
 	for statement_id in _as_array(memory.get("retold_statements")):
 		var owner := _statement_owner(case_data, str(statement_id))
 		lines.append(PromptCopy.format("retold", [str(_character(case_data, owner).get("name", owner)), rules.statement_quote(str(statement_id))]))
+	for conflict_id in _as_array(memory.get("presented_conflicts")):
+		var description := rules.conflict_text(str(conflict_id))
+		if description != "":
+			lines.append(PromptCopy.format("presented", [description]))
 	var summary := str(memory.get("summary", "")).strip_edges()
 	if summary != "":
 		lines.append(PromptCopy.format("summary", [summary]))

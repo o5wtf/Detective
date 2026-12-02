@@ -166,9 +166,9 @@ static func remember(state: Dictionary, character_id: String, speaker: String, t
 	var recent := _as_array(memory.get("recent"))
 	var waiting := _as_array(memory.get("unsummarized"))
 	recent.append({"speaker": speaker, "text": trimmed})
-	while recent.size() > 4:
+	while recent.size() > MemoryFold.RECENT_LIMIT:
 		waiting.append(recent.pop_front())
-	while waiting.size() > 36:
+	while waiting.size() > MemoryFold.DROP_AT:
 		waiting.pop_front()
 	memory["recent"] = recent
 	memory["unsummarized"] = waiting
