@@ -1,6 +1,7 @@
 extends Control
 
 signal back_pressed
+signal start_pressed
 
 var case_path := "res://cases/blue_siren.json"
 
@@ -50,8 +51,7 @@ func _ready() -> void:
 	start.custom_minimum_size = Vector2(280, 52)
 	start.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_gold(start)
-	# Экран расследования — шаг 5. Кнопка уже на месте и ничего не записывает.
-	start.pressed.connect(func() -> void: pass)
+	start.pressed.connect(func() -> void: start_pressed.emit())
 	page.add_child(start)
 	_build_card()
 	resized.connect(_apply_columns)

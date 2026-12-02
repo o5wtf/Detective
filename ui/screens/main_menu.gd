@@ -3,9 +3,12 @@ extends Control
 signal cases_pressed
 signal settings_pressed
 signal service_pressed
+signal continue_pressed
 
+var _box: VBoxContainer
 var _key_hint: Label
 var _service: Button
+var _continue: Button
 var _version: Label
 
 
@@ -18,10 +21,11 @@ func _ready() -> void:
 	var center := CenterContainer.new()
 	UiWidgets.fill(center)
 	add_child(center)
-	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(420, 0)
-	box.add_theme_constant_override("separation", 12)
-	center.add_child(box)
+	_box = VBoxContainer.new()
+	_box.custom_minimum_size = Vector2(420, 0)
+	_box.add_theme_constant_override("separation", 12)
+	center.add_child(_box)
+	var box := _box
 	var title := UiWidgets.label("Детектив", "TitleLabel")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 48)
@@ -69,8 +73,22 @@ func refresh() -> void:
 		_key_hint.visible = store.provider != "mock" and store.api_key.strip_edges() == ""
 	if _service != null:
 		_service.visible = store.developer
+	_sync_continue()
 	if _version != null:
 		_version.text = BuildInfo.version_line()
+
+
+func _sync_continue() -> void:
+	var show := Game.continue_available()
+	if show and _continue == null:
+		_continue = UiWidgets.button(UiStrings.CONTINUE, "ContinueButton")
+		_continue.custom_minimum_size = Vector2(280, 48)
+		_continue.pressed.connect(func() -> void: continue_pressed.emit())
+		_box.add_child(_continue)
+		_box.move_child(_continue, _key_hint.get_index() + 1)
+	elif not show and _continue != null:
+		_continue.queue_free()
+		_continue = null
 
 
 func _spacer(height: float) -> Control:

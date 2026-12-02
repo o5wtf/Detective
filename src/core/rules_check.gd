@@ -505,6 +505,17 @@ static func play_through() -> String:
 	return "не снялись слои %s; улики %s; показания %s" % [report.get("stuck_layers"), report.get("stuck_evidence"), report.get("stuck_statements")]
 
 
+## Середина сценария шагов 3а–3б: алиби Вивиан и книга Мэлоуна. Обвинения нет.
+static func play_midpoint() -> Dictionary:
+	var rules := engine()
+	var state := _with(rules, ["ev_cloakbook"], ["a_e_viv_up"])
+	var alibi := rules.apply(state, "vivian", {"retell": ["a_e_viv_up"]})
+	var book := rules.apply(alibi.get("state"), "malone", {"show": ["ev_cloakbook"]})
+	var done: Dictionary = book.get("state")
+	done["current_character_id"] = "malone"
+	return done
+
+
 static func _alibi(field: String, statement_id: String) -> String:
 	var rules := engine()
 	var action := {}

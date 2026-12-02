@@ -4,6 +4,7 @@ var _screen: Control = null
 var _place := "menu"
 var _exit: Control
 var _scale_factor := -1.0
+var _case_path := ""
 
 
 func _ready() -> void:
@@ -29,10 +30,15 @@ func handle_back() -> void:
 	if _screen != null and _screen.has_method("consume_back") and _screen.consume_back():
 		return
 	match _place:
-		"settings", "service", "cases":
+		"settings", "service", "cases", "finale":
 			show_menu()
 		"briefing":
 			show_cases()
+		"investigation":
+			Game.save_if_dirty()
+			show_menu()
+		"damaged":
+			show_menu()
 		_:
 			if _exit != null:
 				_exit.visible = true
@@ -55,28 +61,92 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func show_menu() -> void:
+	if _place == "investigation":
+		Game.save_if_dirty()
 	_place = "menu"
 	var screen := preload("res://ui/screens/main_menu.tscn").instantiate()
 	_swap(screen)
 	screen.cases_pressed.connect(show_cases)
 	screen.settings_pressed.connect(show_settings)
 	screen.service_pressed.connect(show_service)
+	screen.continue_pressed.connect(_continue_last)
 	screen.refresh()
 
 
 func show_cases() -> void:
+	if _place == "investigation":
+		Game.save_if_dirty()
 	_place = "cases"
 	var screen := preload("res://ui/screens/case_picker.tscn").instantiate()
 	screen.back_pressed.connect(show_menu)
-	screen.case_chosen.connect(show_briefing)
+	screen.briefing_requested.connect(show_briefing)
+	screen.continue_requested.connect(_continue_path)
+	screen.finale_requested.connect(show_finale)
+	screen.damaged_requested.connect(show_damaged)
 	_swap(screen)
 
 
 func show_briefing(path: String) -> void:
+	_case_path = path
 	_place = "briefing"
 	var screen := preload("res://ui/screens/briefing.tscn").instantiate()
 	screen.case_path = path
 	screen.back_pressed.connect(show_cases)
+	screen.start_pressed.connect(_start_case)
+	_swap(screen)
+
+
+func show_finale(path: String) -> void:
+	_case_path = path
+	_place = "finale"
+	var screen := preload("res://ui/screens/finale.tscn").instantiate()
+	screen.case_path = path
+	screen.menu_pressed.connect(show_menu)
+	screen.restarted.connect(func() -> void: show_briefing(path))
+	_swap(screen)
+
+
+func show_damaged(path: String, reason: String, slot: int = 0) -> void:
+	_case_path = path
+	_place = "damaged"
+	var screen := preload("res://ui/screens/damaged_save.tscn").instantiate()
+	screen.case_path = path
+	screen.reason = reason
+	screen.snapshot_slot = slot
+	screen.menu_pressed.connect(show_menu)
+	screen.restarted.connect(func() -> void: show_briefing(path))
+	screen.force_pressed.connect(func() -> void:
+		if Game.force_load(path, slot):
+			_show_stub()
+	)
+	_swap(screen)
+
+
+func _start_case() -> void:
+	if Game.start_case(_case_path):
+		_show_stub()
+
+
+func _continue_last() -> void:
+	var item := Game.builtin(SettingsStore.last_case_id())
+	if item.is_empty():
+		show_cases()
+		return
+	_continue_path(str(item.get("path", "")))
+
+
+func _continue_path(path: String) -> void:
+	var opened := Game.open_case(path)
+	if opened.get("ok"):
+		_show_stub()
+		return
+	show_damaged(path, str(opened.get("reason", "corrupt")))
+
+
+func _show_stub() -> void:
+	_place = "investigation"
+	var screen := preload("res://ui/screens/investigation_stub.tscn").instantiate()
+	screen.menu_pressed.connect(show_menu)
 	_swap(screen)
 
 
@@ -92,6 +162,7 @@ func show_service() -> void:
 	_place = "service"
 	var screen := preload("res://ui/screens/service.tscn").instantiate()
 	screen.back_pressed.connect(show_menu)
+	screen.damaged_requested.connect(show_damaged)
 	_swap(screen)
 
 

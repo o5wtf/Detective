@@ -1,12 +1,16 @@
 extends Control
 
 signal back_pressed
+signal damaged_requested(path: String, reason: String, slot: int)
 
 var _status: Label
 var _requests: Label
 var _spend: Label
 var _check: Label
+var _save: Label
 var _issues: CaseIssues
+var _confirm: ConfirmBox
+var _snapshot_slot := 0
 
 
 func _ready() -> void:
@@ -22,9 +26,14 @@ func _ready() -> void:
 	margin.add_theme_constant_override("margin_top", 32)
 	margin.add_theme_constant_override("margin_bottom", 32)
 	add_child(margin)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	margin.add_child(scroll)
 	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 12)
-	margin.add_child(box)
+	scroll.add_child(box)
 	var title := UiWidgets.label(UiStrings.SERVICE, "TitleLabel")
 	title.add_theme_font_size_override("font_size", 32)
 	title.add_theme_color_override("font_color", NoirTheme.GOLD)
@@ -52,6 +61,14 @@ func _ready() -> void:
 	box.add_child(rules)
 	_check = UiWidgets.label("", "CheckStatus")
 	box.add_child(_check)
+	box.add_child(_action(UiStrings.PLAY_MIDPOINT, "PlayMidpointButton", _play_midpoint))
+	box.add_child(_action(UiStrings.SPOIL_SAVE, "SpoilSaveButton", _spoil.bind(false)))
+	box.add_child(_action(UiStrings.SPOIL_BOTH, "SpoilBothButton", _spoil.bind(true)))
+	for slot in [1, 2, 3]:
+		box.add_child(_action(UiStrings.snapshot_save(slot), "SnapshotSave%d" % slot, _save_snapshot.bind(slot)))
+		box.add_child(_action(UiStrings.snapshot_load(slot), "SnapshotLoad%d" % slot, _ask_snapshot.bind(slot)))
+	_save = UiWidgets.label("", "SaveStatus")
+	box.add_child(_save)
 	_status = UiWidgets.label("", "ReportStatus")
 	box.add_child(_status)
 	var back := UiWidgets.button(UiStrings.BACK, "BackButton")
@@ -61,11 +78,59 @@ func _ready() -> void:
 	_issues.name = "CaseIssues"
 	UiWidgets.fill(_issues)
 	add_child(_issues)
+	_confirm = ConfirmBox.new()
+	_confirm.name = "SnapshotConfirm"
+	UiWidgets.fill(_confirm)
+	add_child(_confirm)
+	_confirm.decided.connect(_on_snapshot)
 	_refresh_spend()
 
 
 func consume_back() -> bool:
+	if _confirm != null and _confirm.consume():
+		return true
 	return _issues != null and _issues.consume()
+
+
+func _action(text: String, node_name: String, handler: Callable) -> Button:
+	var button := UiWidgets.button(text, node_name)
+	button.pressed.connect(handler)
+	return button
+
+
+func _play_midpoint() -> void:
+	_save.text = Game.play_midpoint()
+
+
+func _spoil(both: bool) -> void:
+	_save.text = Game.spoil_save(both)
+
+
+func _save_snapshot(slot: int) -> void:
+	_save.text = Game.save_snapshot(slot)
+
+
+func _ask_snapshot(slot: int) -> void:
+	if not Game.snapshot_ready(slot):
+		_save.text = UiStrings.snapshot_missing(slot)
+		return
+	_snapshot_slot = slot
+	_confirm.ask(UiStrings.SNAPSHOT_CONFIRM, UiStrings.LOAD)
+
+
+func _on_snapshot(accepted: bool) -> void:
+	if not accepted:
+		return
+	var result := Game.load_snapshot(_snapshot_slot)
+	if result.get("ok"):
+		_save.text = UiStrings.snapshot_loaded(_snapshot_slot)
+		return
+	var reason := str(result.get("reason", "corrupt"))
+	if reason == "missing":
+		_save.text = UiStrings.snapshot_missing(_snapshot_slot)
+		return
+	var item := Game.primary_case()
+	damaged_requested.emit(str(item.get("path", "")), reason, _snapshot_slot)
 
 
 func _check_cases() -> void:
