@@ -21,7 +21,7 @@ func test_screen_names_the_reason() -> void:
 	var hash := _hash()
 	var state := RulesEngine.load_path(PATH).fresh_state()
 	_write_raw(JSON.stringify({
-		"save_version": 1,
+		"save_version": SaveState.SAVE_VERSION,
 		"case_id": "blue_siren",
 		"case_hash": "другой",
 		"state": state,
@@ -38,7 +38,7 @@ func test_screen_names_the_reason() -> void:
 	assert_eq(str(SaveState.read("blue_siren").get("reason")), "corrupt")
 	await _reason_is("corrupt", UiStrings.SAVE_FILE_BROKEN, false)
 	_write_raw(JSON.stringify({
-		"save_version": 1,
+		"save_version": SaveState.SAVE_VERSION,
 		"case_id": "other",
 		"case_hash": hash,
 		"state": state,
@@ -51,7 +51,7 @@ func test_old_save_fills_defaults_and_drops_intensity() -> void:
 	_begin()
 	var rules := RulesEngine.load_path(PATH)
 	_write_raw(JSON.stringify({
-		"save_version": 1,
+		"save_version": SaveState.SAVE_VERSION,
 		"case_id": "blue_siren",
 		"case_hash": _hash(),
 		"state": {
@@ -78,6 +78,36 @@ func test_old_save_fills_defaults_and_drops_intensity() -> void:
 	assert_false(JSON.stringify(back).contains("intensity"))
 	assert_true(SaveState.write_state("blue_siren", _hash(), back))
 	assert_false(FileAccess.get_file_as_string(SaveState.slot_path("blue_siren")).contains("intensity"))
+	_end()
+
+
+func test_old_version_starts_the_case_anew() -> void:
+	_begin()
+	var rules := RulesEngine.load_path(PATH)
+	_write_raw(JSON.stringify({
+		"save_version": 1,
+		"case_id": "blue_siren",
+		"case_hash": _hash(),
+		"state": {
+			"characters": {
+				"malone": {"tension": 77, "removed_layers": ["malone_l_bar"]},
+			},
+		},
+	}))
+	assert_eq(str(SaveState.read("blue_siren").get("reason")), "version")
+	SettingsStore.set_last_case_id("blue_siren")
+	var info := Game.inspect("blue_siren", _hash())
+	assert_eq(str(info.get("status")), "playing")
+	var opened := Game.open_case(PATH)
+	assert_true(opened.get("ok"))
+	assert_true(opened.get("restarted"))
+	assert_eq(str(opened.get("warning")), UiStrings.SAVE_RESTARTED)
+	var malone: Dictionary = (Game.party_state().get("characters") as Dictionary).get("malone")
+	assert_eq(int(malone.get("tension")), 30)
+	assert_eq(malone.get("removed_layers"), [])
+	var blob := JSON.stringify(malone.get("log"))
+	assert_true(blob.contains(UiStrings.SAVE_RESTARTED))
+	assert_true(SaveState.read("blue_siren").get("ok"))
 	_end()
 
 

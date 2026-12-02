@@ -484,6 +484,7 @@ func test_allowed_emotion_reaches_the_header_and_feed() -> void:
 	var header := screen.find_child("HeaderLabel", true, false) as Label
 	assert_true(header.text.contains("растерян"))
 	assert_true(_feed_text(screen).contains("скрещивает руки"))
+	assert_eq(field.text, "")
 	screen.free()
 	_end()
 
