@@ -5,12 +5,14 @@ extends Node
 signal agent_replied(agent_id: String, text: String, remark: String)
 signal case_opened
 signal llm_error(kind: String, message: String)
+signal turn_settled
 
 var case_data = null
 var state = null
 var speech_style: String = ""
 var speech_line: String = ""
 var is_busy: bool = false
+var pending: Dictionary = {}
 
 var case_id := ""
 var case_path := ""
@@ -21,6 +23,8 @@ var _rules: RulesEngine
 var _party: Dictionary = {}
 var _saved := ""
 var _playing := false
+var _turn_token := 0
+var _session: TurnSession
 
 
 func _ready() -> void:
@@ -221,13 +225,29 @@ func load_snapshot(slot: int) -> Dictionary:
 	return {"ok": true, "reason": ""}
 
 
-## Живого актёра ещё нет (шаг 6а). Пока его нет, отвечает заглушка.
-## Когда актёр появится, заглушка останется только в режиме разработчика.
-const ACTOR_READY := false
+## Заглушка остаётся только в режиме разработчика.
+const ACTOR_READY := true
 
 
 func uses_stub() -> bool:
 	return not ACTOR_READY or SettingsStore.load_current().developer
+
+
+func last_turn_line() -> String:
+	return TurnLog.last_ready_line()
+
+
+func cancel_turn() -> void:
+	if not is_busy:
+		return
+	_turn_token += 1
+	if _session != null:
+		_session.cancelled = true
+	var restore := str(pending.get("restore", ""))
+	pending = {"restore": restore} if restore != "" else {}
+	is_busy = false
+	_session = null
+	turn_settled.emit()
 
 
 func current_character_id() -> String:
@@ -313,16 +333,55 @@ func apply_turn(action: Dictionary, player_text: String = "") -> bool:
 		return false
 	if empty_action and trimmed == "":
 		return false
-	if not uses_stub():
-		return false
+	if uses_stub():
+		return _apply_stub(action, trimmed)
+	if not _has_actor_key():
+		pending = {
+			"notice": UiStrings.NEED_KEY_SETTINGS,
+			"retry": false,
+			"settings": true,
+			"restore": trimmed,
+			"action": action.duplicate(true),
+			"typing": false,
+		}
+		turn_settled.emit()
+		return true
+	_turn_token += 1
+	var token := _turn_token
+	_session = TurnSession.new()
+	is_busy = true
+	pending = {
+		"player": trimmed,
+		"typing": true,
+		"action": action.duplicate(true),
+		"restore": trimmed,
+		"notice": "",
+		"retry": false,
+		"settings": false,
+	}
+	_live(token, action.duplicate(true), trimmed)
+	return true
+
+
+func _has_actor_key() -> bool:
+	var config := LLMConfig.load_settings()
+	if config.provider == "mock":
+		return true
+	return config.api_key.strip_edges() != ""
+
+
+func _apply_stub(action: Dictionary, trimmed: String) -> bool:
 	_clear_notebook_badges()
 	var id := current_character_id()
 	is_busy = true
+	pending = {}
 	if trimmed != "":
 		_rules.append_log(_party, id, {"kind": "player", "text": trimmed})
 		_touch_character(id)
+		TurnSession.remember(_party, id, "player", trimmed)
 	var turn := _rules.apply(_party, id, action)
 	_party = turn.get("state")
+	TurnSession.note_memory(_party, id, action, turn)
 	for row in turn.get("feed", []):
 		if row is Dictionary:
 			_rules.append_log(_party, id, row)
@@ -330,10 +389,59 @@ func apply_turn(action: Dictionary, player_text: String = "") -> bool:
 	var reply := _stub_line(prompt)
 	if reply != "":
 		_rules.append_log(_party, id, {"kind": "reply", "text": reply, "remark": ""})
+		TurnSession.remember(_party, id, "character", reply)
+		TurnSession.commit_shown(_party, id, _emotion_of(id))
 	_stub_record_voiced(id)
 	is_busy = false
 	state = _party
 	return save_now()
+
+
+func _live(token: int, action: Dictionary, trimmed: String) -> void:
+	var id := current_character_id()
+	var turn := _rules.apply(_party, id, action)
+	var draft: Dictionary = turn.get("state")
+	TurnSession.note_memory(draft, id, action, turn)
+	var data: Dictionary = case_data if case_data is Dictionary else {}
+	var result: Dictionary = await _session.play(LLM.client, _rules, data, draft, id, action, trimmed, turn)
+	if token != _turn_token:
+		return
+	_session = null
+	if not result.get("ok", false):
+		if result.get("cancelled", false):
+			is_busy = false
+			pending = {}
+			return
+		pending = {
+			"notice": str(result.get("notice", UiStrings.NO_ANSWER)),
+			"retry": result.get("retry", false) == true,
+			"settings": result.get("settings", false) == true,
+			"restore": trimmed,
+			"action": action,
+			"typing": false,
+		}
+		is_busy = false
+		turn_settled.emit()
+		return
+	_clear_notebook_badges()
+	if trimmed != "":
+		_rules.append_log(draft, id, {"kind": "player", "text": trimmed})
+		TurnSession.remember(draft, id, "player", trimmed)
+	for row in turn.get("feed", []):
+		if row is Dictionary:
+			_rules.append_log(draft, id, row)
+	var reply := str(result.get("reply", "")).strip_edges()
+	var remark := str(result.get("remark", "")).strip_edges()
+	if reply != "":
+		_rules.append_log(draft, id, {"kind": "reply", "text": reply, "remark": remark})
+		TurnSession.remember(draft, id, "character", reply)
+	TurnSession.commit_shown(draft, id, str(result.get("emotion", "")))
+	_party = draft
+	is_busy = false
+	pending = {}
+	state = _party
+	save_now()
+	turn_settled.emit()
 
 
 func evidence_audience(evidence_id: String) -> Array:
@@ -434,6 +542,7 @@ func _greet(character_id: String) -> void:
 	var text := _field(character_id, "greeting").strip_edges()
 	if text != "":
 		_rules.append_log(_party, character_id, {"kind": "reply", "text": text, "remark": ""})
+		TurnSession.remember(_party, character_id, "character", text)
 	var characters: Dictionary = _party.get("characters", {})
 	if not characters.has(character_id):
 		return
@@ -441,6 +550,12 @@ func _greet(character_id: String) -> void:
 	card["greeted"] = true
 	characters[character_id] = card
 	_party["characters"] = characters
+
+
+func _emotion_of(character_id: String) -> String:
+	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}
+	return str(card.get("emotion", ""))
 
 
 func _field(character_id: String, key: String) -> String:

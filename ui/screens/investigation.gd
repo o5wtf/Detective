@@ -14,6 +14,7 @@ var _tabs: HBoxContainer
 var _side_body: Control
 var _feed_scroll: ScrollContainer
 var _feed: VBoxContainer
+var _timing: Label
 var _field: ChatInput
 var _send: Button
 var _news: Button
@@ -80,8 +81,11 @@ func _ready() -> void:
 	_body.add_child(_people)
 	_body.add_child(_chat)
 	_body.add_child(_right)
+	if not Game.turn_settled.is_connected(_on_turn):
+		Game.turn_settled.connect(_on_turn)
 	if Game.case_id != "":
 		Game.ensure_greeting()
+		_restore_field()
 		_refresh(true)
 	_sync_send()
 	resized.connect(_apply_layout)
@@ -281,6 +285,10 @@ func _build_chat() -> void:
 	input.add_child(_field)
 	_field.submit_pressed.connect(_submit)
 	_field.text_changed.connect(func() -> void: _sync_send())
+	_timing = UiWidgets.label("", "TurnTimingLabel")
+	_timing.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_timing.visible = false
+	_chat.add_child(_timing)
 	_send = UiWidgets.button(UiStrings.SEND, "SendButton")
 	_send.tooltip_text = UiStrings.SEND_HINT
 	_send.pressed.connect(_submit)
@@ -308,15 +316,12 @@ func _build_side() -> void:
 	notebook.pressed.connect(func() -> void: _show_tab("notebook"))
 	_tabs.add_child(notebook)
 	_right.add_child(_tabs)
-	_side_body = Control.new()
-	_side_body.name = "SideBody"
-	_side_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_side_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_side_scroll = ScrollContainer.new()
+	_side_scroll.name = "SideBody"
 	_side_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_side_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_side_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_side_body.add_child(_side_scroll)
+	_side_body = _side_scroll
 	_right.add_child(_side_body)
 
 
@@ -462,9 +467,18 @@ func _refresh(pin: bool) -> void:
 	_fill_people()
 	_fill_header()
 	_refresh_feed(pin)
+	_fill_timing()
 	_fill_side()
 	_mark_tabs()
 	_sync_actions()
+
+
+func _fill_timing() -> void:
+	if _timing == null:
+		return
+	var line := Game.last_turn_line()
+	_timing.text = line
+	_timing.visible = line != "" and SettingsStore.load_current().developer
 
 
 func _fill_people() -> void:
@@ -535,10 +549,56 @@ func _refresh_feed(pin: bool) -> void:
 	for entry in Game.log_lines():
 		if entry is Dictionary:
 			_add_entry(entry)
+	if bool(Game.pending.get("typing", false)):
+		var said := str(Game.pending.get("player", "")).strip_edges()
+		if said != "":
+			_bubble(said, true, "")
+		_add_typing()
+	elif str(Game.pending.get("notice", "")).strip_edges() != "":
+		_add_turn_notice()
 	if pin or _stick:
 		_pin_bottom()
 	else:
 		_news.visible = true
+
+
+func _add_typing() -> void:
+	var row := HBoxContainer.new()
+	row.name = "TypingRow"
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 8)
+	var bubble := PanelContainer.new()
+	bubble.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bubble.add_theme_stylebox_override("panel", _bubble_style(false))
+	var line := _wrap(UiStrings.TYPING)
+	line.name = "TypingLabel"
+	bubble.add_child(line)
+	row.add_child(bubble)
+	var cancel := UiWidgets.button(UiStrings.CANCEL_TURN, "CancelTurnButton")
+	cancel.pressed.connect(func() -> void: Game.cancel_turn())
+	row.add_child(cancel)
+	_feed.add_child(row)
+
+
+func _add_turn_notice() -> void:
+	var note := _wrap(str(Game.pending.get("notice", "")))
+	note.name = "TurnNotice"
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_feed.add_child(note)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	if Game.pending.get("retry") == true:
+		var retry := UiWidgets.button(UiStrings.RETRY, "RetryTurnButton")
+		retry.pressed.connect(_retry_turn)
+		row.add_child(retry)
+	if Game.pending.get("settings") == true:
+		var settings := UiWidgets.button(UiStrings.SETTINGS, "TurnSettingsButton")
+		settings.pressed.connect(func() -> void: settings_pressed.emit())
+		row.add_child(settings)
+	if row.get_child_count() > 0:
+		_feed.add_child(row)
 
 
 func _add_entry(entry: Dictionary) -> void:
@@ -655,11 +715,43 @@ func _submit() -> bool:
 	var stick := _stick
 	if not Game.submit_line(text):
 		return false
-	_field.text = ""
+	var typing := bool(Game.pending.get("typing", false))
+	var restore := str(Game.pending.get("restore", ""))
+	if typing or restore == "":
+		_field.text = ""
 	_sync_send()
 	_stick = stick
 	_refresh(false)
 	return true
+
+
+func _on_turn() -> void:
+	_restore_field()
+	_sync_send()
+	if is_inside_tree():
+		_refresh(false)
+
+
+func _restore_field() -> void:
+	if _field == null:
+		return
+	var restore := str(Game.pending.get("restore", ""))
+	if restore != "" and not bool(Game.pending.get("typing", false)) and _field.text.strip_edges() == "":
+		_field.text = restore
+
+
+func _retry_turn() -> void:
+	var action: Dictionary = Game.pending.get("action", {}) if Game.pending.get("action") is Dictionary else {}
+	var text := str(Game.pending.get("restore", ""))
+	Game.pending = {}
+	if not Game.apply_turn(action, text):
+		_refresh(false)
+		return
+	var typing := bool(Game.pending.get("typing", false))
+	if typing or str(Game.pending.get("restore", "")) == "":
+		_field.text = ""
+	_sync_send()
+	_refresh(false)
 
 
 func _sync_send() -> void:
@@ -887,9 +979,8 @@ func _build_evidence_picker() -> void:
 func _fill_side() -> void:
 	if _side_scroll == null:
 		return
-	var old := _side_scroll.get_child(0)
-	if old != null:
-		old.free()
+	if _side_scroll.get_child_count() > 0:
+		_side_scroll.get_child(0).free()
 	var body := VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 8)
@@ -961,6 +1052,7 @@ func _fill_notebook(host: VBoxContainer) -> void:
 			if badges.has(str(body.get("id", ""))):
 				text = "%s · %s" % [UiStrings.NEWS, text]
 			var line := Label.new()
+			line.name = "Note_%s" % str(body.get("id", ""))
 			line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			line.text = text

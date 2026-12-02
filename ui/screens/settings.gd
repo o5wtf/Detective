@@ -59,6 +59,7 @@ func _ready() -> void:
 	_developer.name = "DeveloperMode"
 	_developer.text = UiStrings.DEVELOPER
 	_developer.custom_minimum_size = Vector2(0, 48)
+	_paint_developer(_developer)
 	_developer.toggled.connect(_on_developer)
 	box.add_child(_developer)
 	var back := UiWidgets.button(UiStrings.BACK, "BackButton")
@@ -104,6 +105,17 @@ func _save_key() -> void:
 	_load_fields()
 	_status.text = UiStrings.SAVED
 	saved.emit()
+
+
+func _paint_developer(box: CheckBox) -> void:
+	var normal := NoirTheme.checkbox_style(false)
+	var hover := NoirTheme.checkbox_style(true)
+	box.add_theme_stylebox_override("normal", normal)
+	box.add_theme_stylebox_override("focus", normal.duplicate())
+	box.add_theme_stylebox_override("disabled", normal.duplicate())
+	box.add_theme_stylebox_override("hover", hover)
+	box.add_theme_stylebox_override("pressed", hover.duplicate())
+	box.add_theme_stylebox_override("hover_pressed", hover.duplicate())
 
 
 func _on_developer(pressed: bool) -> void:

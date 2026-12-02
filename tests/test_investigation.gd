@@ -9,7 +9,7 @@ const VIVIAN := "Детектив… Наконец-то кто-то трезв�
 func test_screen_opens_with_greeting() -> void:
 	_begin()
 	assert_true(Game.start_case(PATH))
-	assert_true(Game.uses_stub())
+	assert_false(Game.uses_stub())
 	var screen := await _open()
 	assert_true((screen.find_child("CaseTitle", true, false) as Label).text.contains("Синей сирены"))
 	var header := (screen.find_child("HeaderLabel", true, false) as Label).text
@@ -31,6 +31,7 @@ func test_screen_opens_with_greeting() -> void:
 
 func test_switch_stub_reply_and_restored_feed() -> void:
 	_begin()
+	_developer()
 	assert_true(Game.start_case(PATH))
 	var screen := await _open()
 	assert_eq(Game.log_lines("malone").size(), 1)
@@ -174,6 +175,11 @@ func _key(code: Key, ctrl: bool) -> InputEventKey:
 	return event
 
 
+func _developer() -> void:
+	SettingsStore.save_value("llm", "developer", true)
+	LLMConfig.invalidate_cache()
+
+
 func _begin() -> void:
 	_wipe()
 	var path := SettingsStore.PATH
@@ -195,12 +201,16 @@ func _end() -> void:
 
 
 func _wipe() -> void:
+	Game.cancel_turn()
+	Game.pending = {}
+	Game.is_busy = false
 	Game.clear_party()
 	SaveState.discard("blue_siren")
 
 
 func test_present_evidence_updates_feed_and_badges() -> void:
 	_begin()
+	_developer()
 	assert_true(Game.start_case(PATH))
 	Game.dev_open_all_evidence()
 	assert_true(Game.evidence_badges().has("ev_cloakbook"))
@@ -226,10 +236,85 @@ func test_present_evidence_updates_feed_and_badges() -> void:
 
 func test_stub_fills_notebook_badges() -> void:
 	_begin()
+	_developer()
 	assert_true(Game.start_case(PATH))
 	assert_true(Game.submit_line("Что ты знаешь?"))
 	assert_true(Game.notebook_badges().size() > 0 or Game.notebook_rows().size() > 0)
 	_end()
+
+
+func test_side_tabs_show_cards_and_notes_at_tablet_size() -> void:
+	_begin()
+	_developer()
+	assert_true(Game.start_case(PATH))
+	Game.dev_open_all_evidence()
+	var screen := await _open()
+	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen.size = Vector2(1280, 800)
+	screen._apply_layout()
+	await _frames(3)
+	var scroll := screen.find_child("SideBody", true, false) as ScrollContainer
+	assert_true(scroll != null)
+	assert_true(scroll.size.x > 200.0, str(scroll.size))
+	assert_true(scroll.size.y > 80.0, str(scroll.size))
+	var card := screen.find_child("Evidence_ev_cloakbook", true, false) as Button
+	assert_true(card != null)
+	assert_true(card.visible)
+	assert_true(card.size.x > 80.0, str(card.size))
+	assert_true(card.size.y > 20.0, str(card.size))
+	assert_true(Game.submit_line("Что ты знаешь?"))
+	screen._show_tab("notebook")
+	await _frames(3)
+	var note := _find_prefix(screen, "Note_")
+	assert_true(note != null)
+	assert_true(note.size.x > 40.0, str(note.size))
+	assert_true(note.size.y > 8.0, str(note.size))
+	screen.free()
+	_end()
+
+
+func test_escape_and_back_follow_the_menu_chain() -> void:
+	_begin()
+	assert_true(Game.start_case(PATH))
+	var tree := Engine.get_main_loop() as SceneTree
+	assert_false(tree.quit_on_go_back)
+	assert_false(tree.auto_accept_quit)
+	var main := (load("res://src/main.tscn") as PackedScene).instantiate()
+	tree.root.add_child(main)
+	await tree.process_frame
+	main._show_investigation()
+	await _frames(2)
+	var screen: Control = main._screen
+	main._route_back()
+	main._route_back()
+	var menu := screen.find_child("GameMenu", true, false) as Control
+	assert_true(menu.visible)
+	assert_eq(main._place, "investigation")
+	main._back_at = 0
+	main._input(_key(KEY_ESCAPE, false))
+	assert_false(menu.visible)
+	assert_eq(main._place, "investigation")
+	main._back_at = 0
+	main._input(_key(KEY_BACK, false))
+	assert_true(menu.visible)
+	main._back_at = 0
+	main._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	main._notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	assert_false(menu.visible)
+	assert_eq(main._place, "investigation")
+	assert_false(tree.quit_on_go_back)
+	main.free()
+	_end()
+
+
+func _find_prefix(node: Node, prefix: String) -> Control:
+	if node is Control and str(node.name).begins_with(prefix):
+		return node
+	for child in node.get_children():
+		var found := _find_prefix(child, prefix)
+		if found != null:
+			return found
+	return null
 
 
 var _config := ""

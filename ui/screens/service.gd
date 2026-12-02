@@ -44,6 +44,8 @@ func _ready() -> void:
 	box.add_child(title)
 	var version := UiWidgets.label(BuildInfo.version_line(), "VersionLabel")
 	box.add_child(version)
+	var last := UiWidgets.label("", "LastTurnLabel")
+	box.add_child(last)
 	_requests = UiWidgets.label("", "RequestsLabel")
 	box.add_child(_requests)
 	_spend = UiWidgets.label("", "SpendLabel")
@@ -179,6 +181,9 @@ func _check_broken() -> void:
 
 func _refresh_spend() -> void:
 	var spend := SpendMeter.today()
+	var last := find_child("LastTurnLabel", true, false) as Label
+	if last != null:
+		last.text = Game.last_turn_line()
 	_requests.text = UiStrings.REQUESTS_TODAY % int(spend.get("requests", 0))
 	_spend.text = UiStrings.SPEND_TODAY % SpendMeter.format_usd(float(spend.get("usd", 0.0)))
 
