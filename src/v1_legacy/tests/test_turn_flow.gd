@@ -185,6 +185,22 @@ func test_save_lands_before_the_summary_and_a_new_turn_does_not_wait() -> void:
 	mock.free()
 
 
+func test_stale_turn_clears_only_its_own_busy_flag() -> void:
+	var host := Sandbox.new()
+	var session := TurnSession.new()
+	host.is_busy = true
+	host._turn_token = 3
+	host.set_meta("_busy_token", 2)
+	assert_true(session._release_if_stale(host, 2))
+	assert_false(host.is_busy)
+	host.is_busy = true
+	host._turn_token = 4
+	host.set_meta("_busy_token", 4)
+	assert_true(session._release_if_stale(host, 2))
+	assert_true(host.is_busy)
+	host.free()
+
+
 func test_open_case_discards_the_turn_in_flight() -> void:
 	assert_true(_boot(), "фикстура хода не открылась")
 	var mock := _HoldSummary.new()

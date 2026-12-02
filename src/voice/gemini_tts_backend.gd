@@ -13,9 +13,8 @@ const PREFILL_SECONDS := 0.06
 const PREFILL_MIN_SECONDS := 0.04
 const MAX_ATTEMPTS := 3
 ## Короткий 429 (в минуту) можно повторить, но не дольше этой паузы.
+## Ожидание окна VoiceRateLimiter длиннее этого — реплика пропускается, без минутной паузы.
 const SHORT_RETRY_CAP_S := 2.0
-## retryDelay длиннее этого, или метрика per_day, — суточная квота, без ожидания.
-const DAILY_DELAY_S := 60.0
 const INPUT_USD_PER_MILLION := 0.50
 const OUTPUT_USD_PER_MILLION := 6.0
 ## Тот же учёт токенов, что у lite. Минута flash ~$0.014 против ~$0.009 у lite.
@@ -47,6 +46,8 @@ var _fail_kind: String = ""
 var _active_text: String = ""
 var _active_voice: String = ""
 var _active_style: String = ""
+var _active_model: String = ""
+var _wait_timer: Timer = null
 var _voiced_model: String = ""
 var _cache_text: String = ""
 var _cache_voice: String = ""
@@ -101,6 +102,7 @@ func speak(line_id: String, text: String, voice_hint: String = "", style: String
 		_finish_speak(token, line_id, spoken, voice, style)
 		return
 	_note_usage(str(fetched.get("model", "")), fetched.get("usage", {}))
+	_store_capture(spoken, voice, style)
 	_download_done = true
 	_maybe_open(true)
 	if _started_line:
@@ -173,6 +175,7 @@ func capture_filler(text: String, voice: String, model: String) -> Dictionary:
 func stop() -> void:
 	_generation += 1
 	_prefetch_gen += 1
+	_cancel_wait()
 	_live = false
 	_silent = false
 	_reset_audio()
@@ -207,21 +210,57 @@ static func format_voice_error(kind: String, status: int, secret: String = "") -
 	var clean := kind.strip_edges()
 	if clean == "":
 		clean = "bad_response"
-	var friendly := _friendly_voice_error(clean, status)
-	if friendly != "":
-		return _redact(friendly, secret)
 	var shown := clean
 	if status > 0:
 		shown = "%s http=%d" % [clean, status]
-	return _redact(shown, secret)
+	shown = _redact(shown, secret)
+	var friendly := _friendly_voice_error(clean, status)
+	if friendly == "":
+		return shown
+	_log_technical(shown)
+	return _redact(friendly, secret)
 
 
-static func _friendly_voice_error(kind: String, status: int) -> String:
+static func _friendly_voice_error(kind: String, _status: int) -> String:
 	match kind:
 		"gemini_key":
 			return "Нет ключа Gemini"
+		"quota_daily":
+			return "Озвучка на сегодня исчерпана, обновится в %s" % _quota_clock()
+		"rate_limited":
+			return "Слишком много запросов озвучки. Повторите чуть позже."
+		"timeout":
+			return "Озвучка не ответила вовремя."
 		_:
 			return ""
+
+
+static func _quota_clock() -> String:
+	var until := PacificTime.next_midnight_utc(int(Time.get_unix_time_from_system()))
+	var stamp := PacificTime.format_local(until)
+	var parts := stamp.split(" ")
+	if parts.size() >= 2:
+		return str(parts[1])
+	return stamp
+
+
+static func _log_technical(line: String) -> void:
+	var text := line.strip_edges()
+	if text == "":
+		return
+	DirAccess.make_dir_absolute("user://logs")
+	var path := "user://logs/errors.log"
+	var prior := ""
+	if FileAccess.file_exists(path):
+		prior = FileAccess.get_file_as_string(path)
+	if prior.length() > 1024 * 1024:
+		prior = prior.substr(prior.length() - 512 * 1024)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(prior)
+	file.store_line(text)
+	file.close()
 
 
 static func _redact(shown: String, secret: String) -> String:
@@ -342,15 +381,17 @@ func _one_model(token: int, spoken: String, voice: String, style: String, model:
 		if (not silent_job and token != _generation) or (silent_job and (token != _prefetch_gen or _live)):
 			return {"ok": false, "error": "stopped", "status": 0, "usage": {}}
 		var wait := limiter.delay_for(_now())
+		if wait > SHORT_RETRY_CAP_S:
+			return {"ok": false, "error": "rate_limited", "status": 429, "retry_after": wait, "usage": {}}
 		if wait > 0.0:
 			if _instant:
 				if silent_job:
 					await get_tree().process_frame
 				if (not silent_job and token != _generation) or (silent_job and (token != _prefetch_gen or _live)):
 					return {"ok": false, "error": "stopped", "status": 0, "usage": {}}
-				_clock_s += minf(wait, SHORT_RETRY_CAP_S if silent_job else wait)
+				_clock_s += wait
 			else:
-				await get_tree().create_timer(minf(wait, 1.0) if silent_job else wait).timeout
+				await _sleep(minf(wait, 1.0) if silent_job else wait)
 		if (not silent_job and token != _generation) or (silent_job and (token != _prefetch_gen or _live)):
 			return {"ok": false, "error": "stopped", "status": 0, "usage": {}}
 		limiter.mark(_now())
@@ -383,7 +424,7 @@ func _one_model(token: int, spoken: String, voice: String, style: String, model:
 		if _instant:
 			_clock_s += pause
 		else:
-			await get_tree().create_timer(pause).timeout
+			await _sleep(pause)
 	return result
 
 
@@ -407,6 +448,7 @@ func _send(text: String, voice_name: String, style: String, model: String) -> Di
 	_active_text = text
 	_active_voice = voice_name
 	_active_style = style
+	_active_model = model
 	if transport is GeminiTtsTransport:
 		(transport as GeminiTtsTransport).on_settled = _on_transport_done
 	var pending: Variant = transport.call("stream", request)
@@ -515,7 +557,9 @@ func _play_cached(token: int, text: String, voice: String, style: String, model:
 func _store_capture(text: String, voice: String, style: String) -> void:
 	if _capture_stored or not use_cache or _capture.is_empty():
 		return
-	var model := _voiced_model if _voiced_model != "" else MODEL
+	var model := _active_model
+	if model == "":
+		model = _voiced_model if _voiced_model != "" else MODEL
 	var cache_text := _cache_text if _cache_text != "" else text
 	var cache_voice := _cache_voice if _cache_voice != "" else voice
 	var cache_style := _cache_style if _cache_style != "" else style
@@ -687,10 +731,41 @@ func _note_usage(model: String, usage: Variant) -> void:
 static func limit_kind(status: int, body: String) -> String:
 	if status != 429:
 		return ""
-	var lower := body.to_lower()
-	if lower.contains("per_day") or retry_seconds(body) > DAILY_DELAY_S:
+	if _daily_quota(body):
 		return "quota_daily"
 	return "rate_limited"
+
+
+## Сутки — только явная квота в QuotaFailure.violations (quotaId / quotaMetric).
+## Длинный retryDelay сам по себе остаётся минутным лимитом.
+static func _daily_quota(body: String) -> bool:
+	var parsed: Variant = JSON.parse_string(body)
+	if parsed is not Dictionary:
+		return false
+	var err: Variant = (parsed as Dictionary).get("error", {})
+	if err is not Dictionary:
+		return false
+	var details: Variant = (err as Dictionary).get("details", [])
+	if details is not Array:
+		return false
+	for item in details:
+		if item is not Dictionary:
+			continue
+		var info := item as Dictionary
+		if not str(info.get("@type", "")).contains("QuotaFailure"):
+			continue
+		var violations: Variant = info.get("violations", [])
+		if violations is not Array:
+			continue
+		for violation in violations:
+			if violation is not Dictionary:
+				continue
+			var row := violation as Dictionary
+			var label := "%s %s" % [str(row.get("quotaId", "")), str(row.get("quotaMetric", ""))]
+			var lower := label.to_lower()
+			if lower.contains("per_day") or lower.contains("perday"):
+				return true
+	return false
 
 
 static func retry_seconds(body: String) -> float:
@@ -727,10 +802,47 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
+signal _sleep_done
+
+
+func _sleep(seconds: float) -> void:
+	if seconds <= 0.0:
+		return
+	if _instant:
+		_clock_s += seconds
+		return
+	var timer := Timer.new()
+	timer.one_shot = true
+	timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	timer.wait_time = maxf(seconds, 0.05)
+	add_child(timer)
+	_wait_timer = timer
+	timer.timeout.connect(_sleep_done.emit)
+	timer.start()
+	await _sleep_done
+	if _wait_timer == timer:
+		_wait_timer = null
+	if is_instance_valid(timer):
+		timer.queue_free()
+
+
+func _cancel_wait() -> void:
+	var timer := _wait_timer
+	if timer == null:
+		return
+	_wait_timer = null
+	if is_instance_valid(timer):
+		timer.stop()
+	_sleep_done.emit()
+
+
 class GeminiTtsTransport:
 	extends Node
 
 	signal settled(outcome: Dictionary)
+
+	## Не больше стольких кусков тела за один кадр: главный поток не занят разбором дольше пары мс.
+	const MAX_CHUNKS_PER_TICK := 4
 
 	var cancelled: bool = false
 	## Вызывается в том же тике, что закрыл поток, даже если await сигнала не продолжился.
@@ -759,6 +871,8 @@ class GeminiTtsTransport:
 	var _reused: bool = false
 	var _stale_tried: bool = false
 	var _saw_code: bool = false
+	var _timeout_s: float = 30.0
+	var _started_ms: int = 0
 
 	func _ready() -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
@@ -770,10 +884,21 @@ class GeminiTtsTransport:
 		_timer.timeout.connect(_tick)
 		add_child(_timer)
 
+	func _exit_tree() -> void:
+		cancelled = true
+		if _http != null and _http.has_method("close"):
+			_http.close()
+		_http = null
+		_phase = ""
+		if _parked != null:
+			_parked.close()
+			_parked = null
+
 	func _process(_delta: float) -> void:
 		if _phase != "":
 			_tick()
 
+	## Только главный поток: сеть опрашивается неблокирующе из _process и таймера.
 	func cancel() -> void:
 		cancelled = true
 		if _phase != "":
@@ -798,6 +923,10 @@ class GeminiTtsTransport:
 		_api_key = str(request.get("api_key", ""))
 		_stale_tried = false
 		_saw_code = false
+		_timeout_s = float(request.get("timeout_s", 30.0))
+		if _timeout_s <= 0.0:
+			_timeout_s = 30.0
+		_started_ms = _now_ms()
 		_http = _take_client()
 		TurnTiming.note_tts_reused(_reused)
 		if not _reused:
@@ -813,12 +942,21 @@ class GeminiTtsTransport:
 		var outcome: Dictionary = await settled
 		return outcome
 
+	func _past_deadline() -> bool:
+		if _saw_audio:
+			return false
+		return _now_ms() - _started_ms >= int(_timeout_s * 1000.0)
+
 	func _tick() -> void:
 		if _phase == "" or _done or _http == null:
 			return
 		if cancelled:
 			_exit = "cancelled"
 			_complete(_outcome(false, _status, "stopped", 0.0, {}))
+			return
+		if _past_deadline():
+			_exit = "timeout"
+			_complete(_outcome(false, _status, "timeout", 0.0, {}))
 			return
 		_http.poll()
 		var state: int = _http.get_status()
@@ -856,6 +994,7 @@ class GeminiTtsTransport:
 			return
 		if state == HTTPClient.STATUS_BODY:
 			var chunk := _take_chunk(_http)
+			var budget := MAX_CHUNKS_PER_TICK
 			while not chunk.is_empty():
 				_note_bytes(chunk)
 				if _decoder == null:
@@ -863,6 +1002,9 @@ class GeminiTtsTransport:
 				else:
 					for pcm in _decoder.push(chunk):
 						_emit_pcm(_on_chunk, pcm)
+				budget -= 1
+				if budget <= 0:
+					break
 				chunk = _take_chunk(_http)
 			return
 		_exit = "eof"

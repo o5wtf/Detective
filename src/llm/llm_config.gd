@@ -7,13 +7,11 @@ const SETTINGS_VERSION := 14
 const DEFAULT_DIALOGUE_MODEL := "gemini-3.5-flash-lite"
 const DIALOGUE_MODELS: PackedStringArray = [
 	"gemini-3.5-flash-lite",
-	"gemini-3.6-flash",
 ]
 const DEFAULT_EDITOR_MODEL := "gemini-4-hydrogen"
 const EDITOR_MODELS: PackedStringArray = [
 	"gemini-4-hydrogen",
 	"gemini-3.5-flash-lite",
-	"gemini-3.6-flash",
 ]
 const DEFAULT_THINKING := "MINIMAL"
 ## Выход с запасом: при 800 токенах ответ обрывался, когда рассуждения занимали 639.
@@ -229,6 +227,10 @@ static func _canon_role_models(file: ConfigFile) -> bool:
 	var editor := str(file.get_value("llm", "editor_model", "")).strip_edges()
 	if editor != "" and not EDITOR_MODELS.has(editor):
 		file.set_value("llm", "editor_model", DEFAULT_EDITOR_MODEL)
+		changed = true
+	var legacy := str(file.get_value("llm", "dialogue_model", "")).strip_edges()
+	if legacy != "" and not is_dialogue_model(legacy):
+		file.erase_section_key("llm", "dialogue_model")
 		changed = true
 	return changed
 
