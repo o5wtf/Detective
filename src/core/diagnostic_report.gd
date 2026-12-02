@@ -21,6 +21,10 @@ static func text() -> String:
 	blocks.append("Журнал ходов:")
 	var turns := _tail(_turns())
 	blocks.append(turns if turns != "" else "(пусто)")
+	if RulesCheck.last_summary.strip_edges() != "":
+		blocks.append("")
+		blocks.append("Самопроверка правил:")
+		blocks.append(RulesCheck.last_summary)
 	return _redact("\n".join(blocks))
 
 

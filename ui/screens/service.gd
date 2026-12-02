@@ -47,6 +47,9 @@ func _ready() -> void:
 	var broken := UiWidgets.button(UiStrings.CHECK_BROKEN, "CheckBrokenButton")
 	broken.pressed.connect(_check_broken)
 	box.add_child(broken)
+	var rules := UiWidgets.button(UiStrings.CHECK_RULES, "CheckRulesButton")
+	rules.pressed.connect(_check_rules)
+	box.add_child(rules)
 	_check = UiWidgets.label("", "CheckStatus")
 	box.add_child(_check)
 	_status = UiWidgets.label("", "ReportStatus")
@@ -80,6 +83,18 @@ func _check_cases() -> void:
 		return
 	_check.text = ""
 	_issues.open(rows)
+
+
+func _check_rules() -> void:
+	var report := RulesCheck.run()
+	var errors := int((report.get("errors", []) as Array).size())
+	_check.text = str(report.get("summary", UiStrings.rules_status(int(report.get("checks", 0)), errors)))
+	if errors == 0:
+		_check.add_theme_color_override("font_color", NoirTheme.GOOD)
+	else:
+		_check.add_theme_color_override("font_color", Color("c47a6a"))
+	if _issues != null:
+		_issues.hide_issues()
 
 
 func _check_broken() -> void:

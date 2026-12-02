@@ -22,6 +22,7 @@ const CLOSE := "Закрыть"
 const STARTING_EVIDENCE := "Стартовые улики"
 const PARTICIPANTS := "Участники"
 const CHECK_CASES := "Самопроверка дел"
+const CHECK_RULES := "Самопроверка правил"
 const CASES_OK := "Все дела в порядке"
 const CHECK_BROKEN := "Проверить сломанные примеры"
 const BROKEN_SAMPLES := "Сломанные примеры"
@@ -161,6 +162,10 @@ const SAVE_VERSION := "Это сохранение от другой верси�
 const NO_LINK := "Нет связи"
 const REPHRASE := "Персонаж не ответил, переформулируйте"
 const HOW_IT_ENDED := "Как всё было"
+
+
+static func rules_status(checks: int, errors: int) -> String:
+	return "Проверок: %d, ошибок: %d" % [checks, errors]
 
 
 static func person_line(person_name: String, role: String) -> String:
