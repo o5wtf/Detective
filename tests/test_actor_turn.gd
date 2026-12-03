@@ -167,6 +167,7 @@ func test_session_retries_ceiling_and_fact_check() -> void:
 	assert_true(result.get("ok"))
 	assert_eq(client.calls.size(), 3)
 	assert_true(str(result.get("reply", "")).contains("Бармен"))
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 0,0 с (запросов: 3)")
 	client.free()
 	var hungry := HungrySession.new()
 	hungry.instant = true
@@ -197,6 +198,7 @@ func test_session_retries_ceiling_and_fact_check() -> void:
 	assert_eq(facts.calls.size(), 3)
 	assert_true(str(filtered.get("reply", "")).contains("Не помню"))
 	assert_true(filtered.get("fact_check"))
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 0,0 с (запросов: 3, проверка фактов)")
 	assert_false(str(facts.calls[1].get("user", "")).contains("СЕКРЕТНАЯВЫЖИМКА"))
 	assert_true(str(facts.calls[0].get("system", "")).contains("СЕКРЕТНАЯВЫЖИМКА"))
 	assert_true(str(facts.calls[2].get("system", "")).contains("Не называй"))
@@ -245,6 +247,26 @@ func test_turn_log_has_no_key_and_no_text() -> void:
 	assert_false(text.contains("Где ты был?"))
 	assert_true(text.contains("gemini-3.5-flash-lite"))
 	assert_eq(TurnLog.last_ready_line(), "реплика готова через 1,2 с")
+	TurnLog.write({
+		"t": 2,
+		"model": "gemini-3.5-flash-lite",
+		"role": "actor",
+		"error": "",
+		"requests": 3,
+		"fact_check": false,
+		"reply_ready_s": 11.9,
+	})
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 11,9 с (запросов: 3)")
+	TurnLog.write({
+		"t": 3,
+		"model": "gemini-3.5-flash-lite",
+		"role": "actor",
+		"error": "",
+		"requests": 3,
+		"fact_check": true,
+		"reply_ready_s": 11.9,
+	})
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 11,9 с (запросов: 3, проверка фактов)")
 	_end()
 
 
