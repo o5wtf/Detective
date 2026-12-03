@@ -20,7 +20,7 @@ static func request(rules: RulesEngine, case_data: Dictionary, state: Dictionary
 	lines.append("Недавний разговор, только чтобы понять «он» и «там». Засчитывать по нему нельзя:")
 	for row in _context(state, character_id):
 		lines.append(str(row))
-	lines.append("Показания, которые можно засчитать. Смотри только две реплики выше. Если ничего не сказано — пустой список. У показания короткая суть, не полный текст дела.")
+	lines.append("Показания, которые можно засчитать. Это только то, что этому персонажу уже можно знать. Смотри только две реплики выше и пройди весь список, не останавливайся на первом. Если ничего не сказано прямо — пустой список. У показания короткая суть, не полный текст дела.")
 	var cards := candidates(rules, state, character_id, only_ids)
 	if cards.is_empty():
 		lines.append("Новых показаний нет.")
@@ -302,6 +302,8 @@ static func _complete(rules: RulesEngine, book: Dictionary, statement_id: String
 	for part in rules.statement_parts(statement_id):
 		if part is Dictionary and str(parts.get(str((part as Dictionary).get("id", "")), "none")) != "full":
 			return false
+	if rules.case_clock_of(statement_id) >= 0 and (entry as Dictionary).get("time_exact") != true and str((entry as Dictionary).get("spoken", "none")) != "fuzzy":
+		return false
 	return true
 
 

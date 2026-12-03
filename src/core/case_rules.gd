@@ -802,6 +802,10 @@ func _finish_statement(statement_id, row: Dictionary, source: Dictionary, where:
 		var note := str(source.get("note", "")).strip_edges()
 		if note != "":
 			row["note"] = note
+	if typeof(source.get("short", "")) == TYPE_STRING:
+		var short := str(source.get("short", "")).strip_edges()
+		if short != "":
+			row["short"] = short
 	statements[statement_id] = row
 	_attach_parts(source, statement_id, where)
 

@@ -207,7 +207,7 @@ static func pratt_one_turn() -> String:
 static func agnes_opening_picture() -> String:
 	var picture: Array = engine().world(engine().fresh_state(), "agnes")
 	var ids := _ids(picture)
-	var expected := ["a_p_cloak", "agnes_l_blind", "a_e_bang", "a_e_mal_coat", "a_e_pratt_up", "a_e_pratt_down", "a_e_mal_back", "a_f_book", "agnes_l_wallet", "agnes_l_coat", "agnes_l_sand"]
+	var expected := ["a_p_cloak", "agnes_l_blind", "a_e_bang", "a_e_mal_coat", "a_e_mal_leave", "a_e_pratt_up", "a_e_pratt_down", "a_e_pratt_lock", "a_e_mal_back", "a_e_mal_box", "a_f_book", "agnes_l_wallet", "agnes_l_coat", "agnes_l_sand"]
 	if ids != expected:
 		return "порядок картины: %s" % [ids]
 	var hidden := {}

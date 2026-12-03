@@ -393,6 +393,64 @@ func test_forbidden_time_still_counts() -> void:
 	assert_false(str(entry.get("text", "")).contains("в 23:35"))
 
 
+func test_two_statements_in_one_reply_are_both_recorded() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var reply := "Сначала Пратт шёл наверх. Затем Пратт спустился белый как мел и заперся в конторе."
+	var applied := StatementCheck.apply(rules, state, "agnes", reply, {
+		"statements": [
+			{"id": "a_e_pratt_up", "core": "full", "parts": [], "quote": "Пратт шёл наверх", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""},
+			{"id": "a_e_pratt_down", "core": "full", "parts": [], "quote": "спустился белый как мел", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""},
+			{"id": "a_e_pratt_lock", "core": "full", "parts": [], "quote": "заперся в конторе", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""},
+		],
+	})
+	var heard: Array = (applied.get("state") as Dictionary).get("heard_statements")
+	assert_true(heard.has("a_e_pratt_up"))
+	assert_true(heard.has("a_e_pratt_down"))
+	assert_true(heard.has("a_e_pratt_lock"))
+
+
+func test_a_short_quote_does_not_record_the_lie() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var applied := StatementCheck.apply(rules, state, "pratt", "Я был наверху у двери.", {
+		"statements": [{
+			"id": "pratt_l_office",
+			"core": "full",
+			"parts": [],
+			"quote": "наверх",
+			"time_said": "",
+			"fuzzy": false,
+			"fuzzy_phrase": "",
+			"approx_center": "",
+		}],
+	})
+	assert_false(((applied.get("state") as Dictionary).get("heard_statements") as Array).has("pratt_l_office"))
+	assert_eq(rules.statement_essence("m_p_bar"), "стоял за стойкой бара")
+	assert_eq(rules.statement_essence("pratt_l_office"), "наверх не поднимался")
+
+
+func test_a_rejected_time_stays_open_for_the_next_reply() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var first := StatementCheck.apply(rules, state, "agnes", "Пратт шёл наверх ровно в полвторого.", {
+		"statements": [{
+			"id": "a_e_pratt_up",
+			"core": "full",
+			"parts": [],
+			"quote": "ровно в полвторого",
+			"time_said": "",
+			"fuzzy": false,
+			"fuzzy_phrase": "",
+			"approx_center": "",
+		}],
+	})
+	var ids: Array = []
+	for card in StatementCheck.candidates(rules, first.get("state"), "agnes", []):
+		ids.append(str(card.get("id", "")))
+	assert_true(ids.has("a_e_pratt_up"))
+
+
 func test_editor_writes_a_reveal_note() -> void:
 	var data := _case()
 	assert_eq(PartEditor.set_reveal_note(data, "нет", "правда"), "нет такого слоя")

@@ -726,7 +726,7 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 	if core_in != "full":
 		return {"state": state, "added": false, "reason": "суть неполная"}
 	var quote := str(heard.get("quote", "")).strip_edges()
-	if not SpokenTime.contains_quote(quote, reply_text):
+	if not SpokenTime.contains_quote(quote, reply_text) or not _quote_is_a_phrase(quote):
 		return {"state": state, "added": false, "reason": "нет цитаты"}
 	var clock := _case_clock(statement_id)
 	var judged := _judge_spoken(statement_id, clock, heard, quote)
@@ -1424,11 +1424,28 @@ func _case_absolute(statement_id: String) -> int:
 	return int(row.get("from"))
 
 
+func case_clock_of(statement_id: String) -> int:
+	return _case_clock(statement_id)
+
+
 func _case_clock(statement_id: String) -> int:
 	var absolute := _case_absolute(statement_id)
 	if absolute < 0:
 		return -1
 	return posmod(absolute, 1440)
+
+
+func _quote_is_a_phrase(quote: String) -> bool:
+	var words := 0
+	for token in SpokenTime.normalize(quote).split(" ", false):
+		var letters := 0
+		for index in str(token).length():
+			var ch := str(token).substr(index, 1)
+			if ch.to_lower() != ch.to_upper() or (ch >= "0" and ch <= "9"):
+				letters += 1
+		if letters >= 3:
+			words += 1
+	return words >= 2
 
 
 func _statement_note_text(statement_id: String) -> String:
