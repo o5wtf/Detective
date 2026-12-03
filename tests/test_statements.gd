@@ -377,9 +377,16 @@ func test_case_time_is_a_ready_phrase() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var prompt := ActorPrompt.build(_case(), rules, rules.fresh_state(), "malone", "Который был час?", [], [])
 	var system := str(prompt.get("system", ""))
-	assert_true(system.contains("говори:"))
+	assert_true(system.contains("время словами:"))
+	assert_true(system.contains("«сорок минут первого»"))
 	assert_true(system.contains("Не говори «без десяти»"))
-	assert_true(system.contains("сорок минут первого"))
+	assert_true(system.contains("никогда не произноси в реплике"))
+	assert_false(_fused_hint(system, "говори:", "где был:"))
+	assert_false(_fused_hint(system, "говори:", "что делал:"))
+	assert_false(_fused_hint(system, "говори:", "событие:"))
+	assert_false(_fused_hint(system, "время словами:", "где был:"))
+	assert_false(_fused_hint(system, "время словами:", "что делал:"))
+	assert_false(_fused_hint(system, "время словами:", "событие:"))
 
 
 func test_forbidden_time_still_counts() -> void:
@@ -581,6 +588,14 @@ func test_editor_writes_a_reveal_note() -> void:
 	assert_eq(PartEditor.set_reveal_note(data, "нет", "правда"), "нет такого слоя")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "  "), "пустая пометка")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "Мэлоун уходил из бара"), "")
+
+
+func _fused_hint(text: String, left: String, right: String) -> bool:
+	for line in text.split("\n"):
+		var at := str(line).find(left)
+		if at >= 0 and str(line).find(right, at + left.length()) >= 0:
+			return true
+	return false
 
 
 func _time_line(rules: RulesEngine, state: Dictionary, statement_id: String) -> String:

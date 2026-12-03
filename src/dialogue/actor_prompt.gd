@@ -151,20 +151,9 @@ static func _picture_line(rules: RulesEngine, item: Dictionary, label: String) -
 	var bits: PackedStringArray = []
 	if label != "":
 		bits.append(label)
-	var spoken := _spoken_clock(rules, item)
-	if spoken != "":
-		bits.append(spoken)
-	if hiding:
-		bits.append(PromptCopy.text("hide"))
-	elif legend:
-		bits.append("%s: %s" % [PromptCopy.text("version"), str(item.get("text", ""))])
-	else:
-		var kind := _kind_name(str(item.get("kind", "")))
-		var body := str(item.get("text", ""))
-		var place := str(item.get("place", "")).strip_edges()
-		if place != "":
-			body = "%s, %s" % [place, body]
-		bits.append("%s: %s" % [kind, body])
+	var digits := _clock_digits(rules, item)
+	if digits != "":
+		bits.append(digits)
 	var holder = item.get("holder")
 	if holder is Dictionary:
 		if (holder as Dictionary).get("opened") == true:
@@ -173,8 +162,24 @@ static func _picture_line(rules: RulesEngine, item: Dictionary, label: String) -
 			bits.append("%s, %s" % [PromptCopy.text("hold"), PromptCopy.text("hold_long")])
 	if item.get("unremovable") == true:
 		bits.append(PromptCopy.text("shut"))
-	var line := " ".join(bits)
-	var extra: PackedStringArray = [line]
+	var extra: PackedStringArray = []
+	var head := " ".join(bits)
+	if head != "":
+		extra.append(head)
+	var spoken := _spoken_clock(rules, item)
+	if spoken != "":
+		extra.append("время словами: «%s»" % spoken)
+	if hiding:
+		extra.append(PromptCopy.text("hide"))
+	elif legend:
+		extra.append("%s: %s" % [PromptCopy.text("version"), str(item.get("text", ""))])
+	else:
+		var kind := _kind_name(str(item.get("kind", "")))
+		var body := str(item.get("text", ""))
+		var place := str(item.get("place", "")).strip_edges()
+		if place != "":
+			body = "%s, %s" % [place, body]
+		extra.append("суть (%s): %s" % [kind, body])
 	var details := str(item.get("details", "")).strip_edges()
 	if details != "" and not hiding:
 		extra.append(PromptCopy.format("details", [details]))
@@ -219,36 +224,42 @@ static func character_name(case_data: Dictionary, character_id: String) -> Strin
 	return name if name != "" else character_id
 
 
+static func _clock_digits(rules: RulesEngine, item: Dictionary) -> String:
+	var start = item.get("from_min")
+	if start == null:
+		return ""
+	var finish = item.get("to_min", start)
+	var same := finish == null or int(start) == int(finish)
+	return rules.format_minute(start) if same else rules.format_span(start, finish)
+
+
+## Готовая фраза, которую можно сказать дословно. В подсказке она стоит отдельно от сути.
 static func _spoken_clock(rules: RulesEngine, item: Dictionary) -> String:
 	var start = item.get("from_min")
 	if start == null:
 		return ""
 	var finish = item.get("to_min", start)
-	var phrase := rules.spoken_hint(start, finish)
-	if phrase == "":
-		return ""
-	var same := finish == null or int(start) == int(finish)
-	var digits := rules.format_minute(start) if same else rules.format_span(start, finish)
-	if digits == "":
-		return phrase
-	return "%s, говори: %s" % [digits, phrase]
+	return rules.spoken_hint(start, finish)
 
 
 static func _short_fact(rules: RulesEngine, item: Dictionary) -> String:
 	var legend := str(item.get("role", "")) == "legend"
-	var bits: PackedStringArray = []
+	var lines: PackedStringArray = []
+	var digits := _clock_digits(rules, item)
+	if digits != "":
+		lines.append(digits)
 	var spoken := _spoken_clock(rules, item)
 	if spoken != "":
-		bits.append(spoken)
+		lines.append("время словами: «%s»" % spoken)
 	if legend:
-		bits.append(str(item.get("text", "")))
+		lines.append(str(item.get("text", "")))
 	else:
 		var body := str(item.get("text", ""))
 		var place := str(item.get("place", "")).strip_edges()
 		if place != "":
 			body = "%s, %s" % [place, body]
-		bits.append("%s: %s" % [_kind_name(str(item.get("kind", ""))), body])
-	return " ".join(bits)
+		lines.append("суть (%s): %s" % [_kind_name(str(item.get("kind", ""))), body])
+	return "\n".join(lines)
 
 
 static func _memory(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String) -> String:
