@@ -115,6 +115,18 @@ func test_version_three_restarts_an_old_notebook_and_keeps_board_order() -> void
 	var back: Dictionary = rules.normalize(loaded.get("state"))
 	assert_eq(back.get("board_order"), ["ev_program", "malone"])
 	assert_eq(TimeBoard.row_ids(TimeBoard.build(rules, back)).slice(0, 2), ["ev_program", "ev_scene"])
+	_write_raw(JSON.stringify({
+		"save_version": 3,
+		"case_id": "blue_siren",
+		"case_hash": hash,
+		"state": {"heard_statements": ["a_e_bang"], "notebook": {"a_e_bang": {"text": "старая запись"}}},
+	}))
+	assert_eq(str(SaveState.read("blue_siren").get("reason")), "version")
+	var again := Game.open_case(PATH)
+	assert_true(again.get("ok"))
+	assert_true(again.get("restarted"))
+	assert_eq(Game.party_state().get("heard_statements"), [])
+	assert_eq(Game.notebook_rows().size(), 0)
 	_end()
 
 

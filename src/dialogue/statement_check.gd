@@ -1,52 +1,26 @@
 class_name StatementCheck
 extends RefCounted
-## Проверка реплики: ядро и части показаний, улика, признание. Сеть запускает партия, не ход.
+## Проверка реплики: какие показания прозвучали. Текст записи пишет автор дела, не модель.
 
 
 const CONTEXT_LIMIT := 6
-const HOUR_WORDS := {
-	"час": [1, 13],
-	"первого": [1, 13],
-	"два": [2, 14],
-	"двух": [2, 14],
-	"три": [3, 15],
-	"трех": [3, 15],
-	"трёх": [3, 15],
-	"четыре": [4, 16],
-	"четырех": [4, 16],
-	"четырёх": [4, 16],
-	"пять": [5, 17],
-	"пяти": [5, 17],
-	"шесть": [6, 18],
-	"шести": [6, 18],
-	"семь": [7, 19],
-	"семи": [7, 19],
-	"восемь": [8, 20],
-	"восьми": [8, 20],
-	"девять": [9, 21],
-	"девяти": [9, 21],
-	"десять": [10, 22],
-	"десяти": [10, 22],
-	"одиннадцать": [11, 23],
-	"одиннадцати": [11, 23],
-	"двенадцать": [0, 12],
-	"двенадцати": [0, 12],
-}
 
 
 static func request(rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, reply: String, remark: String, player_text: String, model: String, only_ids: Array = []) -> Dictionary:
 	var name := ActorPrompt.character_name(case_data, character_id)
+	var pair := reply_pair(state, character_id, reply)
 	var lines: PackedStringArray = []
 	lines.append("Персонаж: %s" % name)
 	lines.append("Реплика следователя: %s" % player_text.strip_edges())
-	lines.append("Реплика персонажа: %s" % reply.strip_edges())
+	lines.append("Эта реплика персонажа: %s" % str(pair.get("current", "")))
+	lines.append("Предыдущая реплика персонажа: %s" % str(pair.get("previous", "")))
 	var aside := remark.strip_edges()
 	if aside != "":
 		lines.append("Ремарка: %s" % aside)
-	lines.append("Недавний разговор:")
+	lines.append("Недавний разговор, только чтобы понять «он» и «там». Засчитывать по нему нельзя:")
 	for row in _context(state, character_id):
 		lines.append(str(row))
-	lines.append("Показания, которые можно засчитать. Верни строку только о том, что сказано в ЭТОЙ реплике, и только у своего показания. Если ничего не сказано — пустой список. У показания короткая суть, не полный текст дела.")
+	lines.append("Показания, которые можно засчитать. Смотри только две реплики выше. Если ничего не сказано — пустой список. У показания короткая суть, не полный текст дела.")
 	var cards := candidates(rules, state, character_id, only_ids)
 	if cards.is_empty():
 		lines.append("Новых показаний нет.")
@@ -92,26 +66,51 @@ static func apply(rules: RulesEngine, state: Dictionary, character_id: String, r
 	var working := state.duplicate(true)
 	var added: Array = []
 	var rejected: Array = []
+	var verdicts: Array = []
 	var allowed := {}
 	for card in candidates(rules, working, character_id, []):
 		allowed[str(card.get("id", ""))] = card
+	var blob := heard_blob(working, character_id, reply)
 	for row in _rows(payload.get("statements")):
 		var id := str(row.get("id", "")).strip_edges()
+		var quote := str(row.get("quote", "")).strip_edges()
+		var time_said := str(row.get("time_said", "")).strip_edges()
+		var verdict := {
+			"id": id,
+			"quote": quote,
+			"time_said": time_said,
+			"fuzzy": row.get("fuzzy") == true,
+			"fuzzy_phrase": str(row.get("fuzzy_phrase", "")).strip_edges(),
+			"approx_center": str(row.get("approx_center", "")).strip_edges(),
+			"accepted": false,
+			"reason": "",
+		}
 		if not allowed.has(id):
+			verdict["reason"] = "нет в картине"
+			verdicts.append(verdict)
 			rejected.append({"id": id, "reason": "нет в картине"})
 			continue
-		if _coverage(row.get("core", "")) == "none":
-			continue
+		var heard := {
+			"quote": quote,
+			"time_said": time_said,
+			"fuzzy": row.get("fuzzy") == true,
+			"fuzzy_phrase": str(row.get("fuzzy_phrase", "")),
+			"approx_center": str(row.get("approx_center", "")),
+		}
 		var coverages := {}
 		for part in _rows(row.get("parts")):
 			coverages[str(part.get("id", "")).strip_edges()] = _coverage(part.get("coverage", part.get("spoken", "")))
-		var entry := sanitize(rules, str(row.get("entry", "")), reply)
-		var recorded := rules.record_statement(working, character_id, id, _coverage(row.get("core", "")), coverages, entry, reply)
+		var recorded := rules.record_statement(working, character_id, id, _coverage(row.get("core", "")), coverages, blob, heard)
 		if recorded.get("added") == true:
 			working = recorded.get("state", working)
 			added.append(id)
+			verdict["accepted"] = true
+			verdict["reason"] = str(recorded.get("reason", ""))
 		else:
-			rejected.append({"id": id, "reason": str(recorded.get("reason", "пусто"))})
+			verdict["reason"] = str(recorded.get("reason", "пусто"))
+			if verdict["reason"] != "не сказано" and verdict["reason"] != "суть неполная":
+				rejected.append({"id": id, "reason": verdict["reason"]})
+		verdicts.append(verdict)
 	var opened: Array = []
 	var feed: Array = []
 	var hold := {}
@@ -156,6 +155,7 @@ static func apply(rules: RulesEngine, state: Dictionary, character_id: String, r
 		"opened": opened,
 		"feed": feed,
 		"rejected": rejected,
+		"verdicts": verdicts,
 	}
 
 
@@ -213,60 +213,55 @@ static func denial_lines(state: Dictionary, character_id: String, player_text: S
 	return lines
 
 
-static func sanitize(rules: RulesEngine, entry: String, reply: String) -> String:
-	var text := entry.strip_edges()
-	if text == "":
-		return ""
-	var clock := RegEx.new()
-	clock.compile("(\\d{1,2})[:.](\\d{2})")
-	var from := 0
-	var cuts: Array = []
-	while true:
-		var hit := clock.search(text, from)
-		if hit == null:
-			break
-		var mark := hit.get_string()
-		if not _clock_allowed(mark, int(hit.get_string(1)), reply):
-			cuts.append(mark)
-		from = hit.get_end()
-	for mark in cuts:
-		text = text.replace(str(mark), "")
-	var names: Array = []
-	for name in rules.known_names():
-		names.append(name)
-	names.sort_custom(func(a, b): return str(a).length() > str(b).length())
-	for name in names:
-		var word := str(name).strip_edges()
-		if word.length() < 3:
-			continue
-		if text.to_lower().contains(word.to_lower()) and not _name_allowed(rules, word, reply):
-			text = _drop_word(text, word)
-	return _spaces(text)
-
-
-## Запись блокнота берём, только если она из слов реплики.
-## Повтор одного слова и дословный текст дела отбрасываются: остаётся прежняя запись,
-## а если её не было — короткая заметка из предложения реплики.
-static func choose_entry(entry: String, reply: String, pieces: Array, speaker: String, previous: String) -> String:
-	var text := entry.strip_edges()
-	var kept := previous.strip_edges()
-	if text != "" and _entry_ok(text, reply, pieces, speaker):
-		return text
-	if kept != "":
-		return kept
-	return _fallback_note(reply, speaker)
-
-
-static func audit(rules: RulesEngine, entry: String, reply: String) -> PackedStringArray:
-	var problems := PackedStringArray()
-	var clean := sanitize(rules, entry, reply)
-	if _spaces(entry).to_lower() != clean.to_lower() and entry.strip_edges() != "":
-		problems.append("в записи есть имя или время, которого нет в реплике")
-	return problems
+## Журнал проверки больше не разбирает текст записи: его пишет автор дела.
+static func audit(_rules: RulesEngine, _entry: String, _reply: String) -> PackedStringArray:
+	return PackedStringArray()
 
 
 static func retryable(error: String) -> bool:
 	return error == "offline" or error == "timeout" or error == "rate_limited" or error == "overloaded" or error == "unavailable" or error == "server"
+
+
+static func reply_pair(state: Dictionary, character_id: String, current: String) -> Dictionary:
+	var logged: Array = []
+	var characters: Dictionary = state.get("characters", {}) if state.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}
+	var log: Array = card.get("log", []) if card.get("log") is Array else []
+	for entry in log:
+		if not (entry is Dictionary):
+			continue
+		if str((entry as Dictionary).get("kind", "")) != "reply":
+			continue
+		var text := str((entry as Dictionary).get("text", "")).strip_edges()
+		if text != "":
+			logged.append(text)
+	var now := current.strip_edges()
+	var previous := ""
+	if not logged.is_empty() and str(logged[logged.size() - 1]) == now:
+		if logged.size() >= 2:
+			previous = str(logged[logged.size() - 2])
+	elif not logged.is_empty():
+		previous = str(logged[logged.size() - 1])
+	if previous == "":
+		previous = "её ещё не было"
+	if now == "":
+		now = "её ещё не было"
+	return {"current": now, "previous": previous}
+
+
+static func heard_blob(state: Dictionary, character_id: String, current: String) -> String:
+	var pair := reply_pair(state, character_id, current)
+	var parts: PackedStringArray = []
+	var previous := str(pair.get("previous", ""))
+	var now := str(pair.get("current", ""))
+	if previous != "" and previous != "её ещё не было":
+		parts.append(previous)
+	if now != "" and now != "её ещё не было":
+		parts.append(now)
+	var extra := current.strip_edges()
+	if extra != "" and extra != now and not parts.has(extra):
+		parts.append(extra)
+	return "\n".join(parts)
 
 
 static func _candidate(rules: RulesEngine, statement_id: String) -> Dictionary:
@@ -398,9 +393,13 @@ static func _schema() -> Dictionary:
 								"required": ["id", "coverage"],
 							},
 						},
-						"entry": {"type": "string"},
+						"quote": {"type": "string"},
+						"time_said": {"type": "string"},
+						"fuzzy": {"type": "boolean"},
+						"fuzzy_phrase": {"type": "string"},
+						"approx_center": {"type": "string"},
 					},
-					"required": ["id", "core", "parts"],
+					"required": ["id", "core", "parts", "quote", "time_said", "fuzzy", "fuzzy_phrase", "approx_center"],
 				},
 			},
 			"handover": {"type": "array", "items": {"type": "string"}},
@@ -488,258 +487,3 @@ static func _jaccard(left: Dictionary, right: Dictionary) -> float:
 	if total <= 0:
 		return 0.0
 	return float(shared) / float(total)
-
-
-static func _entry_ok(entry: String, reply: String, pieces: Array, speaker: String) -> bool:
-	if _junk(entry):
-		return false
-	if _leaks_case(entry, reply, pieces):
-		return false
-	var heard := reply
-	if speaker.strip_edges() != "":
-		heard = "%s\n%s" % [reply, speaker.strip_edges()]
-	return _from_reply(entry, heard)
-
-
-static func _junk(text: String) -> bool:
-	var tokens := _letter_words(_fold(text))
-	if tokens.is_empty():
-		return true
-	var counts := {}
-	var top := 0
-	for word in tokens:
-		var count := int(counts.get(word, 0)) + 1
-		counts[word] = count
-		if count > top:
-			top = count
-	if counts.size() == 1 and top >= 2:
-		return true
-	if top >= 3 and float(top) / float(tokens.size()) >= 0.6:
-		return true
-	return false
-
-
-static func _leaks_case(entry: String, reply: String, pieces: Array) -> bool:
-	var hay := _norm(entry)
-	var said := _norm(reply)
-	if hay == "":
-		return false
-	for piece in pieces:
-		var raw := str(piece)
-		var needle := _norm(raw)
-		if needle == "":
-			continue
-		if hay == needle and said != needle:
-			return true
-		var piece_stems := _stems(raw)
-		if piece_stems.size() >= 2 and _jaccard(_stems(entry), piece_stems) >= 0.75 and _jaccard(_stems(reply), piece_stems) < 0.75:
-			return true
-		var words: PackedStringArray = needle.split(" ", false)
-		for start in words.size():
-			var chunk := ""
-			for index in range(start, words.size()):
-				chunk = words[index] if chunk == "" else "%s %s" % [chunk, words[index]]
-				if chunk.length() < 12:
-					continue
-				if hay.contains(chunk) and not said.contains(chunk):
-					return true
-				if chunk.length() >= 48:
-					break
-	return false
-
-
-static func _from_reply(entry: String, reply: String) -> bool:
-	var hay := _norm(entry)
-	var said := _norm(reply)
-	if hay.length() >= 8 and said.contains(hay):
-		return true
-	var left := _stems(entry)
-	var right := _stems(reply)
-	if left.is_empty():
-		return _clocks_shared(entry, reply)
-	var shared := 0
-	for stem in left.keys():
-		if right.has(stem):
-			shared += 1
-	if float(shared) / float(left.size()) >= 0.5:
-		return true
-	if shared >= 2:
-		return true
-	return _clocks_shared(entry, reply) and shared >= 1
-
-
-static func _fallback_note(reply: String, speaker: String) -> String:
-	var sentence := _first_sentence(reply)
-	if sentence == "":
-		return ""
-	var name := speaker.strip_edges()
-	var lower := sentence.to_lower()
-	if name != "" and (lower.begins_with("я ") or lower.begins_with("я,")):
-		sentence = "%s %s" % [name, sentence.substr(2).strip_edges()]
-	elif name != "" and lower == "я":
-		sentence = name
-	if sentence.length() > 160:
-		var cut := sentence.substr(0, 160)
-		var space := cut.rfind(" ")
-		if space >= 40:
-			cut = cut.substr(0, space)
-		sentence = cut.strip_edges()
-	return sentence
-
-
-static func _first_sentence(reply: String) -> String:
-	var text := reply.strip_edges()
-	if text == "":
-		return ""
-	for index in text.length():
-		var ch := text.substr(index, 1)
-		var stop := ch == "!" or ch == "?" or ch == "…"
-		if ch == "." and (index + 1 >= text.length() or text.substr(index + 1, 1) == " "):
-			stop = true
-		if stop and index >= 8:
-			return text.substr(0, index).strip_edges()
-	return text
-
-
-static func _stems(text: String) -> Dictionary:
-	var found := {}
-	for word in _letter_words(_fold(text)):
-		if word.length() < 4:
-			continue
-		found[word.substr(0, mini(5, word.length()))] = true
-	return found
-
-
-static func _fold(text: String) -> String:
-	return text.to_lower().replace("ё", "е")
-
-
-static func _norm(text: String) -> String:
-	var lower := _fold(text)
-	var out := ""
-	var spaced := false
-	for index in lower.length():
-		var ch := lower.substr(index, 1)
-		var keep := _is_letter(ch) or (ch >= "0" and ch <= "9")
-		if keep:
-			out += ch
-			spaced = false
-		elif not spaced and out != "":
-			out += " "
-			spaced = true
-	return out.strip_edges()
-
-
-static func _clocks_shared(entry: String, reply: String) -> bool:
-	var clock := RegEx.new()
-	if clock.compile("(\\d{1,2})[:.](\\d{2})") != OK:
-		return false
-	var from := 0
-	while true:
-		var hit := clock.search(entry, from)
-		if hit == null:
-			return false
-		if reply.contains(hit.get_string()):
-			return true
-		from = hit.get_end()
-	return false
-
-
-static func _clock_allowed(mark: String, hour: int, reply: String) -> bool:
-	if reply.contains(mark):
-		return true
-	var wanted := hour % 24
-	for spelled in _spelled_hours(reply):
-		if int(spelled) == wanted:
-			return true
-	return false
-
-
-static func _spelled_hours(reply: String) -> Array:
-	var found: Array = []
-	var words := _letter_words(reply.to_lower())
-	for word in words:
-		if HOUR_WORDS.has(word):
-			for hour in HOUR_WORDS[word]:
-				found.append(int(hour))
-	return found
-
-
-static func _letter_words(text: String) -> Array:
-	var found: Array = []
-	var current := ""
-	for index in text.length() + 1:
-		var ch := "" if index == text.length() else text.substr(index, 1)
-		if ch != "" and ch.to_lower() != ch.to_upper():
-			current += ch
-		elif current != "":
-			found.append(current)
-			current = ""
-	return found
-
-
-static func _name_allowed(rules: RulesEngine, name: String, reply: String) -> bool:
-	if _has_word(reply, name) or reply.to_lower().contains(name.to_lower()):
-		return true
-	var needle := name.to_lower()
-	for group in rules.alias_groups():
-		if not (group is Array):
-			continue
-		var mine := false
-		for alias in group:
-			var word := str(alias).to_lower()
-			if word == needle or word.contains(needle):
-				mine = true
-				break
-		if not mine:
-			continue
-		for alias in group:
-			if _has_word(reply, str(alias)):
-				return true
-	return false
-
-
-static func _has_word(text: String, word: String) -> bool:
-	var needle := word.strip_edges().to_lower()
-	if needle == "":
-		return false
-	var lower := text.to_lower()
-	var from := 0
-	while true:
-		var at := lower.find(needle, from)
-		if at < 0:
-			return false
-		var before_ok := at == 0 or not _is_letter(lower.substr(at - 1, 1))
-		var after := at + needle.length()
-		var after_ok := after >= lower.length() or not _is_letter(lower.substr(after, 1))
-		if before_ok and after_ok:
-			return true
-		from = at + needle.length()
-	return false
-
-
-static func _is_letter(ch: String) -> bool:
-	return ch != "" and ch.to_lower() != ch.to_upper()
-
-
-static func _drop_word(text: String, word: String) -> String:
-	var pattern := RegEx.new()
-	var escaped := word.replace("\\", "\\\\")
-	if pattern.compile("(?i)%s" % escaped) != OK:
-		return text
-	return pattern.sub(text, "", true)
-
-
-static func _spaces(text: String) -> String:
-	var out := ""
-	var spaced := false
-	for index in text.length():
-		var ch := text.substr(index, 1)
-		if ch == " " or ch == "\n" or ch == "\t" or ch == "\r":
-			if not spaced and out != "":
-				out += " "
-			spaced = true
-		else:
-			spaced = false
-			out += ch
-	return out.strip_edges().trim_prefix(",").trim_prefix(".").strip_edges()

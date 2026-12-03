@@ -90,6 +90,36 @@ func test_time_part_stays_off_the_clock_until_spoken() -> void:
 	((state.get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary)["time_exact"] = true
 	var exact := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
 	assert_false(bool(exact.get("vague")))
+	state["notebook"] = {
+		"a_e_pratt_up": {
+			"core": "full", "parts": {"time": "full"}, "time_exact": true, "text": "Пратт шёл наверх, в 23:35",
+			"spoken": "exact", "spoken_at": 23 * 60 + 33,
+		},
+	}
+	var said := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
+	assert_eq(int(said.get("from")), 23 * 60 + 33)
+	assert_true(said.get("point"))
+	state["notebook"] = {
+		"a_e_pratt_up": {
+			"core": "full", "parts": {"time": "full"}, "time_exact": false, "text": "Пратт шёл наверх, время: „около полуночи“",
+			"spoken": "fuzzy", "spoken_at": 1440, "spoken_phrase": "около полуночи",
+		},
+	}
+	var band := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
+	assert_eq(int(band.get("from")), 1440 - 40)
+	assert_eq(int(band.get("to")), 1440 + 40)
+	assert_true(band.get("fuzzy"))
+	assert_false(band.get("point"))
+	var quiet_state := rules.fresh_state()
+	rules.append_log(quiet_state, "agnes", {"kind": "reply", "text": "Я ничего не скажу."})
+	var names := TimeBoard.row_ids(TimeBoard.build(rules, quiet_state))
+	assert_true(names.has("agnes"))
+	var bar := rules.fresh_state()
+	bar["heard_statements"] = ["m_p_bar"]
+	bar["notebook"] = {"m_p_bar": {"core": "full", "parts": {}, "time_exact": false, "text": "за стойкой", "spoken": "none"}}
+	var stayed := _card(_row(TimeBoard.build(rules, bar), "malone"), "place", "m_p_bar")
+	assert_eq(int(stayed.get("from")), 21 * 60)
+	assert_true(int(stayed.get("to")) > int(stayed.get("from")))
 
 
 func test_saved_order_keeps_later_rows_at_the_end() -> void:
@@ -117,45 +147,45 @@ func test_saved_order_keeps_later_rows_at_the_end() -> void:
 func test_screen_toggles_reorders_and_returns_to_the_question() -> void:
 	_begin()
 	_developer()
-	assert_true(Game.start_case(PATH))
+	assert_true(Game.start_case(PATH), "старт")
 	var screen := await _open()
 	var button := screen.find_child("TimeBoardButton", true, false) as Button
 	button.pressed.emit()
 	await _frames(2)
 	assert_eq(button.text, UiStrings.TO_INTERROGATION)
 	assert_false((screen.find_child("ChatColumn", true, false) as Control).visible)
-	assert_true((screen.find_child("TimeBoard", true, false) as Control).visible)
-	assert_true(screen.find_child("HideRefuted", true, false) != null)
-	assert_true(screen.find_child("FitButton", true, false) != null)
+	assert_true((screen.find_child("TimeBoard", true, false) as Control).visible, "доска")
+	assert_true(screen.find_child("HideRefuted", true, false) != null, "скрыть")
+	assert_true(screen.find_child("FitButton", true, false) != null, "вместить")
 	var view := screen.find_child("TimeBoard", true, false) as TimeBoardView
 	var before := view.pixels_per_minute()
 	view.zoom_in()
-	assert_true(view.pixels_per_minute() > before)
+	assert_true(view.pixels_per_minute() > before, "масштаб %s -> %s" % [before, view.pixels_per_minute()])
 	(screen.find_child("FitButton", true, false) as Button).pressed.emit()
 	assert_eq(view.pixels_per_minute(), before)
 	view.move_row_id("ev_program", -1)
 	await _frames(1)
-	assert_eq(Game.party_state().get("board_order"), ["ev_scene", "ev_program", "ev_autopsy"])
+	assert_eq(Game.party_state().get("board_order"), ["malone", "ev_scene", "ev_program", "ev_autopsy"])
 	var field := screen.find_child("QuestionField", true, false) as TextEdit
 	field.text = "не уходит"
 	screen._present_evidence("ev_scene")
 	await _frames(2)
 	assert_eq(button.text, UiStrings.TIME_BOARD)
-	assert_true((screen.find_child("ChatColumn", true, false) as Control).visible)
+	assert_true((screen.find_child("ChatColumn", true, false) as Control).visible, "чат")
 	assert_eq(field.text, "не уходит")
 	var feed := _blob(screen.find_child("Feed", true, false))
 	assert_false(feed.contains("не уходит"))
-	assert_true(feed.contains(UiStrings.NEED_KEY_SETTINGS))
+	assert_true(feed.contains(UiStrings.NEED_KEY_SETTINGS), feed)
 	screen._input(_key(KEY_3, true))
-	assert_true((screen.find_child("TimeBoard", true, false) as Control).visible)
-	assert_true(screen.consume_back())
+	assert_true((screen.find_child("TimeBoard", true, false) as Control).visible, "доска снова")
+	assert_true(screen.consume_back(), "назад")
 	assert_false((screen.find_child("TimeBoard", true, false) as Control).visible)
 	assert_eq(button.text, UiStrings.TIME_BOARD)
 	screen.free()
 	Game.clear_party()
 	var opened := Game.open_case(PATH)
-	assert_true(opened.get("ok"))
-	assert_eq(Game.party_state().get("board_order"), ["ev_scene", "ev_program", "ev_autopsy"])
+	assert_true(opened.get("ok"), str(opened.get("reason", "")))
+	assert_eq(Game.party_state().get("board_order"), ["malone", "ev_scene", "ev_program", "ev_autopsy"])
 	_end()
 
 

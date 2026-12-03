@@ -34,6 +34,7 @@ var _check_mock: MockLLMClient
 var _check_epoch := 0
 var _check_wait: Dictionary = {}
 var _check_client: GeminiClient
+var _check_verdicts: Array = []
 
 
 func _ready() -> void:
@@ -55,6 +56,7 @@ func clear_party() -> void:
 	_playing = false
 	_party = {}
 	_notebook_seen = []
+	_check_verdicts = []
 	_saved = ""
 	_rules = null
 	case_id = ""
@@ -808,6 +810,7 @@ func _land_check(job: Dictionary, payload: Dictionary) -> void:
 	if job.get("note") == true:
 		spoken = "%s\n%s" % [spoken, str(job.get("player", ""))]
 	var applied := StatementCheck.apply(_rules, _party, character_id, spoken, payload)
+	_remember_verdicts(applied.get("verdicts", []))
 	_party = applied.get("state", _party)
 	for statement_id in applied.get("added", []):
 		_badge_on(_party, "notebook", str(statement_id))
@@ -1019,10 +1022,45 @@ func record_manual_note(character_id: String, note: String, reply: String) -> St
 	return UiStrings.NOTE_CHECKING
 
 
+func check_verdict_text() -> String:
+	if _check_verdicts.is_empty():
+		return "Проверка ещё ничего не разобрала."
+	var lines: PackedStringArray = []
+	for row in _check_verdicts:
+		if not (row is Dictionary):
+			continue
+		var card := row as Dictionary
+		var quote := str(card.get("quote", "")).strip_edges()
+		if quote.length() > 80:
+			quote = quote.substr(0, 77) + "…"
+		var when := str(card.get("time_said", "")).strip_edges()
+		if when == "" and card.get("fuzzy") == true:
+			when = "%s (~%s)" % [str(card.get("fuzzy_phrase", "")), str(card.get("approx_center", ""))]
+		if when == "":
+			when = "—"
+		var outcome := "принято" if card.get("accepted") == true else "отклонено"
+		var reason := str(card.get("reason", "")).strip_edges()
+		if card.get("accepted") == true and reason == "время не совпало":
+			outcome = "принято, время не совпало"
+			reason = ""
+		var tail := ""
+		if reason != "":
+			tail = ": %s" % reason
+		lines.append("%s | цитата: «%s» | время: %s | %s%s" % [str(card.get("id", "")), quote, when, outcome, tail])
+	return "\n".join(lines)
+
+
+func _remember_verdicts(rows) -> void:
+	if rows is not Array:
+		return
+	_check_verdicts = (rows as Array).duplicate(true)
+
+
 func apply_statement_check(character_id: String, reply: String, payload: Dictionary) -> Dictionary:
 	if not _playing or _rules == null:
 		return {}
 	var applied := StatementCheck.apply(_rules, _party, character_id, reply, payload)
+	_remember_verdicts(applied.get("verdicts", []))
 	_party = applied.get("state", _party)
 	for statement_id in applied.get("added", []):
 		_badge_on(_party, "notebook", str(statement_id))

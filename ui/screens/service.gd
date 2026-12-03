@@ -8,6 +8,7 @@ var _requests: Label
 var _spend: Label
 var _fold: Label
 var _check_spend: Label
+var _verdicts: Label
 var _check: Label
 var _save: Label
 var _issues: CaseIssues
@@ -59,6 +60,9 @@ func _ready() -> void:
 	box.add_child(_fold)
 	_check_spend = UiWidgets.label("", "CheckSpendLabel")
 	box.add_child(_check_spend)
+	_verdicts = UiWidgets.label("", "CheckVerdict")
+	_verdicts.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_verdicts)
 	var copy := UiWidgets.button(UiStrings.COPY_REPORT, "CopyReportButton")
 	copy.pressed.connect(_copy)
 	box.add_child(copy)
@@ -221,6 +225,8 @@ func _refresh_spend() -> void:
 	var checked := SpendMeter.check_today()
 	if _check_spend != null:
 		_check_spend.text = UiStrings.SPEND_CHECK % [int(checked.get("requests", 0)), SpendMeter.format_usd(float(checked.get("usd", 0.0)))]
+	if _verdicts != null:
+		_verdicts.text = Game.check_verdict_text()
 
 
 func _copy() -> void:

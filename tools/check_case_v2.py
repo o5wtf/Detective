@@ -539,6 +539,11 @@ def _optional_text(ctx, obj, where):
 		ctx.add("bad_type", where, "Поле «подробности» другого типа")
 	if "notebook_important" in obj and not isinstance(obj["notebook_important"], bool):
 		ctx.add("bad_type", where, "Поле «важность для блокнота» другого типа")
+	if "note" in obj:
+		if not is_str(obj.get("note")):
+			ctx.add("bad_type", where, "Поле «заметка» другого типа")
+		elif obj.get("note").strip() == "":
+			ctx.add("note", where, "Заметка пустая")
 
 
 def _walk_layers(ctx, ch, layers, parent, parent_cov):
@@ -682,6 +687,11 @@ def _legend(ctx, layer, where):
 		ctx.add("empty", where, "Текст пустой")
 	if "details" in legend and not is_str(legend["details"]):
 		ctx.add("bad_type", where, "Поле «подробности» другого типа")
+	if "note" in legend:
+		if not is_str(legend.get("note")):
+			ctx.add("bad_type", where, "Поле «заметка» другого типа")
+		elif legend.get("note").strip() == "":
+			ctx.add("note", where, "Заметка пустая")
 	if "weak_spots" in legend and not is_str(legend["weak_spots"]):
 		ctx.add("bad_type", where, "Поле «слабые места» другого типа")
 	if "events_default" in layer and layer["events_default"] not in ("hide", "keep"):
@@ -974,8 +984,58 @@ def _attach_parts(ctx, source, statement_id, where):
 			continue
 		if part_type == "time" and value.strip():
 			ctx.tmin(value, where)
-		clean.append({"id": part_id, "type": part_type})
+		part_note = ""
+		if "note" in row:
+			if not is_str(row.get("note")):
+				ctx.add("bad_type", where, "Поле «вставка» другого типа")
+				continue
+			part_note = row.get("note").strip()
+			if part_note == "" and part_type != "time":
+				ctx.add("note", where, "Вставка части пустая")
+		packed = {"id": part_id, "type": part_type, "value": value.strip()}
+		if part_note:
+			packed["note"] = part_note
+		clean.append(packed)
+	_note_against_parts(ctx, source, clean, where)
 	ctx.statement_parts[statement_id] = clean
+
+
+def _note_fold(text):
+	return " ".join(str(text).lower().replace("ё", "е").split())
+
+
+def _note_has(hay, needle):
+	piece = _note_fold(needle)
+	if len(piece) < 2:
+		return False
+	return piece in _note_fold(hay)
+
+
+def _note_against_parts(ctx, source, parts, where):
+	note = source.get("note") if isinstance(source, dict) and is_str(source.get("note", "")) else ""
+	for part in parts:
+		if _note_has(note, part.get("value", "")):
+			ctx.add("note_part", where, "Заметка содержит значение части")
+			break
+	for part in parts:
+		if part.get("type") == "time" and str(part.get("note", "")).strip():
+			ctx.add("note_part", where, "У части «время» вставка не пишется: час подставится сам")
+			break
+	for part in parts:
+		if part.get("type") == "time":
+			continue
+		insert = str(part.get("note", "")).strip()
+		if not insert:
+			continue
+		if _note_has(note, insert):
+			ctx.add("note_part", where, "Заметка повторяет вставку")
+			return
+		for other in parts:
+			if other is part:
+				continue
+			if _note_has(insert, other.get("value", "")):
+				ctx.add("note_part", where, "Вставка повторяет значение другой части")
+				return
 
 
 def _lock_parts(ctx, card, statement, where):

@@ -7,15 +7,15 @@ signal order_changed(ids: Array)
 const GUTTER := 156.0
 const HANDLE := 48.0
 const HIT := 48.0
-const HEADER := 34.0
-const HEADER_LONG := 52.0
-const PLACE_H := 28.0
-const ACT_H := 24.0
-const EVENT_H := 34.0
-const MARK_H := 28.0
-const ROW_GAP := 6.0
-const LABEL_SIZE := 15
-const SCALE_SIZE := 14
+const HEADER := 48.0
+const HEADER_LONG := 64.0
+const PLACE_H := 36.0
+const ACT_H := 32.0
+const EVENT_H := 48.0
+const MARK_H := 44.0
+const ROW_GAP := 8.0
+const LABEL_SIZE := 17
+const SCALE_SIZE := 18
 
 var _layout: Dictionary = {}
 var _hide_refuted := false
@@ -88,6 +88,7 @@ func _ready() -> void:
 	_empty.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_empty.visible = false
 	_empty.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_empty.offset_top = HEADER
 	_canvas.add_child(_empty)
 	_build_untimed(column)
 	_build_sheet()
@@ -209,6 +210,7 @@ func paint(canvas: Control) -> void:
 	canvas.draw_rect(Rect2(Vector2.ZERO, box), NoirTheme.INK)
 	var header := _header_h()
 	var geom := _rows_geom()
+	_paint_grid(canvas, header, box)
 	for night in _layout.get("midnights", []):
 		if _layout.get("long") == true:
 			continue
@@ -301,6 +303,7 @@ func _build_untimed(column: VBoxContainer) -> void:
 	_untimed_button = UiWidgets.button(UiStrings.NO_TIME_STRIP, "UntimedToggle")
 	_untimed_button.focus_mode = Control.FOCUS_NONE
 	_untimed_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_untimed_button.custom_minimum_size = Vector2(0, HIT)
 	_untimed_button.pressed.connect(_toggle_untimed)
 	box.add_child(_untimed_button)
 	_untimed_list = VBoxContainer.new()
@@ -425,11 +428,16 @@ func _rebuild_untimed() -> void:
 		line.scroll_active = false
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.custom_minimum_size = Vector2(0, HIT)
 		line.add_theme_font_size_override("normal_font_size", LABEL_SIZE)
 		line.add_theme_color_override("default_color", NoirTheme.MUTED if card.get("refuted") == true else NoirTheme.PAPER)
+		var wash := StyleBoxFlat.new()
+		wash.bg_color = Color(0.23, 0.23, 0.25)
+		wash.set_content_margin_all(10)
+		line.add_theme_stylebox_override("normal", wash)
 		if font != null:
 			line.add_theme_font_override("normal_font", font)
-		var text := "%s: «%s»" % [str(card.get("character", "")), str(card.get("text", ""))]
+		var text := "%s\n%s: «%s»" % [UiStrings.NO_TIME_CARD, str(card.get("character", "")), str(card.get("text", ""))]
 		if card.get("refuted") == true:
 			line.text = "[s]%s[/s]" % _bb(text)
 		else:
@@ -787,11 +795,11 @@ func _paint_scale(canvas: Control, font: Font, width: float, header: float) -> v
 		var x := _x_of(minute)
 		if x < _gutter() - 4 or x > width + 4:
 			continue
-		canvas.draw_line(Vector2(x, header - 8), Vector2(x, header), NoirTheme.LINE, 1.0)
+		canvas.draw_line(Vector2(x, header - 18), Vector2(x, header), NoirTheme.LINE, 2.0)
 		var midnight: bool = _layout.get("long") != true and nights.has(minute)
 		var caption := UiStrings.MIDNIGHT if midnight else TimeBoard.clock(minute, false)
 		var color := NoirTheme.GOLD if midnight else NoirTheme.PAPER
-		canvas.draw_string(font, Vector2(x - 24, header - 12), caption, HORIZONTAL_ALIGNMENT_LEFT, 72, SCALE_SIZE, color)
+		canvas.draw_string(font, Vector2(x - 28, header - 20), caption, HORIZONTAL_ALIGNMENT_LEFT, 80, SCALE_SIZE, color)
 
 
 func _paint_gutter(canvas: Control, font: Font, row: Dictionary, y: float, height: float, index: int) -> void:
@@ -813,9 +821,15 @@ func _paint_row(canvas: Control, font: Font, row: Dictionary, y: float, height: 
 	if str(row.get("kind", "")) == "evidence":
 		_paint_lanes(canvas, font, _packed(tracks, "mark"), cursor, MARK_H, "mark", index)
 		return
-	cursor = _paint_lanes(canvas, font, _packed(tracks, "place"), cursor, PLACE_H, "place", index)
-	cursor = _paint_lanes(canvas, font, _packed(tracks, "activity"), cursor, ACT_H, "activity", index)
-	_paint_lanes(canvas, font, _packed(tracks, "event"), cursor, EVENT_H, "event", index)
+	var place := _packed(tracks, "place")
+	var activity := _packed(tracks, "activity")
+	var event := _packed(tracks, "event")
+	if place.is_empty() and activity.is_empty() and event.is_empty():
+		canvas.draw_string(font, Vector2(_gutter() + 12, y + height * 0.62), UiStrings.BOARD_ROW_EMPTY, HORIZONTAL_ALIGNMENT_LEFT, canvas.size.x - _gutter() - 20, LABEL_SIZE, NoirTheme.MUTED)
+		return
+	cursor = _paint_lanes(canvas, font, place, cursor, PLACE_H, "place", index)
+	cursor = _paint_lanes(canvas, font, activity, cursor, ACT_H, "activity", index)
+	_paint_lanes(canvas, font, event, cursor, EVENT_H, "event", index)
 
 
 func _paint_lanes(canvas: Control, font: Font, packed: Array, y: float, lane_h: float, kind: String, _row_index: int) -> float:
@@ -845,21 +859,26 @@ func _paint_bar(canvas: Control, font: Font, card: Dictionary, y: float, height:
 		color = NoirTheme.GOOD
 	if refuted:
 		color = NoirTheme.MUTED
+	var caption := str(card.get("label", ""))
+	var slot := _label_slot(card)
 	if kind == "mark" and card.get("point") != true:
 		canvas.draw_dashed_line(Vector2(rect.position.x, rect.position.y + height * 0.5), Vector2(rect.end.x, rect.position.y + height * 0.5), color, 2.0, 6.0)
+		_paint_side_label(canvas, font, caption, rect.position.x, rect.position.y + (4.0 if slot == 0 else height - 2.0), maxf(rect.size.x, 96.0), refuted)
 	elif card.get("point") == true and kind == "mark":
-		_diamond(canvas, rect.get_center(), 7.0, color)
+		var center := rect.get_center()
+		_diamond(canvas, center, 9.0, color)
+		var label_y := center.y - 6.0 if slot == 0 else center.y + 16.0
+		_paint_side_label(canvas, font, caption, center.x + 14.0, label_y, 160.0, refuted)
 	else:
 		canvas.draw_rect(rect, color)
 		if kind == "activity":
 			canvas.draw_rect(rect, NoirTheme.LINE, false, 1.0)
-	var logical := _logical_width(card)
-	var caption := str(card.get("label", ""))
-	if logical >= 36.0 and caption != "":
-		var shown := _ellipsis(font, caption, logical - 8.0, SCALE_SIZE)
-		if font == null or font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, SCALE_SIZE).x <= logical - 6.0:
-			var baseline := rect.position.y + height * 0.72
-			canvas.draw_string(font, Vector2(rect.position.x + 4, baseline), shown, HORIZONTAL_ALIGNMENT_LEFT, -1, SCALE_SIZE, NoirTheme.INK if not refuted and kind == "place" else NoirTheme.PAPER)
+		var logical := _logical_width(card)
+		if logical >= 48.0 and caption != "":
+			var shown := _ellipsis(font, caption, logical - 8.0, SCALE_SIZE)
+			if font == null or font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, SCALE_SIZE).x <= logical - 6.0:
+				var baseline := rect.position.y + (height * 0.42 if slot == 0 else height * 0.86)
+				canvas.draw_string(font, Vector2(rect.position.x + 4, baseline), shown, HORIZONTAL_ALIGNMENT_LEFT, logical - 8.0, SCALE_SIZE, NoirTheme.INK if not refuted and kind == "place" else NoirTheme.PAPER)
 	if refuted:
 		var mid := rect.position.y + height * 0.5
 		canvas.draw_line(Vector2(rect.position.x + 2, mid), Vector2(rect.end.x - 2, mid), NoirTheme.PAPER, 1.0)
@@ -868,32 +887,78 @@ func _paint_bar(canvas: Control, font: Font, card: Dictionary, y: float, height:
 
 
 func _paint_events(canvas: Control, font: Font, lane: Array, y: float, height: float) -> void:
+	var pins: Array = []
+	for card in lane:
+		if card is Dictionary and (card as Dictionary).get("fuzzy") == true:
+			_paint_fuzzy(canvas, font, card, y, height)
+		elif card is Dictionary:
+			pins.append(card)
+	if pins.is_empty():
+		return
 	var gap := TimeBoard.PIN_GAP_PX / maxf(_ppm(), 0.001)
-	var groups := TimeBoard.clusters(lane, gap)
+	var groups := TimeBoard.clusters(pins, gap)
 	for index in groups.size():
 		var group: Dictionary = groups[index]
 		var cards: Array = group.get("cards", [])
 		var x := _x_of(int(group.get("from", 0)))
 		if x < _gutter() - 8 or x > canvas.size.x + 8:
 			continue
-		var center := Vector2(x, y + height * 0.45)
+		var center := Vector2(x, y + height * 0.42)
 		if group.get("circle") == true:
-			canvas.draw_circle(center, 11, NoirTheme.GOLD)
+			canvas.draw_circle(center, 12, NoirTheme.GOLD)
 			var count := str(int(group.get("count", cards.size())))
-			canvas.draw_string(font, center + Vector2(-6, 5), count, HORIZONTAL_ALIGNMENT_LEFT, 20, SCALE_SIZE, NoirTheme.INK)
+			canvas.draw_string(font, center + Vector2(-6, 5), count, HORIZONTAL_ALIGNMENT_LEFT, 24, SCALE_SIZE, NoirTheme.INK)
 		else:
-			canvas.draw_circle(center, 5, NoirTheme.PAPER if (cards[0] as Dictionary).get("refuted") != true else NoirTheme.MUTED)
+			var head: Dictionary = cards[0]
+			canvas.draw_circle(center, 6, NoirTheme.PAPER if head.get("refuted") != true else NoirTheme.MUTED)
 			var next_x := canvas.size.x
 			if index + 1 < groups.size():
 				next_x = _x_of(int((groups[index + 1] as Dictionary).get("from", 0)))
-			var room := next_x - x - 14.0
-			var label := str((cards[0] as Dictionary).get("label", ""))
-			if room >= 36.0 and label != "" and font != null:
-				var shown := _ellipsis(font, label, room, SCALE_SIZE)
-				if font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, SCALE_SIZE).x <= room:
-					canvas.draw_string(font, Vector2(x + 10, center.y + 5), shown, HORIZONTAL_ALIGNMENT_LEFT, room, SCALE_SIZE, NoirTheme.PAPER if (cards[0] as Dictionary).get("refuted") != true else NoirTheme.MUTED)
-			if (cards[0] as Dictionary).get("refuted") == true:
-				canvas.draw_line(Vector2(x + 10, center.y), Vector2(minf(x + 10 + room, x + 80), center.y), NoirTheme.MUTED, 1.0)
+			var room := maxf(next_x - x - 16.0, 48.0)
+			var slot := _label_slot(head)
+			var baseline := center.y - 10.0 if slot == 0 else center.y + 18.0
+			_paint_side_label(canvas, font, str(head.get("label", "")), x + 12.0, baseline, room, head.get("refuted") == true)
+			if head.get("refuted") == true:
+				canvas.draw_line(Vector2(x + 12, center.y), Vector2(minf(x + 12 + room, x + 96), center.y), NoirTheme.MUTED, 1.0)
+
+
+func _paint_grid(canvas: Control, header: float, box: Vector2) -> void:
+	var scale := TimeBoard.ticks(_start(), _end(), _ppm(), 72.0)
+	for mark in scale.get("marks", []):
+		var x := _x_of(int(mark))
+		if x < _gutter() or x > box.x:
+			continue
+		canvas.draw_line(Vector2(x, header), Vector2(x, box.y), NoirTheme.LINE, 1.0)
+
+
+func _paint_fuzzy(canvas: Control, font: Font, card: Dictionary, y: float, height: float) -> void:
+	var rect := _bar_rect(card, y + 8.0, maxf(height - 16.0, 12.0))
+	if rect.size.x < 1.0:
+		return
+	var wash := NoirTheme.GOLD
+	wash.a = 0.28
+	canvas.draw_rect(rect, wash)
+	canvas.draw_rect(rect, NoirTheme.GOLD, false, 1.0)
+	var phrase := str(card.get("time_label", card.get("label", "")))
+	_paint_side_label(canvas, font, phrase, rect.position.x + 6.0, rect.position.y + rect.size.y * 0.72, maxf(rect.size.x - 8.0, 48.0), false)
+
+
+func _paint_side_label(canvas: Control, font: Font, caption: String, x: float, baseline: float, room: float, struck: bool) -> void:
+	if caption == "" or font == null or room < 24.0:
+		return
+	var shown := _ellipsis(font, caption, room, LABEL_SIZE)
+	var color := NoirTheme.MUTED if struck else NoirTheme.PAPER
+	canvas.draw_string(font, Vector2(x, baseline), shown, HORIZONTAL_ALIGNMENT_LEFT, room, LABEL_SIZE, color)
+
+
+func _label_slot(card: Dictionary) -> int:
+	if card.get("refuted") == true:
+		return 1
+	var id := str(card.get("id", ""))
+	var total := 0
+	for index in id.length():
+		total += id.unicode_at(index)
+	return total % 2
 
 
 func _diamond(canvas: Control, center: Vector2, radius: float, color: Color) -> void:
@@ -997,7 +1062,16 @@ func _collect_events(found: Array, seen: Dictionary, packed: Array, y: float, la
 	for lane in packed:
 		if not (lane is Array):
 			continue
-		for group in TimeBoard.clusters(lane, gap):
+		var pins: Array = []
+		for card in lane:
+			if card is Dictionary and (card as Dictionary).get("fuzzy") == true:
+				var band := _inflate(_bar_rect(card, cursor, lane_h - 4))
+				if band.size.x > 1.0 and band.has_point(pos) and not seen.has(str((card as Dictionary).get("id", ""))):
+					seen[str((card as Dictionary).get("id", ""))] = true
+					found.append(card)
+			elif card is Dictionary:
+				pins.append(card)
+		for group in TimeBoard.clusters(pins, gap):
 			if not (group is Dictionary):
 				continue
 			var x := _x_of(int((group as Dictionary).get("from", 0)))

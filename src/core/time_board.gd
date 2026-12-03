@@ -19,6 +19,7 @@ static func build(rules: RulesEngine, state: Dictionary) -> Dictionary:
 	var opened: Array = state.get("opened_evidence", []) if state.get("opened_evidence") is Array else []
 	var by_character := {}
 	var born_character := {}
+	var spoken := _spoken_characters(state)
 	var untimed: Array = []
 	for index in heard.size():
 		var statement_id := str(heard[index])
@@ -45,13 +46,13 @@ static func build(rules: RulesEngine, state: Dictionary) -> Dictionary:
 	var case_index := 0
 	for character_id in rules.board_character_ids():
 		var id := str(character_id)
-		if by_character.has(id):
-			var buckets: Dictionary = by_character[id]
+		if by_character.has(id) or spoken.has(id):
+			var buckets: Dictionary = by_character.get(id, {"place": [], "activity": [], "event": []})
 			rows.append({
 				"id": id,
 				"kind": "character",
 				"label": rules.board_short_name(id),
-				"born": int(born_character.get(id, 0)),
+				"born": int(born_character.get(id, heard.size() + case_index)),
 				"case_index": case_index,
 				"tracks": {
 					"place": lanes(buckets.get("place", [])),
@@ -139,6 +140,19 @@ static func apply_order(rows: Array, board_order: Array) -> Array:
 	rest.sort_custom(func(a, b): return _appeared_before(a, b))
 	saved.append_array(rest)
 	return saved
+
+
+static func _spoken_characters(state: Dictionary) -> Dictionary:
+	var found := {}
+	var characters: Dictionary = state.get("characters", {}) if state.get("characters") is Dictionary else {}
+	for character_id in characters.keys():
+		var card: Dictionary = characters[character_id] if characters[character_id] is Dictionary else {}
+		var log: Array = card.get("log", []) if card.get("log") is Array else []
+		for entry in log:
+			if entry is Dictionary and str((entry as Dictionary).get("kind", "")) == "reply" and str((entry as Dictionary).get("text", "")).strip_edges() != "":
+				found[str(character_id)] = true
+				break
+	return found
 
 
 static func row_ids(layout: Dictionary) -> Array:

@@ -92,7 +92,7 @@ func test_rate_wait_grows_and_honors_retry_after() -> void:
 	assert_true(places.has("Кленовой улице"))
 	var rules := RulesEngine.load_path(CASE_PATH)
 	var gaps := ProbeReport.notebook_gaps(rules, "Мэлоун видел это в 23:35", "Пратт шёл в 23:35")
-	assert_false(gaps.is_empty())
+	assert_true(gaps.is_empty())
 
 
 func _pack() -> Dictionary:
