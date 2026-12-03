@@ -1642,6 +1642,8 @@ func _detail_lines(statement_id: String, entry: Dictionary) -> Array:
 	return lines
 
 
+## На карточке: точный час и промежуток цифрами «ЧЧ:ММ», слова — только если цифр нет.
+## Неточный час остаётся словами. Несколько часов — в одну строку через «; ».
 func _format_times(times: Array) -> String:
 	var bits: PackedStringArray = []
 	for item in times:
@@ -1651,10 +1653,15 @@ func _format_times(times: Array) -> String:
 		var phrase := str(body.get("phrase", "")).strip_edges()
 		var kind := str(body.get("kind", ""))
 		if kind == "exact":
-			var clock := str(body.get("clock", ""))
-			bits.append(phrase if phrase != "" else clock)
+			var clock := str(body.get("clock", "")).strip_edges()
+			bits.append(clock if clock != "" else phrase)
 		elif kind == "interval":
-			bits.append(phrase if phrase != "" else "%s–%s" % [str(body.get("from", "")), str(body.get("to", ""))])
+			var start := str(body.get("from", "")).strip_edges()
+			var finish := str(body.get("to", "")).strip_edges()
+			if start != "" and finish != "":
+				bits.append("%s–%s" % [start, finish])
+			elif phrase != "":
+				bits.append(phrase)
 		elif phrase != "":
 			bits.append(phrase)
 	return "; ".join(bits)
@@ -2671,8 +2678,7 @@ func _mark_from_time(body: Dictionary) -> Dictionary:
 			var swap := start
 			start = finish
 			finish = swap
-		var phrase := str(body.get("phrase", "")).strip_edges()
-		return {"from": start, "to": finish, "point": start == finish, "vague": false, "fuzzy": false, "time_label": phrase if phrase != "" else board_span_label(start, finish, start == finish)}
+		return {"from": start, "to": finish, "point": start == finish, "vague": false, "fuzzy": false, "time_label": board_span_label(start, finish, start == finish)}
 	return {}
 
 
