@@ -337,6 +337,62 @@ func test_a_note_may_be_absent_and_must_not_repeat_a_part() -> void:
 	assert_true(JSON.stringify(timed.get("errors")).contains("час подставится сам"))
 
 
+func test_case_time_is_a_ready_phrase() -> void:
+	assert_eq(SpokenTime.phrase_for(1480), "сорок минут первого")
+	assert_eq(SpokenTime.phrase_for(21 * 60 + 40), "девять сорок вечера")
+	assert_eq(SpokenTime.phrase_for(1 * 60 + 10), "час десять ночи")
+	assert_eq(SpokenTime.phrase_for(3 * 60 + 5), "три ноль пять ночи")
+	assert_eq(SpokenTime.span_phrase(21 * 60, 23 * 60 + 20), "с девяти вечера до одиннадцати двадцати вечера")
+	assert_eq(SpokenTime.read_spoken("полвторого").get("clock"), "01:30")
+	assert_eq(SpokenTime.read_spoken("без десяти час ночи").get("clock"), "00:50")
+	assert_eq(SpokenTime.read_spoken("без двадцати три").get("clock"), "02:40")
+	assert_eq(SpokenTime.read_spoken("четверть второго").get("clock"), "01:15")
+	assert_eq(SpokenTime.read_spoken("половина второго").get("clock"), "01:30")
+	assert_eq(SpokenTime.read_spoken("сорок минут первого").get("clock"), "00:40")
+	assert_eq(SpokenTime.read_spoken("час десять ночи").get("clock"), "01:10")
+	assert_eq(SpokenTime.read_spoken("три ноль пять").get("clock"), "03:05")
+	assert_eq(SpokenTime.read_spoken("три сорок").get("clock"), "03:40")
+	assert_eq(SpokenTime.read_spoken("три часа сорок минут").get("clock"), "03:40")
+	assert_eq(SpokenTime.read_spoken("ровно в три").get("clock"), "03:00")
+	assert_eq(SpokenTime.read_spoken("двенадцать сорок ночи").get("clock"), "00:40")
+	assert_eq(SpokenTime.read_spoken("тридцать пять минут двенадцатого").get("clock"), "23:35")
+	assert_eq(SpokenTime.read_spoken("около трёх").get("kind"), "vague")
+	assert_eq(SpokenTime.read_spoken("около трёх").get("center"), "03:00")
+	assert_eq(SpokenTime.read_spoken("ближе к полуночи").get("center"), "00:00")
+	assert_eq(SpokenTime.read_spoken("с девяти до 23:30").get("from"), "21:00")
+	assert_eq(SpokenTime.read_spoken("с девяти до 23:30").get("to"), "23:30")
+	assert_eq(SpokenTime.read_spoken("с девяти вечера до часу ночи").get("from"), "21:00")
+	assert_eq(SpokenTime.read_spoken("с девяти вечера до часу ночи").get("to"), "01:00")
+	var rules := RulesEngine.load_path(PATH)
+	var prompt := ActorPrompt.build(_case(), rules, rules.fresh_state(), "malone", "Который был час?", [], [])
+	var system := str(prompt.get("system", ""))
+	assert_true(system.contains("говори:"))
+	assert_true(system.contains("Не говори «без десяти»"))
+	assert_true(system.contains("сорок минут первого"))
+
+
+func test_forbidden_time_still_counts() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var reply := "Пратт шёл наверх ровно в полвторого."
+	var applied := StatementCheck.apply(rules, state, "agnes", reply, {
+		"statements": [{
+			"id": "a_e_pratt_up",
+			"core": "full",
+			"quote": "ровно в полвторого",
+			"time_said": "",
+		}],
+	})
+	assert_true((applied.get("added") as Array).has("a_e_pratt_up"))
+	var verdicts: Array = applied.get("verdicts", [])
+	var verdict: Dictionary = verdicts[0]
+	assert_eq(str(verdict.get("time_said", "")), "01:30")
+	var book: Dictionary = (applied.get("state") as Dictionary).get("notebook")
+	var entry: Dictionary = book.get("a_e_pratt_up", {})
+	assert_eq(str(entry.get("spoken", "")), "none")
+	assert_false(str(entry.get("text", "")).contains("в 23:35"))
+
+
 func test_editor_writes_a_reveal_note() -> void:
 	var data := _case()
 	assert_eq(PartEditor.set_reveal_note(data, "нет", "правда"), "нет такого слоя")

@@ -151,9 +151,9 @@ static func _picture_line(rules: RulesEngine, item: Dictionary, label: String) -
 	var bits: PackedStringArray = []
 	if label != "":
 		bits.append(label)
-	var clock := rules.format_span(item.get("from_min"), item.get("to_min"))
-	if clock != "":
-		bits.append(clock)
+	var spoken := _spoken_clock(rules, item)
+	if spoken != "":
+		bits.append(spoken)
 	if hiding:
 		bits.append(PromptCopy.text("hide"))
 	elif legend:
@@ -219,12 +219,27 @@ static func character_name(case_data: Dictionary, character_id: String) -> Strin
 	return name if name != "" else character_id
 
 
+static func _spoken_clock(rules: RulesEngine, item: Dictionary) -> String:
+	var start = item.get("from_min")
+	if start == null:
+		return ""
+	var finish = item.get("to_min", start)
+	var phrase := rules.spoken_hint(start, finish)
+	if phrase == "":
+		return ""
+	var same := finish == null or int(start) == int(finish)
+	var digits := rules.format_minute(start) if same else rules.format_span(start, finish)
+	if digits == "":
+		return phrase
+	return "%s, говори: %s" % [digits, phrase]
+
+
 static func _short_fact(rules: RulesEngine, item: Dictionary) -> String:
 	var legend := str(item.get("role", "")) == "legend"
 	var bits: PackedStringArray = []
-	var clock := rules.format_span(item.get("from_min"), item.get("to_min"))
-	if clock != "":
-		bits.append(clock)
+	var spoken := _spoken_clock(rules, item)
+	if spoken != "":
+		bits.append(spoken)
 	if legend:
 		bits.append(str(item.get("text", "")))
 	else:

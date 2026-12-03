@@ -90,13 +90,9 @@ static func apply(rules: RulesEngine, state: Dictionary, character_id: String, r
 			verdicts.append(verdict)
 			rejected.append({"id": id, "reason": "нет в картине"})
 			continue
-		var heard := {
-			"quote": quote,
-			"time_said": time_said,
-			"fuzzy": row.get("fuzzy") == true,
-			"fuzzy_phrase": str(row.get("fuzzy_phrase", "")),
-			"approx_center": str(row.get("approx_center", "")),
-		}
+		var heard := _heard(quote, time_said, row)
+		verdict["time_said"] = str(heard.get("time_said", ""))
+		verdict["fuzzy"] = heard.get("fuzzy") == true
 		var coverages := {}
 		for part in _rows(row.get("parts")):
 			coverages[str(part.get("id", "")).strip_edges()] = _coverage(part.get("coverage", part.get("spoken", "")))
@@ -408,6 +404,36 @@ static func _schema() -> Dictionary:
 		},
 		"required": ["statements", "handover", "consent", "confessed"],
 	}
+
+
+static func _heard(quote: String, time_said: String, row: Dictionary) -> Dictionary:
+	var heard := {
+		"quote": quote,
+		"time_said": time_said,
+		"fuzzy": row.get("fuzzy") == true,
+		"fuzzy_phrase": str(row.get("fuzzy_phrase", "")).strip_edges(),
+		"approx_center": str(row.get("approx_center", "")).strip_edges(),
+	}
+	var parsed := SpokenTime.read_spoken(quote)
+	var kind := str(parsed.get("kind", "none"))
+	if kind == "exact":
+		heard["time_said"] = str(parsed.get("clock", ""))
+		heard["fuzzy"] = false
+		heard["fuzzy_phrase"] = ""
+		heard["approx_center"] = ""
+	elif kind == "vague":
+		heard["time_said"] = ""
+		heard["fuzzy"] = true
+		heard["fuzzy_phrase"] = str(parsed.get("phrase", ""))
+		heard["approx_center"] = str(parsed.get("center", ""))
+	elif kind == "interval":
+		heard["time_said"] = ""
+		heard["fuzzy"] = false
+		heard["interval"] = true
+		heard["time_from"] = str(parsed.get("from", ""))
+		heard["time_to"] = str(parsed.get("to", ""))
+		heard["fuzzy_phrase"] = str(parsed.get("phrase", ""))
+	return heard
 
 
 static func _coverage(value) -> String:

@@ -2160,6 +2160,14 @@ func format_minute(minute) -> String:
 	return _clock(int(minute))
 
 
+func spoken_hint(start, finish) -> String:
+	if start == null:
+		return ""
+	if finish == null or int(start) == int(finish):
+		return SpokenTime.phrase_for(int(start))
+	return SpokenTime.span_phrase(int(start), int(finish))
+
+
 func format_span(start, finish) -> String:
 	if start == null:
 		return ""
