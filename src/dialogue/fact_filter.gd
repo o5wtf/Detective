@@ -60,8 +60,18 @@ static func _time_phrases(lower: String) -> PackedStringArray:
 
 
 static func _take(found: PackedStringArray, text: String, phrase: String) -> void:
-	if text.contains(phrase):
-		found.append(phrase)
+	var from := 0
+	while true:
+		var at := text.find(phrase, from)
+		if at < 0:
+			return
+		var before_ok := at == 0 or not _letter(text.substr(at - 1, 1))
+		var after := at + phrase.length()
+		var after_ok := after >= text.length() or not _letter(text.substr(after, 1))
+		if before_ok and after_ok:
+			found.append(phrase)
+			return
+		from = at + 1
 
 
 static func _words(text: String) -> Dictionary:

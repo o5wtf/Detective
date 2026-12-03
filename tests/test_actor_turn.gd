@@ -82,6 +82,10 @@ func test_reply_checks_and_fact_words() -> void:
 	assert_true(FactFilter.scan("Я видел Зорбана у причала.", "", seen).has("Зорбана"))
 	assert_true(FactFilter.scan("Я ушёл в 04:44 и всё.", "", seen).has("04:44"))
 	assert_eq(FactFilter.scan("Зорбан пришёл утром.", "", seen).size(), 0)
+	assert_eq(FactFilter.scan("Он пришёл в тридцать пять минут.", "", seen).size(), 0)
+	assert_eq(FactFilter.scan("Он пришёл в тринадцать.", "", seen).size(), 0)
+	assert_true(FactFilter.scan("Он ушёл в два часа ночи.", "", seen).has("в два"))
+	assert_true(FactFilter.scan("Это было в три часа.", "", seen).has("в три"))
 
 
 func test_failure_returns_the_line_and_blocked_has_no_retry() -> void:
