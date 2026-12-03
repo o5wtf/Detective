@@ -112,7 +112,7 @@ static func phrase_for(absolute: int) -> String:
 	var hour := int(clock / 60)
 	var minute := clock % 60
 	if hour == 0 and minute > 0:
-		return "%s минут первого" % _minute_nom(minute)
+		return hour_minutes_phrase(minute, "первого")
 	if minute == 0:
 		if hour == 0:
 			return "двенадцать ночи"
@@ -122,6 +122,11 @@ static func phrase_for(absolute: int) -> String:
 	if minute < 10:
 		return "%s ноль %s %s" % [_hour_nom(hour), _minute_nom(minute), _part_of(hour)]
 	return "%s %s %s" % [_hour_nom(hour), _minute_nom(minute), _part_of(hour)]
+
+
+## «сорок одну минуту первого», «пять минут второго». 11–14 всегда «минут».
+static func hour_minutes_phrase(minute: int, ordinal: String) -> String:
+	return "%s %s" % [_minute_with_noun(minute), ordinal]
 
 
 static func span_phrase(start: int, finish: int) -> String:
@@ -212,6 +217,48 @@ static func _hour_gen(hour: int) -> String:
 
 static func _minute_nom(minute: int) -> String:
 	return _number_words(minute, false)
+
+
+static func _minute_with_noun(minute: int) -> String:
+	var n := posmod(minute, 60)
+	return "%s %s" % [_minute_cardinal(n), _minute_noun(n)]
+
+
+static func _minute_noun(n: int) -> String:
+	var tail := n % 10
+	if n >= 11 and n <= 14:
+		return "минут"
+	if tail == 1:
+		return "минуту"
+	if tail >= 2 and tail <= 4:
+		return "минуты"
+	return "минут"
+
+
+static func _minute_cardinal(value: int) -> String:
+	var n := posmod(value, 60)
+	if n < 10:
+		return _minute_unit(n)
+	if n < 20:
+		return _teen(n, false)
+	var ten := int(n / 10) * 10
+	var rest := n % 10
+	var head := _ten(ten, false)
+	if rest == 0:
+		return head
+	return "%s %s" % [head, _minute_unit(rest)]
+
+
+static func _minute_unit(n: int) -> String:
+	if n == 1:
+		return "одну"
+	if n == 2:
+		return "две"
+	return _unit(n, false)
+
+
+static func _is_minute_noun(word: String) -> bool:
+	return word == "минут" or word == "минуту" or word == "минуты" or word == "минута"
 
 
 static func _minute_gen(minute: int) -> String:
@@ -417,7 +464,7 @@ static func _without_minutes(words: PackedStringArray, index: int) -> Dictionary
 			return {"ok": false}
 		minute = amount
 		cursor += 1
-		if cursor < words.size() and str(words[cursor]) == "минут":
+		if cursor < words.size() and _is_minute_noun(str(words[cursor])):
 			cursor += 1
 	if cursor >= words.size():
 		return {"ok": false}
@@ -450,7 +497,7 @@ static func _minutes_of_hour(words: PackedStringArray, index: int) -> Dictionary
 	if int(minute.get("value", -1)) < 0:
 		return {"ok": false}
 	var cursor := int(minute.get("next", index))
-	if cursor >= words.size() or str(words[cursor]) != "минут":
+	if cursor >= words.size() or not _is_minute_noun(str(words[cursor])):
 		return {"ok": false}
 	cursor += 1
 	if cursor >= words.size():
@@ -497,12 +544,12 @@ static func _cardinal_clock(words: PackedStringArray, index: int) -> Dictionary:
 			cursor += 2
 	elif cursor < words.size():
 		var compound := _compound_minute(words, cursor)
-		if int(compound.get("value", -1)) >= 0 and str(words[cursor]) != "минут":
+		if int(compound.get("value", -1)) >= 0 and not _is_minute_noun(str(words[cursor])):
 			var next_word := "" if int(compound.get("next", cursor)) >= words.size() else str(words[int(compound.get("next", cursor))])
 			if next_word != "первого" and _ordinal_hour(str(words[cursor])) < 0:
 				minute = int(compound.get("value", 0))
 				cursor = int(compound.get("next", cursor))
-				if cursor < words.size() and str(words[cursor]) == "минут":
+				if cursor < words.size() and _is_minute_noun(str(words[cursor])):
 					cursor += 1
 	return _finish_part(words, cursor, hour, minute, false)
 
@@ -596,7 +643,7 @@ static func _ordinal_hour(word: String) -> int:
 static func _minute_value(word: String) -> int:
 	var values := {
 		"ноль": 0, "ноля": 0,
-		"один": 1, "одна": 1, "одной": 1, "одного": 1,
+		"один": 1, "одна": 1, "одну": 1, "одной": 1, "одного": 1,
 		"два": 2, "две": 2, "двух": 2,
 		"три": 3, "трех": 3,
 		"четыре": 4, "четырех": 4,

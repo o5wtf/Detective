@@ -68,11 +68,24 @@ func test_reply_checks_and_fact_words() -> void:
 	assert_true(ReplyCheck.service_marks("Это ТВОЯ ВЕРСИЯ, понял?"))
 	assert_true(ReplyCheck.service_marks("Смотри s1 и всё"))
 	assert_false(ReplyCheck.service_marks("Я был в баре и наливал."))
+	assert_eq(ReplyCheck.without_service_labels("Я стоял где был: за стойкой."), "Я стоял за стойкой.")
+	assert_eq(ReplyCheck.without_service_labels("Где был: за стойкой весь вечер."), "за стойкой весь вечер.")
+	assert_eq(ReplyCheck.without_service_labels("говори: сорок минут первого, где был: в баре"), "сорок минут первого, в баре")
+	assert_eq(ReplyCheck.without_service_labels("время словами: «с девяти вечера»"), "«с девяти вечера»")
+	assert_eq(ReplyCheck.without_service_labels("суть: наливал пиво"), "наливал пиво")
+	assert_eq(ReplyCheck.without_service_labels("что делал: наливал и всё"), "наливал и всё")
+	assert_eq(ReplyCheck.without_service_labels("событие: дверь выбил плечом"), "дверь выбил плечом")
+	assert_eq(ReplyCheck.without_service_labels("Я где был в баре и наливал."), "Я где был в баре и наливал.")
+	assert_eq(ReplyCheck.without_service_labels("Не говори «без десяти»."), "Не говори «без десяти».")
 	var seen := "Ковальски Порт-Мерси Вивиан 21:00"
 	assert_eq(FactFilter.scan("Хозяин был жмот, а Ковальски это помнит.", "", seen).size(), 0)
 	assert_true(FactFilter.scan("Я видел Зорбана у причала.", "", seen).has("Зорбана"))
 	assert_true(FactFilter.scan("Я ушёл в 04:44 и всё.", "", seen).has("04:44"))
 	assert_eq(FactFilter.scan("Зорбан пришёл утром.", "", seen).size(), 0)
+	assert_eq(FactFilter.scan("Он пришёл в тридцать пять минут.", "", seen).size(), 0)
+	assert_eq(FactFilter.scan("Он пришёл в тринадцать.", "", seen).size(), 0)
+	assert_true(FactFilter.scan("Он ушёл в два часа ночи.", "", seen).has("в два"))
+	assert_true(FactFilter.scan("Это было в три часа.", "", seen).has("в три"))
 
 
 func test_failure_returns_the_line_and_blocked_has_no_retry() -> void:
@@ -154,6 +167,7 @@ func test_session_retries_ceiling_and_fact_check() -> void:
 	assert_true(result.get("ok"))
 	assert_eq(client.calls.size(), 3)
 	assert_true(str(result.get("reply", "")).contains("Бармен"))
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 0,0 с (запросов: 3)")
 	client.free()
 	var hungry := HungrySession.new()
 	hungry.instant = true
@@ -184,6 +198,7 @@ func test_session_retries_ceiling_and_fact_check() -> void:
 	assert_eq(facts.calls.size(), 3)
 	assert_true(str(filtered.get("reply", "")).contains("Не помню"))
 	assert_true(filtered.get("fact_check"))
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 0,0 с (запросов: 3, проверка фактов)")
 	assert_false(str(facts.calls[1].get("user", "")).contains("СЕКРЕТНАЯВЫЖИМКА"))
 	assert_true(str(facts.calls[0].get("system", "")).contains("СЕКРЕТНАЯВЫЖИМКА"))
 	assert_true(str(facts.calls[2].get("system", "")).contains("Не называй"))
@@ -232,6 +247,26 @@ func test_turn_log_has_no_key_and_no_text() -> void:
 	assert_false(text.contains("Где ты был?"))
 	assert_true(text.contains("gemini-3.5-flash-lite"))
 	assert_eq(TurnLog.last_ready_line(), "реплика готова через 1,2 с")
+	TurnLog.write({
+		"t": 2,
+		"model": "gemini-3.5-flash-lite",
+		"role": "actor",
+		"error": "",
+		"requests": 3,
+		"fact_check": false,
+		"reply_ready_s": 11.9,
+	})
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 11,9 с (запросов: 3)")
+	TurnLog.write({
+		"t": 3,
+		"model": "gemini-3.5-flash-lite",
+		"role": "actor",
+		"error": "",
+		"requests": 3,
+		"fact_check": true,
+		"reply_ready_s": 11.9,
+	})
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 11,9 с (запросов: 3, проверка фактов)")
 	_end()
 
 

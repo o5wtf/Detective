@@ -43,12 +43,18 @@ static func last_ready_line() -> String:
 			continue
 		var parsed: Variant = JSON.parse_string(line)
 		if parsed is Dictionary and (parsed as Dictionary).has("reply_ready_s") and str((parsed as Dictionary).get("error", "")) == "":
-			return ready_line(float((parsed as Dictionary).get("reply_ready_s")))
+			var row := parsed as Dictionary
+			return ready_line(float(row.get("reply_ready_s")), int(row.get("requests", 1)), row.get("fact_check", false) == true)
 	return ""
 
 
-static func ready_line(seconds: float) -> String:
-	return "реплика готова через %s с" % str("%.1f" % seconds).replace(".", ",")
+static func ready_line(seconds: float, requests: int = 1, fact_check: bool = false) -> String:
+	var base := "реплика готова через %s с" % str("%.1f" % seconds).replace(".", ",")
+	if requests <= 1:
+		return base
+	if fact_check:
+		return "%s (запросов: %d, проверка фактов)" % [base, requests]
+	return "%s (запросов: %d)" % [base, requests]
 
 
 static func _rotate() -> void:

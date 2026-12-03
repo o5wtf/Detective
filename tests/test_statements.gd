@@ -348,6 +348,39 @@ func test_a_note_may_be_absent_and_must_not_repeat_a_part() -> void:
 	assert_true(JSON.stringify(timed.get("errors")).contains("час подставится сам"))
 
 
+const MINUTE_WORDS: PackedStringArray = [
+	"одну минуту", "две минуты", "три минуты", "четыре минуты", "пять минут",
+	"шесть минут", "семь минут", "восемь минут", "девять минут", "десять минут",
+	"одиннадцать минут", "двенадцать минут", "тринадцать минут", "четырнадцать минут", "пятнадцать минут",
+	"шестнадцать минут", "семнадцать минут", "восемнадцать минут", "девятнадцать минут", "двадцать минут",
+	"двадцать одну минуту", "двадцать две минуты", "двадцать три минуты", "двадцать четыре минуты", "двадцать пять минут",
+	"двадцать шесть минут", "двадцать семь минут", "двадцать восемь минут", "двадцать девять минут", "тридцать минут",
+	"тридцать одну минуту", "тридцать две минуты", "тридцать три минуты", "тридцать четыре минуты", "тридцать пять минут",
+	"тридцать шесть минут", "тридцать семь минут", "тридцать восемь минут", "тридцать девять минут", "сорок минут",
+	"сорок одну минуту", "сорок две минуты", "сорок три минуты", "сорок четыре минуты", "сорок пять минут",
+	"сорок шесть минут", "сорок семь минут", "сорок восемь минут", "сорок девять минут", "пятьдесят минут",
+	"пятьдесят одну минуту", "пятьдесят две минуты", "пятьдесят три минуты", "пятьдесят четыре минуты", "пятьдесят пять минут",
+	"пятьдесят шесть минут", "пятьдесят семь минут", "пятьдесят восемь минут", "пятьдесят девять минут",
+]
+
+
+func test_minute_words_agree_for_each_minute_of_the_hour() -> void:
+	assert_eq(MINUTE_WORDS.size(), 59)
+	for minute in range(1, 60):
+		var words := str(MINUTE_WORDS[minute - 1])
+		assert_eq(SpokenTime.hour_minutes_phrase(minute, "первого"), "%s первого" % words, "первого %d" % minute)
+		assert_eq(SpokenTime.hour_minutes_phrase(minute, "второго"), "%s второго" % words, "второго %d" % minute)
+		assert_eq(SpokenTime.phrase_for(minute), "%s первого" % words)
+	assert_eq(SpokenTime.read_spoken("сорок одну минуту первого").get("clock"), "00:41")
+	assert_eq(SpokenTime.read_spoken("сорок две минуты второго").get("clock"), "01:42")
+	assert_eq(SpokenTime.read_spoken("двадцать одну минуту первого").get("clock"), "00:21")
+	assert_eq(SpokenTime.read_spoken("одиннадцать минут первого").get("clock"), "00:11")
+	assert_eq(SpokenTime.read_spoken("пять минут второго").get("clock"), "01:05")
+	assert_eq(SpokenTime.read_spoken("одну минуту первого").get("clock"), "00:01")
+	assert_eq(SpokenTime.read_spoken("три часа сорок одну минуту").get("clock"), "03:41")
+	assert_eq(SpokenTime.read_spoken("три часа сорок минут").get("clock"), "03:40")
+
+
 func test_case_time_is_a_ready_phrase() -> void:
 	assert_eq(SpokenTime.phrase_for(1480), "сорок минут первого")
 	assert_eq(SpokenTime.phrase_for(21 * 60 + 40), "девять сорок вечера")
@@ -377,9 +410,16 @@ func test_case_time_is_a_ready_phrase() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var prompt := ActorPrompt.build(_case(), rules, rules.fresh_state(), "malone", "Который был час?", [], [])
 	var system := str(prompt.get("system", ""))
-	assert_true(system.contains("говори:"))
+	assert_true(system.contains("время словами:"))
+	assert_true(system.contains("«сорок минут первого»"))
 	assert_true(system.contains("Не говори «без десяти»"))
-	assert_true(system.contains("сорок минут первого"))
+	assert_true(system.contains("никогда не произноси в реплике"))
+	assert_false(_fused_hint(system, "говори:", "где был:"))
+	assert_false(_fused_hint(system, "говори:", "что делал:"))
+	assert_false(_fused_hint(system, "говори:", "событие:"))
+	assert_false(_fused_hint(system, "время словами:", "где был:"))
+	assert_false(_fused_hint(system, "время словами:", "что делал:"))
+	assert_false(_fused_hint(system, "время словами:", "событие:"))
 
 
 func test_forbidden_time_still_counts() -> void:
@@ -518,6 +558,35 @@ func test_a_rejected_time_stays_open_for_the_next_reply() -> void:
 	assert_true(ids.has("a_e_pratt_up"))
 
 
+func test_notebook_time_line_shows_digits_and_keeps_the_words() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var span_words := "с одиннадцати двадцати вечера до двенадцати тридцати пяти ночи"
+	var span := rules.record_statement(rules.fresh_state(), "agnes", "a_e_pratt_up", "full", {"time": "full"}, span_words, _say(span_words))
+	assert_true(span.get("added"), str(span.get("reason")))
+	var span_state: Dictionary = span.get("state")
+	assert_eq(_time_line(rules, span_state, "a_e_pratt_up"), "23:20–00:35")
+	var span_entry: Dictionary = (span_state.get("notebook") as Dictionary).get("a_e_pratt_up")
+	assert_eq(str((span_entry.get("times") as Array)[0].get("phrase")), span_words)
+	assert_eq(str(rules.board_statement(span_state, "a_e_pratt_up").get("time_label")), "23:20–00:35")
+	var forty := "сорок минут первого"
+	var exact := rules.record_statement(rules.fresh_state(), "malone", "m_a_door", "full", {}, forty, _say(forty))
+	assert_true(exact.get("added"), str(exact.get("reason")))
+	assert_eq(_time_line(rules, exact.get("state"), "m_a_door"), "00:40")
+	var exact_entry: Dictionary = ((exact.get("state") as Dictionary).get("notebook") as Dictionary).get("m_a_door")
+	assert_eq(str((exact_entry.get("times") as Array)[0].get("phrase")), forty)
+	var vague_words := "около полуночи"
+	var vague := rules.record_statement(rules.fresh_state(), "agnes", "a_e_pratt_up", "full", {"time": "full"}, "около полуночи Пратт шёл наверх", _say(vague_words, "", true, vague_words, "00:00"))
+	assert_true(vague.get("added"), str(vague.get("reason")))
+	assert_eq(_time_line(rules, vague.get("state"), "a_e_pratt_up"), vague_words)
+	var late_words := "без десяти час"
+	var late := rules.record_statement(rules.fresh_state(), "agnes", "a_e_pratt_up", "full", {"time": "full"}, "Пратт шёл наверх без десяти час", _say(late_words))
+	assert_true(late.get("added"), str(late.get("reason")))
+	assert_eq(_time_line(rules, late.get("state"), "a_e_pratt_up"), "00:50")
+	var first := rules.record_statement(rules.fresh_state(), "malone", "m_e_break", "full", {}, forty, _say(forty))
+	var both := rules.record_statement(first.get("state"), "malone", "m_e_break", "full", {}, late_words, _say(late_words))
+	assert_eq(_time_line(rules, both.get("state"), "m_e_break"), "00:40; 00:50")
+
+
 func test_said_time_is_not_the_window_start() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
@@ -552,6 +621,24 @@ func test_editor_writes_a_reveal_note() -> void:
 	assert_eq(PartEditor.set_reveal_note(data, "нет", "правда"), "нет такого слоя")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "  "), "пустая пометка")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "Мэлоун уходил из бара"), "")
+
+
+func _fused_hint(text: String, left: String, right: String) -> bool:
+	for line in text.split("\n"):
+		var at := str(line).find(left)
+		if at >= 0 and str(line).find(right, at + left.length()) >= 0:
+			return true
+	return false
+
+
+func _time_line(rules: RulesEngine, state: Dictionary, statement_id: String) -> String:
+	for row in rules.notebook(state):
+		if not (row is Dictionary) or str((row as Dictionary).get("id", "")) != statement_id:
+			continue
+		for line in (row as Dictionary).get("details", []):
+			if line is Dictionary and str((line as Dictionary).get("name", "")) == "Время":
+				return str((line as Dictionary).get("text", ""))
+	return ""
 
 
 func _detail_empty(rules: RulesEngine, state: Dictionary, statement_id: String, part_name: String) -> bool:

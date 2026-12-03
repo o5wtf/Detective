@@ -38,7 +38,7 @@ static func soften(data: Dictionary, allowed: Array, previous: String) -> Dictio
 		copy["tactic"] = tactic
 		copy["impact"] = impact
 	copy["remark"] = shown_remark(str(copy.get("remark", "")))
-	copy["reply"] = str(copy.get("reply", "")).strip_edges()
+	copy["reply"] = without_service_labels(str(copy.get("reply", "")))
 	copy["voiced"] = _labels(copy.get("voiced"))
 	copy["gives_evidence"] = _labels(copy.get("gives_evidence"))
 	return copy
@@ -111,6 +111,63 @@ static func remark_repeats(remark: String, earlier: PackedStringArray) -> bool:
 		if shown_remark(line) == current:
 			return true
 	return false
+
+
+## Служебные пометки подсказки не показываем. Саму фразу после пометки не трогаем.
+const SERVICE_LABELS: PackedStringArray = [
+	"время словами:",
+	"что делал:",
+	"где был:",
+	"событие:",
+	"говори:",
+	"суть:",
+]
+
+
+static func without_service_labels(text: String) -> String:
+	var source := text
+	var lower := source.to_lower()
+	var index := 0
+	var out := ""
+	while index < source.length():
+		var taken := _service_label_at(lower, index)
+		if taken > 0 and _label_boundary(source, index):
+			index += taken
+			continue
+		out += source.substr(index, 1)
+		index += 1
+	return _collapse_spaces(out)
+
+
+static func _service_label_at(lower: String, index: int) -> int:
+	for label in SERVICE_LABELS:
+		if lower.substr(index, label.length()) == label:
+			return label.length()
+	return 0
+
+
+static func _label_boundary(text: String, index: int) -> bool:
+	if index <= 0:
+		return true
+	return not _letter(text.substr(index - 1, 1))
+
+
+static func _collapse_spaces(text: String) -> String:
+	var lines: PackedStringArray = []
+	for raw in text.split("\n"):
+		var line := ""
+		var spaced := false
+		for index in str(raw).length():
+			var ch := str(raw).substr(index, 1)
+			if ch == " " or ch == "\t":
+				if not spaced and line != "":
+					line += " "
+				spaced = true
+			else:
+				spaced = false
+				line += ch
+		lines.append(line.strip_edges())
+	return "\n".join(lines).strip_edges()
 
 
 ## На экране ремарка всегда со строчной и без точки в конце.
