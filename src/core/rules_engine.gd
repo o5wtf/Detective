@@ -695,6 +695,7 @@ func notebook(state: Dictionary) -> Array:
 			"mark": mark,
 			"source": _hearsay_label(id, entry),
 			"player_note": false,
+			"details": _detail_lines(id, entry),
 		})
 	for note in _copy_notes(state.get("player_notes")):
 		rows.append({
@@ -726,23 +727,22 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 	if core_in != "full":
 		return {"state": state, "added": false, "reason": "суть неполная"}
 	var quote := str(heard.get("quote", "")).strip_edges()
-	if not SpokenTime.contains_quote(quote, reply_text):
+	if not SpokenTime.contains_quote(quote, reply_text) or not _quote_is_a_phrase(quote):
 		return {"state": state, "added": false, "reason": "нет цитаты"}
 	var clock := _case_clock(statement_id)
-	var judged := _judge_spoken(statement_id, clock, heard, quote)
-	var incoming := str(judged.get("mode", "none"))
 	var prior := _notebook_map(state)
 	var prev: Dictionary = prior.get(statement_id, {}) if prior.get(statement_id) is Dictionary else {}
 	var parts_now: Dictionary = (prev.get("parts", {}) as Dictionary).duplicate(true) if prev.get("parts") is Dictionary else {}
+	var times := _copy_times(prev.get("times"))
+	for item in _time_items(statement_id, heard, quote):
+		if not _time_known(times, item):
+			times.append(item)
 	var known := {}
 	for part in statement_parts(statement_id):
 		if part is Dictionary:
 			known[str((part as Dictionary).get("id", ""))] = part
-	var mode := incoming
-	if prev.get("time_exact") == true:
-		mode = "exact"
-	elif incoming == "none" and prev.has("spoken"):
-		mode = str(prev.get("spoken", "none"))
+	var part_quotes: Dictionary = heard.get("part_quotes", {}) if heard.get("part_quotes") is Dictionary else {}
+	var has_time := not times.is_empty()
 	for part_id in part_coverages.keys():
 		var pid := str(part_id)
 		if not known.has(pid):
@@ -752,7 +752,9 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 			coverage = "none"
 		var part: Dictionary = known[pid]
 		if str(part.get("type", "")) == "time":
-			coverage = "full" if mode == "exact" or mode == "fuzzy" else "none"
+			coverage = "full" if has_time else "none"
+		elif coverage != "none" and not SpokenTime.contains_quote(str(part_quotes.get(pid, "")), reply_text):
+			coverage = "none"
 		var old := str(parts_now.get(pid, "none"))
 		if int(ranks.get(coverage, 0)) > int(ranks.get(old, 0)):
 			parts_now[pid] = coverage
@@ -760,22 +762,24 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 		var known_part: Dictionary = known[known_id]
 		if str(known_part.get("type", "")) != "time":
 			continue
-		if mode != "exact" and mode != "fuzzy":
+		if not has_time:
 			continue
 		if int(ranks.get("full", 0)) > int(ranks.get(str(parts_now.get(known_id, "none")), 0)):
 			parts_now[known_id] = "full"
-	var time_exact: bool = prev.get("time_exact") == true or incoming == "exact"
-	var spoken_at = prev.get("spoken_at", null)
-	var spoken_phrase := str(prev.get("spoken_phrase", ""))
-	if incoming == "exact":
-		spoken_at = judged.get("at")
-		spoken_phrase = ""
-	elif incoming == "fuzzy" and prev.get("time_exact") != true:
-		spoken_at = judged.get("at")
-		spoken_phrase = str(judged.get("phrase", ""))
-	if mode == "exact" and spoken_at == null and clock >= 0:
-		spoken_at = _case_absolute(statement_id)
-	var text := _compose_note(statement_id, parts_now, mode, spoken_phrase)
+	var time_exact: bool = prev.get("time_exact") == true or _times_match_case(statement_id, clock, times, quote)
+	var mode := "none"
+	var spoken_at = null
+	var spoken_phrase := ""
+	if not times.is_empty():
+		var last: Dictionary = times[times.size() - 1]
+		mode = str(last.get("kind", "none"))
+		if mode == "exact" or mode == "vague":
+			spoken_at = last.get("at")
+			spoken_phrase = str(last.get("phrase", "")) if mode == "vague" else ""
+		elif mode == "interval":
+			spoken_at = last.get("from_at")
+			spoken_phrase = str(last.get("phrase", ""))
+	var text := _compose_note(statement_id, parts_now)
 	if text == "":
 		return {"state": state, "added": false, "reason": "пусто"}
 	var heard_now := hear(state, character_id, [statement_id])
@@ -787,6 +791,7 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 		"time_exact": time_exact,
 		"text": text,
 		"spoken": mode,
+		"times": times,
 	}
 	if spoken_at != null:
 		entry["spoken_at"] = int(spoken_at)
@@ -794,12 +799,7 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 		entry["spoken_phrase"] = spoken_phrase
 	book[statement_id] = entry
 	next["notebook"] = book
-	var reason := ""
-	var said_clock := str(heard.get("time_said", "")).strip_edges() != ""
-	var tried_time: bool = said_clock or heard.get("fuzzy") == true
-	if clock >= 0 and incoming == "none" and tried_time and prev.get("time_exact") != true and str(prev.get("spoken", "")) != "fuzzy":
-		reason = "время не совпало"
-	return {"state": next, "added": true, "text": text, "time_exact": time_exact, "reason": reason}
+	return {"state": next, "added": true, "text": text, "time_exact": time_exact, "reason": ""}
 
 
 func add_player_note(state: Dictionary, character_id: String, text: String, reply: String) -> Dictionary:
@@ -1424,11 +1424,28 @@ func _case_absolute(statement_id: String) -> int:
 	return int(row.get("from"))
 
 
+func case_clock_of(statement_id: String) -> int:
+	return _case_clock(statement_id)
+
+
 func _case_clock(statement_id: String) -> int:
 	var absolute := _case_absolute(statement_id)
 	if absolute < 0:
 		return -1
 	return posmod(absolute, 1440)
+
+
+func _quote_is_a_phrase(quote: String) -> bool:
+	var words := 0
+	for token in SpokenTime.normalize(quote).split(" ", false):
+		var letters := 0
+		for index in str(token).length():
+			var ch := str(token).substr(index, 1)
+			if ch.to_lower() != ch.to_upper() or (ch >= "0" and ch <= "9"):
+				letters += 1
+		if letters >= 3:
+			words += 1
+	return words >= 2
 
 
 func _statement_note_text(statement_id: String) -> String:
@@ -1464,43 +1481,183 @@ func _judge_spoken(statement_id: String, clock_minute: int, heard: Dictionary, q
 	return {"mode": "none"}
 
 
-func _compose_note(statement_id: String, parts_now: Dictionary, mode: String, phrase: String) -> String:
+func _compose_note(statement_id: String, parts_now: Dictionary) -> String:
 	var bits: PackedStringArray = []
 	var base := _statement_note_text(statement_id)
 	if base != "":
 		bits.append(base)
-	var has_time := false
 	for part in statement_parts(statement_id):
 		if not (part is Dictionary):
 			continue
 		var body := part as Dictionary
+		if str(body.get("type", "")) == "time":
+			continue
 		var pid := str(body.get("id", ""))
-		if str(body.get("type", "")) == "time":
-			has_time = true
-		if str(parts_now.get(pid, "none")) == "none" and str(body.get("type", "")) == "time":
+		if str(parts_now.get(pid, "none")) == "none":
 			continue
-		if str(body.get("type", "")) != "time" and str(parts_now.get(pid, "none")) == "none":
-			continue
-		var insert := ""
-		if str(body.get("type", "")) == "time":
-			if mode == "exact":
-				insert = "в %s" % _hm(_case_absolute(statement_id))
-			elif mode == "fuzzy" and phrase.strip_edges() != "":
-				insert = "время: „%s“" % phrase.strip_edges()
-		else:
-			insert = str(body.get("note", "")).strip_edges()
+		var insert := str(body.get("note", "")).strip_edges()
 		if insert == "" or SpokenTime.normalize(base).contains(SpokenTime.normalize(insert)):
 			continue
 		bits.append(insert)
-	if not has_time and mode == "exact" and _case_clock(statement_id) >= 0:
-		var clock_insert := "в %s" % _hm(_case_absolute(statement_id))
-		if not SpokenTime.normalize(" ".join(bits)).contains(SpokenTime.normalize(clock_insert)):
-			bits.append(clock_insert)
-	if not has_time and mode == "fuzzy" and phrase.strip_edges() != "":
-		var fuzzy_insert := "время: „%s“" % phrase.strip_edges()
-		if not SpokenTime.normalize(" ".join(bits)).contains(SpokenTime.normalize(fuzzy_insert)):
-			bits.append(fuzzy_insert)
 	return ", ".join(bits)
+
+
+func _copy_times(value) -> Array:
+	var copy: Array = []
+	if value is Array:
+		for item in value:
+			if item is Dictionary:
+				copy.append((item as Dictionary).duplicate(true))
+	return copy
+
+
+func _time_items(statement_id: String, heard: Dictionary, quote: String) -> Array:
+	var parsed := SpokenTime.read_spoken(quote)
+	var kind := str(parsed.get("kind", "none"))
+	if kind == "none" and heard.get("interval") == true:
+		kind = "interval"
+		parsed = {
+			"kind": "interval",
+			"phrase": str(heard.get("fuzzy_phrase", "")),
+			"from": str(heard.get("time_from", "")),
+			"to": str(heard.get("time_to", "")),
+		}
+	if kind == "none" and heard.get("fuzzy") == true:
+		kind = "vague"
+		parsed = {
+			"kind": "vague",
+			"phrase": str(heard.get("fuzzy_phrase", "")),
+			"center": str(heard.get("approx_center", "")),
+		}
+	if kind == "none":
+		var said := SpokenTime.parse_clock(str(heard.get("time_said", "")))
+		if said >= 0:
+			kind = "exact"
+			parsed = {"kind": "exact", "clock": str(heard.get("time_said", "")), "phrase": str(heard.get("time_said", ""))}
+	if kind == "exact":
+		var clock := SpokenTime.parse_clock(str(parsed.get("clock", "")))
+		if clock < 0:
+			return []
+		var phrase := str(parsed.get("phrase", "")).strip_edges()
+		if phrase == "":
+			phrase = str(parsed.get("clock", ""))
+		return [{
+			"kind": "exact",
+			"clock": _hhmm_text(clock),
+			"phrase": phrase,
+			"at": _place_clock(statement_id, clock, phrase),
+		}]
+	if kind == "vague":
+		var center := SpokenTime.parse_clock(str(parsed.get("center", "")))
+		var phrase := str(parsed.get("phrase", "")).strip_edges()
+		if center < 0 or phrase == "":
+			return []
+		return [{
+			"kind": "vague",
+			"center": _hhmm_text(center),
+			"phrase": phrase,
+			"at": _place_clock(statement_id, center, phrase),
+		}]
+	if kind == "interval":
+		var start := SpokenTime.parse_clock(str(parsed.get("from", "")))
+		var finish := SpokenTime.parse_clock(str(parsed.get("to", "")))
+		var phrase := str(parsed.get("phrase", "")).strip_edges()
+		if start < 0 or finish < 0 or phrase == "":
+			return []
+		return [{
+			"kind": "interval",
+			"from": _hhmm_text(start),
+			"to": _hhmm_text(finish),
+			"phrase": phrase,
+			"from_at": _place_clock(statement_id, start, phrase),
+			"to_at": _place_clock(statement_id, finish, phrase),
+		}]
+	return []
+
+
+func _hhmm_text(clock: int) -> String:
+	return "%02d:%02d" % [int(clock / 60), clock % 60]
+
+
+func _place_clock(statement_id: String, clock: int, phrase: String) -> int:
+	var case_abs := _case_absolute(statement_id)
+	if case_abs < 0:
+		case_abs = _rules.t1
+	return SpokenTime.place(clock, case_abs, _rules.t1, _rules.t2)
+
+
+func _time_known(times: Array, item: Dictionary) -> bool:
+	var key := _time_key(item)
+	for old in times:
+		if old is Dictionary and _time_key(old) == key:
+			return true
+	return false
+
+
+func _time_key(item: Dictionary) -> String:
+	return "%s|%s|%s|%s|%s" % [
+		str(item.get("kind", "")),
+		SpokenTime.normalize(str(item.get("phrase", ""))),
+		str(item.get("clock", "")),
+		str(item.get("from", "")),
+		str(item.get("to", "")),
+	]
+
+
+func _times_match_case(statement_id: String, clock_minute: int, times: Array, quote: String) -> bool:
+	if clock_minute < 0:
+		return false
+	for item in times:
+		if not (item is Dictionary):
+			continue
+		var body := item as Dictionary
+		if str(body.get("kind", "")) != "exact":
+			continue
+		var said := SpokenTime.parse_clock(str(body.get("clock", "")))
+		if said >= 0 and SpokenTime.matches(said, clock_minute, SpokenTime.day_marked(str(body.get("phrase", quote))), SpokenTime.EXACT_MINUTES):
+			return true
+	return false
+
+
+func _detail_lines(statement_id: String, entry: Dictionary) -> Array:
+	var lines: Array = []
+	var times: Array = entry.get("times", []) if entry.get("times") is Array else []
+	if _case_clock(statement_id) >= 0 or _has_time_part(statement_id):
+		var said := _format_times(times)
+		lines.append({"name": "Время", "text": said if said != "" else "?", "empty": said == ""})
+	var parts: Dictionary = entry.get("parts", {}) if entry.get("parts") is Dictionary else {}
+	for part in statement_parts(statement_id):
+		if not (part is Dictionary):
+			continue
+		var body := part as Dictionary
+		if str(body.get("type", "")) == "time":
+			continue
+		var pid := str(body.get("id", ""))
+		var said_part := str(parts.get(pid, "none")) == "full"
+		var value := str(body.get("note", body.get("value", ""))).strip_edges() if said_part else "?"
+		if value == "":
+			value = "?"
+			said_part = false
+		lines.append({"name": str(body.get("name", "Деталь")), "text": value, "empty": not said_part})
+	return lines
+
+
+func _format_times(times: Array) -> String:
+	var bits: PackedStringArray = []
+	for item in times:
+		if not (item is Dictionary):
+			continue
+		var body := item as Dictionary
+		var phrase := str(body.get("phrase", "")).strip_edges()
+		var kind := str(body.get("kind", ""))
+		if kind == "exact":
+			var clock := str(body.get("clock", ""))
+			bits.append(phrase if phrase != "" else clock)
+		elif kind == "interval":
+			bits.append(phrase if phrase != "" else "%s–%s" % [str(body.get("from", "")), str(body.get("to", ""))])
+		elif phrase != "":
+			bits.append(phrase)
+	return "; ".join(bits)
 
 
 func _bare_statement(text: String) -> String:
@@ -2160,6 +2317,14 @@ func format_minute(minute) -> String:
 	return _clock(int(minute))
 
 
+func spoken_hint(start, finish) -> String:
+	if start == null:
+		return ""
+	if finish == null or int(start) == int(finish):
+		return SpokenTime.phrase_for(int(start))
+	return SpokenTime.span_phrase(int(start), int(finish))
+
+
 func format_span(start, finish) -> String:
 	if start == null:
 		return ""
@@ -2424,8 +2589,6 @@ func board_statement(state: Dictionary, statement_id: String) -> Dictionary:
 		return {}
 	var row: Dictionary = _rules.statements[statement_id]
 	var kind := str(row.get("kind", ""))
-	var from_m = row.get("from")
-	var to_m = row.get("to")
 	var label := str(row.get("text", ""))
 	var body := label
 	if row.get("substitution", false) == true:
@@ -2434,9 +2597,6 @@ func board_statement(state: Dictionary, statement_id: String) -> Dictionary:
 		var layer := _layer(statement_id)
 		var target: Dictionary = layer.get("target", {}) if layer.get("target") is Dictionary else {}
 		kind = str(target.get("type", kind))
-		var span := _legend_span(layer)
-		from_m = span[0]
-		to_m = span[1]
 		var legend: Dictionary = layer.get("legend", {}) if layer.get("legend") is Dictionary else {}
 		var text := str(legend.get("text", ""))
 		var place := str(legend.get("place", ""))
@@ -2446,63 +2606,74 @@ func board_statement(state: Dictionary, statement_id: String) -> Dictionary:
 		else:
 			label = text if text != "" else label
 			body = label
-	var timed := kind != "fact" and from_m != null
-	var start := int(from_m) if timed else 0
-	var finish := int(to_m) if timed and to_m != null else start
-	var point := kind == "event" or (timed and start == finish)
 	var entry := _board_entry(state, statement_id)
 	var note := str(entry.get("text", "")).strip_edges()
 	if note != "":
 		body = note
-	var vague := false
-	var fuzzy := false
-	var spoken := str(entry.get("spoken", ""))
-	var clocked := kind == "event" or _has_time_part(statement_id)
-	if clocked and entry.has("spoken") and spoken == "exact" and entry.has("spoken_at"):
-		var at := int(entry.get("spoken_at"))
-		start = at
-		finish = at
-		point = true
-		timed = true
-	elif clocked and entry.has("spoken") and spoken == "fuzzy" and entry.has("spoken_at"):
-		var center := int(entry.get("spoken_at"))
-		start = center - SpokenTime.FUZZY_MINUTES
-		finish = center + SpokenTime.FUZZY_MINUTES
-		point = false
-		timed = true
-		vague = true
-		fuzzy = true
-	elif clocked and entry.has("spoken") and spoken == "none":
-		timed = false
-		point = false
-	elif timed and _time_withheld(statement_id, entry):
-		timed = false
-		point = false
-	elif timed:
-		vague = _vague_mark(statement_id, entry)
-	var when := ""
-	if timed and fuzzy:
-		var said := str(entry.get("spoken_phrase", "")).strip_edges()
-		when = said if said != "" else board_span_label(start, finish, false)
-	elif timed:
-		when = board_span_label(start, finish, point)
+	var marks := _said_marks(statement_id, entry, kind)
+	var timed := not marks.is_empty()
+	var first: Dictionary = marks[0] if timed else {}
 	return {
 		"id": statement_id,
 		"character_id": str(row.get("char", "")),
 		"kind": kind,
-		"from": start if timed else null,
-		"to": finish if timed else null,
-		"point": point,
+		"from": first.get("from"),
+		"to": first.get("to"),
+		"point": first.get("point", false),
 		"label": label,
 		"body": body,
-		"time_label": when,
+		"time_label": str(first.get("time_label", "")),
 		"refuted": _refuted(state, statement_id),
-		"vague": vague,
-		"fuzzy": fuzzy,
+		"vague": first.get("vague", false),
+		"fuzzy": first.get("fuzzy", false),
 		"timed": timed,
+		"marks": marks,
 		"owner": _form(str(row.get("char", "")), "short"),
 		"owner_id": str(row.get("char", "")),
 	}
+
+
+func _said_marks(statement_id: String, entry: Dictionary, kind: String) -> Array:
+	var times := _copy_times(entry.get("times"))
+	if times.is_empty() and str(entry.get("spoken", "")) == "exact" and entry.has("spoken_at"):
+		times.append({"kind": "exact", "at": int(entry.get("spoken_at")), "phrase": str(entry.get("spoken_phrase", ""))})
+	elif times.is_empty() and str(entry.get("spoken", "")) == "fuzzy" and entry.has("spoken_at"):
+		times.append({"kind": "vague", "at": int(entry.get("spoken_at")), "phrase": str(entry.get("spoken_phrase", ""))})
+	var marks: Array = []
+	for item in times:
+		if not (item is Dictionary):
+			continue
+		var body := item as Dictionary
+		var mark := _mark_from_time(body)
+		if mark.is_empty():
+			continue
+		mark["id"] = statement_id if marks.is_empty() else "%s#%d" % [statement_id, marks.size()]
+		mark["kind"] = kind
+		marks.append(mark)
+	return marks
+
+
+func _mark_from_time(body: Dictionary) -> Dictionary:
+	var kind := str(body.get("kind", ""))
+	if kind == "exact" and body.has("at"):
+		var at := int(body.get("at"))
+		return {"from": at, "to": at, "point": true, "vague": false, "fuzzy": false, "time_label": format_minute(at)}
+	if kind == "vague" and body.has("at"):
+		var center := int(body.get("at"))
+		var start := center - SpokenTime.FUZZY_MINUTES
+		var finish := center + SpokenTime.FUZZY_MINUTES
+		var phrase := str(body.get("phrase", "")).strip_edges()
+		return {"from": start, "to": finish, "point": false, "vague": true, "fuzzy": true, "time_label": phrase if phrase != "" else board_span_label(start, finish, false)}
+	if kind == "interval" and body.has("from_at") and body.has("to_at"):
+		var start := int(body.get("from_at"))
+		var finish := int(body.get("to_at"))
+		if finish < start:
+			var swap := start
+			start = finish
+			finish = swap
+		var phrase := str(body.get("phrase", "")).strip_edges()
+		return {"from": start, "to": finish, "point": start == finish, "vague": false, "fuzzy": false, "time_label": phrase if phrase != "" else board_span_label(start, finish, start == finish)}
+	return {}
 
 
 ## Старая запись без notebook — полное показание с точным временем.

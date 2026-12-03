@@ -107,7 +107,7 @@ func test_agnes_picture_matches_the_opening_and_hides_covered_truth() -> void:
 	var ids: Array = []
 	for item in picture:
 		ids.append(str((item as Dictionary).get("id")))
-	assert_eq(ids, ["a_p_cloak", "agnes_l_blind", "a_e_bang", "a_e_mal_coat", "a_e_pratt_up", "a_e_pratt_down", "a_e_mal_back", "a_f_book", "agnes_l_wallet", "agnes_l_coat", "agnes_l_sand"])
+	assert_eq(ids, ["a_p_cloak", "agnes_l_blind", "a_e_bang", "a_e_mal_coat", "a_e_mal_leave", "a_e_pratt_up", "a_e_pratt_down", "a_e_pratt_lock", "a_e_mal_back", "a_e_mal_box", "a_f_book", "agnes_l_wallet", "agnes_l_coat", "agnes_l_sand"])
 	var blob := ""
 	for item in picture:
 		blob += str((item as Dictionary).get("details", ""))

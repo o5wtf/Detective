@@ -20,7 +20,7 @@ static func request(rules: RulesEngine, case_data: Dictionary, state: Dictionary
 	lines.append("Недавний разговор, только чтобы понять «он» и «там». Засчитывать по нему нельзя:")
 	for row in _context(state, character_id):
 		lines.append(str(row))
-	lines.append("Показания, которые можно засчитать. Смотри только две реплики выше. Если ничего не сказано — пустой список. У показания короткая суть, не полный текст дела.")
+	lines.append("Показания, которые можно засчитать. Это только то, что этому персонажу уже можно знать. Смотри только две реплики выше и пройди весь список, не останавливайся на первом. Если ничего не сказано прямо — пустой список. У показания короткая суть, не полный текст дела.")
 	var cards := candidates(rules, state, character_id, only_ids)
 	if cards.is_empty():
 		lines.append("Новых показаний нет.")
@@ -90,16 +90,18 @@ static func apply(rules: RulesEngine, state: Dictionary, character_id: String, r
 			verdicts.append(verdict)
 			rejected.append({"id": id, "reason": "нет в картине"})
 			continue
-		var heard := {
-			"quote": quote,
-			"time_said": time_said,
-			"fuzzy": row.get("fuzzy") == true,
-			"fuzzy_phrase": str(row.get("fuzzy_phrase", "")),
-			"approx_center": str(row.get("approx_center", "")),
-		}
+		var heard := _heard(quote, time_said, row)
+		verdict["time_said"] = str(heard.get("time_said", ""))
+		verdict["fuzzy"] = heard.get("fuzzy") == true
 		var coverages := {}
+		var part_quotes := {}
 		for part in _rows(row.get("parts")):
-			coverages[str(part.get("id", "")).strip_edges()] = _coverage(part.get("coverage", part.get("spoken", "")))
+			var part_id := str(part.get("id", "")).strip_edges()
+			if part_id == "":
+				continue
+			coverages[part_id] = _coverage(part.get("coverage", part.get("spoken", "")))
+			part_quotes[part_id] = str(part.get("quote", "")).strip_edges()
+		heard["part_quotes"] = part_quotes
 		var recorded := rules.record_statement(working, character_id, id, _coverage(row.get("core", "")), coverages, blob, heard)
 		if recorded.get("added") == true:
 			working = recorded.get("state", working)
@@ -306,6 +308,10 @@ static func _complete(rules: RulesEngine, book: Dictionary, statement_id: String
 	for part in rules.statement_parts(statement_id):
 		if part is Dictionary and str(parts.get(str((part as Dictionary).get("id", "")), "none")) != "full":
 			return false
+	if rules.case_clock_of(statement_id) >= 0 and (entry as Dictionary).get("time_exact") != true and str((entry as Dictionary).get("spoken", "none")) != "fuzzy":
+		var times = (entry as Dictionary).get("times", [])
+		if not (times is Array) or (times as Array).is_empty():
+			return false
 	return true
 
 
@@ -389,8 +395,9 @@ static func _schema() -> Dictionary:
 								"properties": {
 									"id": {"type": "string"},
 									"coverage": coverage,
+									"quote": {"type": "string"},
 								},
-								"required": ["id", "coverage"],
+								"required": ["id", "coverage", "quote"],
 							},
 						},
 						"quote": {"type": "string"},
@@ -408,6 +415,36 @@ static func _schema() -> Dictionary:
 		},
 		"required": ["statements", "handover", "consent", "confessed"],
 	}
+
+
+static func _heard(quote: String, time_said: String, row: Dictionary) -> Dictionary:
+	var heard := {
+		"quote": quote,
+		"time_said": time_said,
+		"fuzzy": row.get("fuzzy") == true,
+		"fuzzy_phrase": str(row.get("fuzzy_phrase", "")).strip_edges(),
+		"approx_center": str(row.get("approx_center", "")).strip_edges(),
+	}
+	var parsed := SpokenTime.read_spoken(quote)
+	var kind := str(parsed.get("kind", "none"))
+	if kind == "exact":
+		heard["time_said"] = str(parsed.get("clock", ""))
+		heard["fuzzy"] = false
+		heard["fuzzy_phrase"] = ""
+		heard["approx_center"] = ""
+	elif kind == "vague":
+		heard["time_said"] = ""
+		heard["fuzzy"] = true
+		heard["fuzzy_phrase"] = str(parsed.get("phrase", ""))
+		heard["approx_center"] = str(parsed.get("center", ""))
+	elif kind == "interval":
+		heard["time_said"] = ""
+		heard["fuzzy"] = false
+		heard["interval"] = true
+		heard["time_from"] = str(parsed.get("from", ""))
+		heard["time_to"] = str(parsed.get("to", ""))
+		heard["fuzzy_phrase"] = str(parsed.get("phrase", ""))
+	return heard
 
 
 static func _coverage(value) -> String:

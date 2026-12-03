@@ -1,21 +1,19 @@
-extends SceneTree
+extends RefCounted
 ## Набор проверки реплик на живой модели.
 ## Без GEMINI_API_KEY печатает, что ключа нет, и выходит с кодом 0. Ключ в вывод не попадает.
-## godot --headless --path . -s res://tests/manual/eval_statement_check.gd
+## Запуск: godot --headless --path . -s res://tools/eval_statement_check.gd
 
 
-func _initialize() -> void:
+func run(tree: SceneTree) -> int:
 	var env_key := OS.get_environment("GEMINI_API_KEY")
 	if not LLMConfig.live_smoke_enabled(env_key):
 		print("Ключа GEMINI_API_KEY нет. Набор не запущен.")
-		print("Запуск: godot --headless --path . -s res://tests/manual/eval_statement_check.gd")
-		quit(0)
-		return
-	var code := await _run(env_key.strip_edges())
-	quit(code)
+		print("Запуск: godot --headless --path . -s res://tools/eval_statement_check.gd")
+		return 0
+	return await _run(tree, env_key.strip_edges())
 
 
-func _run(api_key: String) -> int:
+func _run(tree: SceneTree, api_key: String) -> int:
 	var samples := _samples()
 	if samples.is_empty():
 		print("FAIL нет файла набора")
@@ -32,7 +30,8 @@ func _run(api_key: String) -> int:
 	config.min_interval_s = 0.0
 	var client := GeminiClient.new()
 	client.apply_config(config)
-	root.add_child(client)
+	tree.root.add_child(client)
+	await tree.process_frame
 	var buckets := {"clock": [0, 0], "forget": [0, 0], "rest": [0, 0]}
 	for sample in samples:
 		if sample is not Dictionary:

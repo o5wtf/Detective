@@ -1449,6 +1449,17 @@ func _note_card(body: Dictionary, badges: Array, owner_id: String) -> Control:
 	if not bool(body.get("player_note", false)):
 		line.gui_input.connect(_note_click.bind(id))
 	box.add_child(line)
+	for detail in body.get("details", []):
+		if not (detail is Dictionary):
+			continue
+		var row := detail as Dictionary
+		var caption := "%s: %s" % [str(row.get("name", "")), str(row.get("text", ""))]
+		var detail_line := Label.new()
+		detail_line.text = caption
+		detail_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if row.get("empty") == true:
+			detail_line.add_theme_color_override("font_color", NoirTheme.MUTED)
+		box.add_child(detail_line)
 	var marks := HBoxContainer.new()
 	marks.add_theme_constant_override("separation", 8)
 	if badges.has(id):
