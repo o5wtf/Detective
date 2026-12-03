@@ -348,6 +348,39 @@ func test_a_note_may_be_absent_and_must_not_repeat_a_part() -> void:
 	assert_true(JSON.stringify(timed.get("errors")).contains("час подставится сам"))
 
 
+const MINUTE_WORDS: PackedStringArray = [
+	"одну минуту", "две минуты", "три минуты", "четыре минуты", "пять минут",
+	"шесть минут", "семь минут", "восемь минут", "девять минут", "десять минут",
+	"одиннадцать минут", "двенадцать минут", "тринадцать минут", "четырнадцать минут", "пятнадцать минут",
+	"шестнадцать минут", "семнадцать минут", "восемнадцать минут", "девятнадцать минут", "двадцать минут",
+	"двадцать одну минуту", "двадцать две минуты", "двадцать три минуты", "двадцать четыре минуты", "двадцать пять минут",
+	"двадцать шесть минут", "двадцать семь минут", "двадцать восемь минут", "двадцать девять минут", "тридцать минут",
+	"тридцать одну минуту", "тридцать две минуты", "тридцать три минуты", "тридцать четыре минуты", "тридцать пять минут",
+	"тридцать шесть минут", "тридцать семь минут", "тридцать восемь минут", "тридцать девять минут", "сорок минут",
+	"сорок одну минуту", "сорок две минуты", "сорок три минуты", "сорок четыре минуты", "сорок пять минут",
+	"сорок шесть минут", "сорок семь минут", "сорок восемь минут", "сорок девять минут", "пятьдесят минут",
+	"пятьдесят одну минуту", "пятьдесят две минуты", "пятьдесят три минуты", "пятьдесят четыре минуты", "пятьдесят пять минут",
+	"пятьдесят шесть минут", "пятьдесят семь минут", "пятьдесят восемь минут", "пятьдесят девять минут",
+]
+
+
+func test_minute_words_agree_for_each_minute_of_the_hour() -> void:
+	assert_eq(MINUTE_WORDS.size(), 59)
+	for minute in range(1, 60):
+		var words := str(MINUTE_WORDS[minute - 1])
+		assert_eq(SpokenTime.hour_minutes_phrase(minute, "первого"), "%s первого" % words, "первого %d" % minute)
+		assert_eq(SpokenTime.hour_minutes_phrase(minute, "второго"), "%s второго" % words, "второго %d" % minute)
+		assert_eq(SpokenTime.phrase_for(minute), "%s первого" % words)
+	assert_eq(SpokenTime.read_spoken("сорок одну минуту первого").get("clock"), "00:41")
+	assert_eq(SpokenTime.read_spoken("сорок две минуты второго").get("clock"), "01:42")
+	assert_eq(SpokenTime.read_spoken("двадцать одну минуту первого").get("clock"), "00:21")
+	assert_eq(SpokenTime.read_spoken("одиннадцать минут первого").get("clock"), "00:11")
+	assert_eq(SpokenTime.read_spoken("пять минут второго").get("clock"), "01:05")
+	assert_eq(SpokenTime.read_spoken("одну минуту первого").get("clock"), "00:01")
+	assert_eq(SpokenTime.read_spoken("три часа сорок одну минуту").get("clock"), "03:41")
+	assert_eq(SpokenTime.read_spoken("три часа сорок минут").get("clock"), "03:40")
+
+
 func test_case_time_is_a_ready_phrase() -> void:
 	assert_eq(SpokenTime.phrase_for(1480), "сорок минут первого")
 	assert_eq(SpokenTime.phrase_for(21 * 60 + 40), "девять сорок вечера")
