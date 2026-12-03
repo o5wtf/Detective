@@ -711,7 +711,8 @@ func notebook(state: Dictionary) -> Array:
 
 
 ## Запись проверки: ядро, части и заметка следователя. Покрытие только растёт.
-## Новый текст записи заменяет прежний целиком. Чужое время в реплике часть «время» не засчитывает.
+## Ядро none не записывается вовсе, даже если пришёл текст. Новый годный текст
+## заменяет прежний целиком. Чужое время в реплике часть «время» не засчитывает.
 ## Старый id без записи — полное показание.
 func record_statement(state: Dictionary, character_id: String, statement_id: String, core: String, part_coverages: Dictionary, entry_text: String, reply_text: String) -> Dictionary:
 	var visible := {}
@@ -720,6 +721,14 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 	if not _can_hear(character_id, statement_id, visible):
 		return {"state": state, "added": false, "reason": "нет в картине"}
 	var ranks := {"none": 0, "partial": 1, "full": 2}
+	var core_in := core if ranks.has(core) else "none"
+	if core_in == "none":
+		return {"state": state, "added": false, "reason": "не сказано"}
+	var prior := _notebook_map(state)
+	var prior_entry: Dictionary = prior.get(statement_id, {}) if prior.get(statement_id) is Dictionary else {}
+	var chosen := StatementCheck.choose_entry(entry_text, reply_text, statement_case_pieces(statement_id), speaker_name(character_id), str(prior_entry.get("text", "")))
+	if chosen == "":
+		return {"state": state, "added": false, "reason": "пусто"}
 	var heard := hear(state, character_id, [statement_id])
 	var next: Dictionary = heard.get("state", state)
 	var book := _notebook_map(next)
@@ -751,25 +760,16 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 	var old_core := str(prev.get("core", "none"))
 	if int(ranks.get(core_now, 0)) < int(ranks.get(old_core, 0)):
 		core_now = old_core
-	var text := str(prev.get("text", "")).strip_edges()
-	var fragment := entry_text.strip_edges()
-	if fragment != "":
-		text = fragment
-	var any := core_now != "none" or text != ""
-	if not any:
-		for coverage in parts_now.values():
-			if str(coverage) != "none":
-				any = true
-	if not any:
-		return {"state": state, "added": false, "reason": "пусто"}
+	if core_now == "none":
+		return {"state": state, "added": false, "reason": "не сказано"}
 	book[statement_id] = {
 		"core": core_now,
 		"parts": parts_now,
 		"time_exact": time_exact,
-		"text": text,
+		"text": chosen,
 	}
 	next["notebook"] = book
-	return {"state": next, "added": true, "text": text, "time_exact": time_exact}
+	return {"state": next, "added": true, "text": chosen, "time_exact": time_exact}
 
 
 func add_player_note(state: Dictionary, character_id: String, text: String, reply: String) -> Dictionary:
@@ -1046,6 +1046,40 @@ func element_text(element_id: String) -> String:
 
 func element_details(element_id: String) -> String:
 	return str((_truth.get(element_id, {}) as Dictionary).get("details", ""))
+
+
+## Короткая суть для проверки реплики: готовое поле short/summary/essence или
+## первая мысль текста, без подробностей и без значений частей.
+func statement_essence(statement_id: String) -> String:
+	if not _rules.statements.has(statement_id):
+		return ""
+	var row: Dictionary = _rules.statements[statement_id]
+	for key in ["short", "summary", "essence"]:
+		var ready := str(row.get(key, "")).strip_edges()
+		if ready != "":
+			return _clip_essence(ready)
+	return _clip_essence(str(row.get("text", "")))
+
+
+func statement_case_pieces(statement_id: String) -> Array:
+	var found: Array = []
+	var quote := statement_quote(statement_id)
+	if quote != "":
+		found.append(quote)
+	if _rules.statements.has(statement_id):
+		var text := str((_rules.statements[statement_id] as Dictionary).get("text", "")).strip_edges()
+		if text != "":
+			found.append(text)
+	for part in statement_parts(statement_id):
+		if part is Dictionary:
+			var value := str((part as Dictionary).get("value", "")).strip_edges()
+			if value != "":
+				found.append(value)
+	return found
+
+
+func speaker_name(character_id: String) -> String:
+	return _form(character_id, "short")
 
 
 func statement_quote(statement_id: String) -> String:
@@ -2081,6 +2115,22 @@ func format_span(start, finish) -> String:
 	if finish == null:
 		return _clock(int(start))
 	return _span(int(start), int(finish))
+
+
+func _clip_essence(text: String) -> String:
+	var clean := text.strip_edges()
+	for sep in [" — ", " – ", " - "]:
+		var at := clean.find(sep)
+		if at >= 8:
+			clean = clean.substr(0, at).strip_edges()
+			break
+	if clean.length() <= 48:
+		return clean
+	var cut := clean.substr(0, 48)
+	var space := cut.rfind(" ")
+	if space >= 12:
+		cut = cut.substr(0, space)
+	return cut.strip_edges()
 
 
 func _clock(minute: int) -> String:

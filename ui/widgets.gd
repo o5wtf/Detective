@@ -38,23 +38,45 @@ static func scrolling(content: Control) -> ScrollContainer:
 
 
 ## У Label с переносом минимальная ширина — 0, и в прокрутке строка схлопывается
-## в столбик. Ширину берём у видимой области, но не шире предков: иначе минимум
-## раздувает прокрутку, та снова зовёт resized, и очередь сообщений переполняется.
+## в столбик. Ширину берём у видимой области, но не шире предков и без полосы
+## прокрутки: иначе минимум раздувает прокрутку, та снова зовёт resized.
+## Повторный вызов снимает прежний обработчик: иначе после free лямбда остаётся.
 static func follow_width(scroll: ScrollContainer, content: Control) -> void:
+	if scroll.has_meta("follow_width"):
+		var previous: Callable = scroll.get_meta("follow_width")
+		if scroll.resized.is_connected(previous):
+			scroll.resized.disconnect(previous)
 	var depth := [0]
 	var apply := func() -> void:
-		if depth[0] > 6 or not is_instance_valid(content):
+		if depth[0] > 6 or not is_instance_valid(scroll) or not is_instance_valid(content):
 			return
-		var width := scroll.size.x
+		var limit := scroll.size.x
 		var host := scroll.get_parent() as Control
 		while host != null:
 			if host.size.x > 8.0:
-				width = minf(width, host.size.x)
+				limit = minf(limit, host.size.x)
 			host = host.get_parent() as Control
+		var width := limit - v_gutter(scroll)
 		if width <= 8.0 or absf(content.custom_minimum_size.x - width) <= 1.0:
 			return
 		depth[0] += 1
 		content.custom_minimum_size.x = width
 		depth[0] -= 1
+	scroll.set_meta("follow_width", apply)
 	scroll.resized.connect(apply)
 	apply.call()
+
+
+static func v_gutter(scroll: ScrollContainer) -> float:
+	if scroll == null:
+		return 12.0
+	var mode := scroll.vertical_scroll_mode
+	if mode == ScrollContainer.SCROLL_MODE_DISABLED or mode == ScrollContainer.SCROLL_MODE_SHOW_NEVER:
+		return 0.0
+	var bar := scroll.get_v_scroll_bar()
+	var width := 0.0
+	if bar != null:
+		width = maxf(bar.get_combined_minimum_size().x, bar.custom_minimum_size.x)
+	if width < 8.0:
+		return 12.0
+	return width

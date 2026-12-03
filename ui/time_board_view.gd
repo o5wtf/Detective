@@ -58,6 +58,7 @@ var _keep_id := ""
 
 
 func _ready() -> void:
+	custom_minimum_size = Vector2(370, 0)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	focus_mode = Control.FOCUS_ALL
 	var column := VBoxContainer.new()

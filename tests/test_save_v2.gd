@@ -81,6 +81,43 @@ func test_old_save_fills_defaults_and_drops_intensity() -> void:
 	_end()
 
 
+func test_version_three_restarts_an_old_notebook_and_keeps_board_order() -> void:
+	_begin()
+	var rules := RulesEngine.load_path(PATH)
+	var hash := _hash()
+	_write_raw(JSON.stringify({
+		"save_version": 2,
+		"case_id": "blue_siren",
+		"case_hash": hash,
+		"state": {
+			"board_order": ["ev_program", "malone"],
+			"heard_statements": ["a_e_bang"],
+			"notebook": {"a_e_bang": {"core": "none", "parts": {}, "time_exact": false, "text": "Агаес Агаес Агаес"}},
+			"characters": {"malone": {"tension": 77}},
+		},
+	}))
+	assert_eq(str(SaveState.read("blue_siren").get("reason")), "version")
+	SettingsStore.set_last_case_id("blue_siren")
+	var opened := Game.open_case(PATH)
+	assert_true(opened.get("ok"))
+	assert_true(opened.get("restarted"))
+	assert_eq(str(opened.get("warning")), UiStrings.SAVE_RESTARTED)
+	var malone: Dictionary = (Game.party_state().get("characters") as Dictionary).get("malone")
+	assert_eq(int(malone.get("tension")), 30)
+	assert_eq(Game.party_state().get("heard_statements"), [])
+	assert_eq(Game.notebook_rows().size(), 0)
+	var fresh := rules.fresh_state()
+	fresh["board_order"] = ["ev_program", "malone"]
+	assert_true(SaveState.write_state("blue_siren", hash, fresh))
+	var loaded := SaveState.read("blue_siren")
+	assert_true(loaded.get("ok"))
+	assert_eq(int((loaded.get("state") as Dictionary).get("save_version", -1)), -1)
+	var back: Dictionary = rules.normalize(loaded.get("state"))
+	assert_eq(back.get("board_order"), ["ev_program", "malone"])
+	assert_eq(TimeBoard.row_ids(TimeBoard.build(rules, back)).slice(0, 2), ["ev_program", "ev_scene"])
+	_end()
+
+
 func test_old_version_starts_the_case_anew() -> void:
 	_begin()
 	var rules := RulesEngine.load_path(PATH)
