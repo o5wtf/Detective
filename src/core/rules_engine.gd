@@ -741,6 +741,7 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 	for part in statement_parts(statement_id):
 		if part is Dictionary:
 			known[str((part as Dictionary).get("id", ""))] = part
+	var part_quotes: Dictionary = heard.get("part_quotes", {}) if heard.get("part_quotes") is Dictionary else {}
 	var has_time := not times.is_empty()
 	for part_id in part_coverages.keys():
 		var pid := str(part_id)
@@ -752,6 +753,8 @@ func record_statement(state: Dictionary, character_id: String, statement_id: Str
 		var part: Dictionary = known[pid]
 		if str(part.get("type", "")) == "time":
 			coverage = "full" if has_time else "none"
+		elif coverage != "none" and not SpokenTime.contains_quote(str(part_quotes.get(pid, "")), reply_text):
+			coverage = "none"
 		var old := str(parts_now.get(pid, "none"))
 		if int(ranks.get(coverage, 0)) > int(ranks.get(old, 0)):
 			parts_now[pid] = coverage

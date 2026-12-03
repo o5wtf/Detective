@@ -144,7 +144,8 @@ func test_wrong_numeric_time_does_not_count_and_hearsay_is_labeled() -> void:
 	assert_true(_format_times(entry).contains("22:10"))
 	assert_false(str(entry.get("text", "")).contains("в 23:35"))
 	var source: Dictionary = ((entry.get("parts") as Dictionary))
-	assert_eq(str(source.get("source", "none")), "full")
+	assert_eq(str(source.get("source", "none")), "none")
+	assert_false(str(entry.get("text", "")).contains("своими глазами"))
 
 
 func test_editor_splits_a_statement_and_keeps_lock_parts() -> void:
@@ -167,10 +168,12 @@ func test_a_new_entry_replaces_the_old_note() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
 	var first := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {}, "Пратт шёл наверх", _say("Пратт шёл наверх"))
-	var second := rules.record_statement(first.get("state"), "agnes", "a_e_pratt_up", "full", {"manner": "full"}, "Пратт шёл наверх на цыпочках по лестнице", _say("на цыпочках по лестнице"))
+	var heard := _say("видела сама")
+	heard["part_quotes"] = {"source": "видела сама"}
+	var second := rules.record_statement(first.get("state"), "agnes", "a_e_pratt_up", "full", {"source": "full"}, "Пратт шёл наверх, видела сама", heard)
 	var text := str((((second.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text"))
 	assert_true(text.contains("Пратт шёл наверх"), text)
-	assert_true(text.contains("на цыпочках по лестнице"), text)
+	assert_true(text.contains("своими глазами"), text)
 	assert_false(text.contains("перья"))
 
 
@@ -272,6 +275,10 @@ func test_checker_sees_a_short_essence_and_entry_is_optional() -> void:
 	var required: Array = ((item.get("items") as Dictionary).get("required") as Array)
 	assert_false(required.has("entry"))
 	assert_true(required.has("quote"))
+	var part_item: Dictionary = ((((item.get("items") as Dictionary).get("properties") as Dictionary).get("parts") as Dictionary).get("items") as Dictionary)
+	var part_required: Array = part_item.get("required", [])
+	assert_true(part_required.has("quote"))
+	assert_true(str(PromptCopy.text("check_rules")).contains("своя quote"))
 	assert_true(required.has("time_said"))
 	assert_true(required.has("fuzzy"))
 	assert_true(required.has("id"))
@@ -398,6 +405,61 @@ func test_forbidden_time_still_counts() -> void:
 	assert_false(str(entry.get("text", "")).contains("в 23:35"))
 
 
+func test_an_optional_part_needs_its_own_quote() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var reply := "Сначала Пратт шёл наверх. Затем Пратт спустился белый как мел и заперся в конторе."
+	var bare := StatementCheck.apply(rules, state, "agnes", reply, {
+		"statements": [{
+			"id": "a_e_pratt_up",
+			"core": "full",
+			"parts": [{"id": "source", "coverage": "full"}],
+			"quote": "Пратт шёл наверх",
+			"time_said": "",
+			"fuzzy": false,
+			"fuzzy_phrase": "",
+			"approx_center": "",
+		}],
+	})
+	var bare_entry: Dictionary = ((bare.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
+	assert_false(str(bare_entry.get("text", "")).contains("своими глазами"))
+	assert_eq(str((bare_entry.get("parts") as Dictionary).get("source", "none")), "none")
+	assert_true(_detail_empty(rules, bare.get("state"), "a_e_pratt_up", "источник"))
+	var foreign := StatementCheck.apply(rules, state, "agnes", reply, {
+		"statements": [{
+			"id": "a_e_pratt_up",
+			"core": "full",
+			"parts": [{"id": "source", "coverage": "full", "quote": "видела сама"}],
+			"quote": "Пратт шёл наверх",
+			"time_said": "",
+			"fuzzy": false,
+			"fuzzy_phrase": "",
+			"approx_center": "",
+		}],
+	})
+	var foreign_entry: Dictionary = ((foreign.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
+	assert_false(str(foreign_entry.get("text", "")).contains("своими глазами"))
+	assert_eq(str((foreign_entry.get("parts") as Dictionary).get("source", "none")), "none")
+	assert_true(_detail_empty(rules, foreign.get("state"), "a_e_pratt_up", "источник"))
+	var said_reply := "Пратт шёл наверх, видела сама."
+	var said := StatementCheck.apply(rules, state, "agnes", said_reply, {
+		"statements": [{
+			"id": "a_e_pratt_up",
+			"core": "full",
+			"parts": [{"id": "source", "coverage": "full", "quote": "видела сама"}],
+			"quote": "Пратт шёл наверх",
+			"time_said": "",
+			"fuzzy": false,
+			"fuzzy_phrase": "",
+			"approx_center": "",
+		}],
+	})
+	var said_entry: Dictionary = ((said.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
+	assert_true(str(said_entry.get("text", "")).contains("своими глазами"))
+	assert_eq(str((said_entry.get("parts") as Dictionary).get("source", "none")), "full")
+	assert_false(_detail_empty(rules, said.get("state"), "a_e_pratt_up", "источник"))
+
+
 func test_two_statements_in_one_reply_are_both_recorded() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
@@ -490,6 +552,16 @@ func test_editor_writes_a_reveal_note() -> void:
 	assert_eq(PartEditor.set_reveal_note(data, "нет", "правда"), "нет такого слоя")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "  "), "пустая пометка")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "Мэлоун уходил из бара"), "")
+
+
+func _detail_empty(rules: RulesEngine, state: Dictionary, statement_id: String, part_name: String) -> bool:
+	for row in rules.notebook(state):
+		if not (row is Dictionary) or str((row as Dictionary).get("id", "")) != statement_id:
+			continue
+		for line in (row as Dictionary).get("details", []):
+			if line is Dictionary and str((line as Dictionary).get("name", "")) == part_name:
+				return (line as Dictionary).get("empty") == true
+	return true
 
 
 func _format_times(entry: Dictionary) -> String:

@@ -94,8 +94,14 @@ static func apply(rules: RulesEngine, state: Dictionary, character_id: String, r
 		verdict["time_said"] = str(heard.get("time_said", ""))
 		verdict["fuzzy"] = heard.get("fuzzy") == true
 		var coverages := {}
+		var part_quotes := {}
 		for part in _rows(row.get("parts")):
-			coverages[str(part.get("id", "")).strip_edges()] = _coverage(part.get("coverage", part.get("spoken", "")))
+			var part_id := str(part.get("id", "")).strip_edges()
+			if part_id == "":
+				continue
+			coverages[part_id] = _coverage(part.get("coverage", part.get("spoken", "")))
+			part_quotes[part_id] = str(part.get("quote", "")).strip_edges()
+		heard["part_quotes"] = part_quotes
 		var recorded := rules.record_statement(working, character_id, id, _coverage(row.get("core", "")), coverages, blob, heard)
 		if recorded.get("added") == true:
 			working = recorded.get("state", working)
@@ -389,8 +395,9 @@ static func _schema() -> Dictionary:
 								"properties": {
 									"id": {"type": "string"},
 									"coverage": coverage,
+									"quote": {"type": "string"},
 								},
-								"required": ["id", "coverage"],
+								"required": ["id", "coverage", "quote"],
 							},
 						},
 						"quote": {"type": "string"},
