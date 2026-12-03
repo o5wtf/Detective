@@ -66,9 +66,7 @@ func test_time_part_stays_off_the_clock_until_spoken() -> void:
 	var rules := RulesEngine.load_path()
 	var state := rules.fresh_state()
 	state["heard_statements"] = ["a_e_pratt_up"]
-	var placed := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
-	assert_eq(int(placed.get("from")), 23 * 60 + 35)
-	assert_false(bool(placed.get("vague")))
+	assert_eq(_lane_of(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up"), -1)
 	state["notebook"] = {
 		"a_e_pratt_up": {"core": "full", "parts": {"time": "none"}, "time_exact": false, "text": "Агнес видела Пратта на лестнице"},
 	}
@@ -81,15 +79,16 @@ func test_time_part_stays_off_the_clock_until_spoken() -> void:
 			assert_true(str((item as Dictionary).get("text")).contains("лестнице"))
 	assert_true(quiet)
 	(state.get("notebook") as Dictionary)["a_e_pratt_up"] = {
-		"core": "full", "parts": {"time": "full"}, "time_exact": false, "text": "около половины двенадцатого",
+		"core": "full", "parts": {"time": "full"}, "time_exact": false, "text": "Пратт шёл наверх",
+		"times": [{"kind": "vague", "phrase": "около половины двенадцатого", "at": 23 * 60 + 35}],
 	}
 	var vague := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
-	assert_eq(int(vague.get("from")), 23 * 60 + 35)
+	assert_eq(int(vague.get("from")), 23 * 60 + 35 - 40)
 	assert_true(bool(vague.get("vague")))
-	assert_eq(str(vague.get("body")), "около половины двенадцатого")
+	assert_eq(str(vague.get("body")), "Пратт шёл наверх")
 	((state.get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary)["time_exact"] = true
 	var exact := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
-	assert_false(bool(exact.get("vague")))
+	assert_true(bool(exact.get("vague")))
 	state["notebook"] = {
 		"a_e_pratt_up": {
 			"core": "full", "parts": {"time": "full"}, "time_exact": true, "text": "Пратт шёл наверх, в 23:35",
@@ -117,9 +116,12 @@ func test_time_part_stays_off_the_clock_until_spoken() -> void:
 	var bar := rules.fresh_state()
 	bar["heard_statements"] = ["m_p_bar"]
 	bar["notebook"] = {"m_p_bar": {"core": "full", "parts": {}, "time_exact": false, "text": "за стойкой", "spoken": "none"}}
-	var stayed := _card(_row(TimeBoard.build(rules, bar), "malone"), "place", "m_p_bar")
-	assert_eq(int(stayed.get("from")), 21 * 60)
-	assert_true(int(stayed.get("to")) > int(stayed.get("from")))
+	assert_eq(_lane_of(_row(TimeBoard.build(rules, bar), "malone"), "place", "m_p_bar"), -1)
+	var named := false
+	for item in TimeBoard.build(rules, bar).get("untimed", []):
+		if item is Dictionary and str((item as Dictionary).get("id")) == "m_p_bar":
+			named = true
+	assert_true(named)
 
 
 func test_saved_order_keeps_later_rows_at_the_end() -> void:
@@ -131,6 +133,10 @@ func test_saved_order_keeps_later_rows_at_the_end() -> void:
 	assert_eq(TimeBoard.row_ids(TimeBoard.build(rules, fresh)), ["ev_scene", "ev_autopsy", "ev_program"])
 	var state := rules.fresh_state()
 	state["heard_statements"] = ["v_p_stage2", "m_p_bar"]
+	state["notebook"] = {
+		"v_p_stage2": {"core": "full", "text": "пела", "times": [{"kind": "interval", "phrase": "с девяти", "from_at": 23 * 60 + 15, "to_at": 1440 + 30}]},
+		"m_p_bar": {"core": "full", "text": "за стойкой", "times": [{"kind": "interval", "phrase": "с девяти", "from_at": 21 * 60, "to_at": 23 * 60 + 20}]},
+	}
 	state["board_order"] = []
 	assert_eq(TimeBoard.row_ids(TimeBoard.build(rules, state)).slice(0, 2), ["malone", "vivian"])
 	state["board_order"] = ["ev_autopsy"]
@@ -195,6 +201,15 @@ func _picture(rules: RulesEngine) -> Dictionary:
 		"malone_l_bar", "m_p_alley", "m_p_bar2", "m_e_break", "m_e_flap", "m_e_alone",
 		"vivian_l_alive/v_e_tape", "malone_l_threat",
 	]
+	state["notebook"] = {
+		"malone_l_bar": {"core": "full", "text": "наливал", "times": [{"kind": "interval", "phrase": "с половины двенадцатого", "from_at": 23 * 60 + 20, "to_at": 1440 + 35}]},
+		"m_p_alley": {"core": "full", "text": "двор", "times": [{"kind": "interval", "phrase": "во дворе", "from_at": 23 * 60 + 20, "to_at": 23 * 60 + 50}]},
+		"m_p_bar2": {"core": "full", "text": "стойка", "times": [{"kind": "interval", "phrase": "снова за стойкой", "from_at": 23 * 60 + 50, "to_at": 1440 + 35}]},
+		"m_e_break": {"core": "full", "text": "выбил дверь", "times": [{"kind": "exact", "phrase": "сорок минут первого", "at": 1440 + 40}]},
+		"m_e_flap": {"core": "full", "text": "лента", "times": [{"kind": "exact", "phrase": "00:41", "at": 1440 + 41}]},
+		"m_e_alone": {"core": "full", "text": "одна", "times": [{"kind": "exact", "phrase": "00:42", "at": 1440 + 42}]},
+		"vivian_l_alive/v_e_tape": {"core": "full", "text": "магнитофон", "times": [{"kind": "exact", "phrase": "23:10", "at": 23 * 60 + 10}]},
+	}
 	(state.get("opened_evidence") as Array).append("ev_cloakbook")
 	var malone: Dictionary = (state.get("characters") as Dictionary).get("malone")
 	(malone.get("removed_layers") as Array).append("malone_l_bar")

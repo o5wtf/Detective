@@ -32,8 +32,15 @@ static func build(rules: RulesEngine, state: Dictionary) -> Dictionary:
 				by_character[owner] = {"place": [], "activity": [], "event": []}
 				born_character[owner] = index
 			var kind := str(card.get("kind", ""))
-			if kind == "place" or kind == "activity" or kind == "event":
+			if kind != "place" and kind != "activity" and kind != "event":
+				kind = "event"
+			var marks: Array = card.get("marks", []) if card.get("marks") is Array else []
+			if marks.is_empty():
 				((by_character[owner] as Dictionary)[kind] as Array).append(card)
+			else:
+				for mark in marks:
+					if mark is Dictionary:
+						((by_character[owner] as Dictionary)[kind] as Array).append(_mark_card(card, mark))
 		else:
 			untimed.append({
 				"id": statement_id,
@@ -153,6 +160,19 @@ static func _spoken_characters(state: Dictionary) -> Dictionary:
 				found[str(character_id)] = true
 				break
 	return found
+
+
+static func _mark_card(card: Dictionary, mark: Dictionary) -> Dictionary:
+	var copy := card.duplicate(true)
+	copy["id"] = str(mark.get("id", card.get("id", "")))
+	copy["from"] = mark.get("from")
+	copy["to"] = mark.get("to")
+	copy["point"] = mark.get("point", false)
+	copy["vague"] = mark.get("vague", false)
+	copy["fuzzy"] = mark.get("fuzzy", false)
+	copy["time_label"] = str(mark.get("time_label", ""))
+	copy["timed"] = true
+	return copy
 
 
 static func row_ids(layout: Dictionary) -> Array:

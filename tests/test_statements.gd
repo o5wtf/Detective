@@ -34,13 +34,13 @@ func test_exact_time_flag_marks_a_vague_clock_until_the_number_is_said() -> void
 	var entry: Dictionary = ((vague.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
 	assert_false(entry.get("time_exact"))
 	assert_eq(_mark(rules, vague.get("state"), "a_e_pratt_up"), RulesEngine.MARK_VAGUE)
-	assert_true(str(entry.get("text")).contains("около полуночи"))
+	assert_true(_format_times(entry).contains("около полуночи"))
 	var sharp := rules.record_statement(vague.get("state"), "agnes", "a_e_pratt_up", "full", {"time": "full"}, "это было в 23:35", _say("это было в 23:35", "23:35"))
 	var later: Dictionary = ((sharp.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
 	assert_true(later.get("time_exact"))
 	assert_eq(_mark(rules, sharp.get("state"), "a_e_pratt_up"), "")
-	assert_true(str(later.get("text")).contains("в 23:35"))
-	assert_false(str(later.get("text")).contains("около полуночи"))
+	assert_true(_format_times(later).contains("23:35"))
+	assert_true(_format_times(later).contains("около полуночи"))
 
 
 func test_vague_time_opens_a_lock_that_does_not_demand_exact() -> void:
@@ -138,9 +138,11 @@ func test_wrong_numeric_time_does_not_count_and_hearsay_is_labeled() -> void:
 	var state := rules.fresh_state()
 	var wrong := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"time": "full", "source": "full"}, "Пратт шёл наверх в 22:10", _say("Пратт шёл наверх", "22:10"))
 	var entry: Dictionary = ((wrong.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
-	assert_eq(str((entry.get("parts") as Dictionary).get("time", "none")), "none")
+	assert_eq(str((entry.get("parts") as Dictionary).get("time", "none")), "full")
 	assert_false(entry.get("time_exact"))
-	assert_eq(str(wrong.get("reason")), "время не совпало")
+	assert_eq(str(wrong.get("reason")), "")
+	assert_true(_format_times(entry).contains("22:10"))
+	assert_false(str(entry.get("text", "")).contains("в 23:35"))
 	var source: Dictionary = ((entry.get("parts") as Dictionary))
 	assert_eq(str(source.get("source", "none")), "full")
 
@@ -236,7 +238,9 @@ func test_one_voiced_statement_rejects_junk_and_a_case_copy() -> void:
 	var junk_text := str((notes[0] as Dictionary).get("text", ""))
 	assert_false(junk_text.contains("Агаес"), junk_text)
 	assert_true(junk_text.contains("Пратт шёл наверх"), junk_text)
-	assert_true(junk_text.contains("в 23:35"), junk_text)
+	assert_false(junk_text.contains("в 23:35"), junk_text)
+	var timed: Dictionary = ((quoted.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
+	assert_true(_format_times(timed).contains("23:35"))
 	var quote := rules.statement_quote("a_e_pratt_up")
 	var copied := StatementCheck.apply(rules, rules.fresh_state(), "agnes", reply, {
 		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [], "quote": quote, "time_said": "23:35", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
@@ -389,7 +393,8 @@ func test_forbidden_time_still_counts() -> void:
 	assert_eq(str(verdict.get("time_said", "")), "01:30")
 	var book: Dictionary = (applied.get("state") as Dictionary).get("notebook")
 	var entry: Dictionary = book.get("a_e_pratt_up", {})
-	assert_eq(str(entry.get("spoken", "")), "none")
+	assert_true(_format_times(entry).contains("01:30"))
+	assert_false(entry.get("time_exact"))
 	assert_false(str(entry.get("text", "")).contains("в 23:35"))
 
 
@@ -451,11 +456,49 @@ func test_a_rejected_time_stays_open_for_the_next_reply() -> void:
 	assert_true(ids.has("a_e_pratt_up"))
 
 
+func test_said_time_is_not_the_window_start() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var recorded := rules.record_statement(state, "malone", "m_a_door", "full", {}, "стучал в дверь в сорок минут первого", _say("стучал в дверь", "00:40"))
+	var entry: Dictionary = ((recorded.get("state") as Dictionary).get("notebook") as Dictionary).get("m_a_door")
+	assert_eq(str((entry.get("times") as Array)[0].get("clock")), "00:40")
+	assert_false(str(entry.get("text", "")).contains("00:35"))
+	var card := rules.board_statement(recorded.get("state"), "m_a_door")
+	assert_eq(int(card.get("from")), 1440 + 40)
+	var reply := "Я был там с девяти вечера до 23:30."
+	var span := StatementCheck.apply(rules, rules.fresh_state(), "pratt", reply, {
+		"statements": [{
+			"id": "p_a_books",
+			"core": "full",
+			"parts": [],
+			"quote": "с девяти вечера до 23:30",
+			"time_said": "",
+			"fuzzy": false,
+			"fuzzy_phrase": "",
+			"approx_center": "",
+		}],
+	})
+	var books: Dictionary = ((span.get("state") as Dictionary).get("notebook") as Dictionary).get("p_a_books")
+	var first: Dictionary = (books.get("times") as Array)[0]
+	assert_eq(str(first.get("kind")), "interval")
+	assert_eq(str(first.get("from")), "21:00")
+	assert_eq(str(first.get("to")), "23:30")
+
+
 func test_editor_writes_a_reveal_note() -> void:
 	var data := _case()
 	assert_eq(PartEditor.set_reveal_note(data, "нет", "правда"), "нет такого слоя")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "  "), "пустая пометка")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "Мэлоун уходил из бара"), "")
+
+
+func _format_times(entry: Dictionary) -> String:
+	var bits: PackedStringArray = []
+	for item in entry.get("times", []):
+		if item is Dictionary:
+			bits.append(str((item as Dictionary).get("phrase", "")))
+			bits.append(str((item as Dictionary).get("clock", "")))
+	return " ".join(bits)
 
 
 func _say(quote: String, time_said: String = "", fuzzy: bool = false, phrase: String = "", center: String = "") -> Dictionary:

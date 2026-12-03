@@ -303,7 +303,9 @@ static func _complete(rules: RulesEngine, book: Dictionary, statement_id: String
 		if part is Dictionary and str(parts.get(str((part as Dictionary).get("id", "")), "none")) != "full":
 			return false
 	if rules.case_clock_of(statement_id) >= 0 and (entry as Dictionary).get("time_exact") != true and str((entry as Dictionary).get("spoken", "none")) != "fuzzy":
-		return false
+		var times = (entry as Dictionary).get("times", [])
+		if not (times is Array) or (times as Array).is_empty():
+			return false
 	return true
 
 
