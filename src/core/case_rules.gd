@@ -529,6 +529,11 @@ func _optional_text(obj: Dictionary, where: String) -> void:
 		_add("bad_type", where, "Поле «подробности» другого типа")
 	if obj.has("notebook_important") and typeof(obj.get("notebook_important")) != TYPE_BOOL:
 		_add("bad_type", where, "Поле «важность для блокнота» другого типа")
+	if obj.has("note"):
+		if typeof(obj.get("note")) != TYPE_STRING:
+			_add("bad_type", where, "Поле «заметка» другого типа")
+		elif str(obj.get("note")).strip_edges() == "":
+			_add("note", where, "Заметка пустая")
 
 
 func _walk_layers(ch: Dictionary, rows: Array, parent: String, parent_cov: Dictionary, has_parent: bool) -> void:
@@ -681,6 +686,11 @@ func _legend(layer: Dictionary, where: String) -> void:
 		_add("empty", where, "Текст пустой")
 	if body.has("details") and typeof(body.get("details")) != TYPE_STRING:
 		_add("bad_type", where, "Поле «подробности» другого типа")
+	if body.has("note"):
+		if typeof(body.get("note")) != TYPE_STRING:
+			_add("bad_type", where, "Поле «заметка» другого типа")
+		elif str(body.get("note")).strip_edges() == "":
+			_add("note", where, "Заметка пустая")
 	if body.has("weak_spots") and typeof(body.get("weak_spots")) != TYPE_STRING:
 		_add("bad_type", where, "Поле «слабые места» другого типа")
 	if layer.has("events_default") and str(layer.get("events_default")) != "hide" and str(layer.get("events_default")) != "keep":
@@ -788,6 +798,10 @@ func _locks() -> void:
 
 
 func _finish_statement(statement_id, row: Dictionary, source: Dictionary, where: String) -> void:
+	if typeof(source.get("note", "")) == TYPE_STRING:
+		var note := str(source.get("note", "")).strip_edges()
+		if note != "":
+			row["note"] = note
 	statements[statement_id] = row
 	_attach_parts(source, statement_id, where)
 
@@ -826,9 +840,65 @@ func _attach_parts(source: Dictionary, statement_id, where: String) -> void:
 		var value := str(part.get("value", "")).strip_edges()
 		if part_type == "time" and value != "":
 			_tmin(value, where)
-		clean.append({"id": part_id, "name": name, "type": part_type, "value": value})
+		var part_note := ""
+		if part.has("note"):
+			if typeof(part.get("note")) != TYPE_STRING:
+				_add("bad_type", where, "Поле «вставка» другого типа")
+				continue
+			part_note = str(part.get("note")).strip_edges()
+			if part_note == "" and part_type != "time":
+				_add("note", where, "Вставка части пустая")
+		var packed := {"id": part_id, "name": name, "type": part_type, "value": value}
+		if part_note != "":
+			packed["note"] = part_note
+		clean.append(packed)
+	_note_against_parts(source, clean, where)
 	if statements.has(statement_id):
 		statements[statement_id]["parts"] = clean
+
+
+## Заметка не содержит значений частей, вставки их не повторяют.
+## Час подставляется сам, поэтому у части «время» своей вставки нет.
+func _note_against_parts(source: Dictionary, parts: Array, where: String) -> void:
+	var note := str(source.get("note", "")) if typeof(source.get("note", "")) == TYPE_STRING else ""
+	for part in parts:
+		if not (part is Dictionary):
+			continue
+		if _note_has(note, str((part as Dictionary).get("value", ""))):
+			_add("note_part", where, "Заметка содержит значение части")
+			break
+	for part in parts:
+		if not (part is Dictionary):
+			continue
+		var body := part as Dictionary
+		if str(body.get("type", "")) == "time" and str(body.get("note", "")).strip_edges() != "":
+			_add("note_part", where, "У части «время» вставка не пишется: час подставится сам")
+			break
+	for part in parts:
+		if not (part is Dictionary):
+			continue
+		var piece := part as Dictionary
+		if str(piece.get("type", "")) == "time":
+			continue
+		var insert := str(piece.get("note", "")).strip_edges()
+		if insert == "":
+			continue
+		if _note_has(note, insert):
+			_add("note_part", where, "Заметка повторяет вставку")
+			return
+		for other in parts:
+			if not (other is Dictionary) or other == part:
+				continue
+			if _note_has(insert, str((other as Dictionary).get("value", ""))):
+				_add("note_part", where, "Вставка повторяет значение другой части")
+				return
+
+
+func _note_has(hay: String, needle: String) -> bool:
+	var piece := SpokenTime.normalize(needle)
+	if piece.length() < 2:
+		return false
+	return SpokenTime.normalize(hay).contains(piece)
 
 
 func _lock_parts(card: Dictionary, statement, where: String) -> void:

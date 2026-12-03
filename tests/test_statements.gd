@@ -7,7 +7,7 @@ const PATH := "res://cases/blue_siren.json"
 func test_core_without_the_needed_part_does_not_open_the_layer() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
-	var recorded := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {}, "Пратт шёл наверх", "Пратт шёл наверх")
+	var recorded := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {}, "Пратт шёл наверх", _say("Пратт шёл наверх"))
 	assert_true(recorded.get("added"))
 	var turn := rules.apply(recorded.get("state"), "pratt", {"retell": ["a_e_pratt_up"]})
 	assert_false((turn.get("removed") as Array).has("pratt_l_office"))
@@ -16,13 +16,13 @@ func test_core_without_the_needed_part_does_not_open_the_layer() -> void:
 func test_a_part_stays_on_its_own_statement() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
-	var recorded := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"item": "full", "time": "full"}, "Пратт шёл наверх в 23:35", "Пратт шёл наверх в 23:35")
+	var recorded := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"item": "full", "time": "full"}, "Пратт шёл наверх в 23:35", _say("Пратт шёл наверх", "23:35"))
 	var book: Dictionary = (recorded.get("state") as Dictionary).get("notebook")
 	var entry: Dictionary = book.get("a_e_pratt_up")
 	assert_eq(str((entry.get("parts") as Dictionary).get("time")), "full")
 	assert_false((entry.get("parts") as Dictionary).has("item"))
 	assert_false(book.has("v_f_pratt"))
-	var other := rules.record_statement(recorded.get("state"), "vivian", "v_f_pratt", "none", {"time": "full"}, "", "в 23:35")
+	var other := rules.record_statement(recorded.get("state"), "vivian", "v_f_pratt", "none", {"time": "full"}, "в 23:35", _say("в 23:35", "23:35"))
 	assert_false(other.get("added"))
 	assert_false(((other.get("state") as Dictionary).get("notebook") as Dictionary).has("v_f_pratt"))
 
@@ -30,22 +30,23 @@ func test_a_part_stays_on_its_own_statement() -> void:
 func test_exact_time_flag_marks_a_vague_clock_until_the_number_is_said() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
-	var vague := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"time": "full"}, "около полуночи Пратт шёл наверх", "около полуночи Пратт шёл наверх")
+	var vague := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"time": "full"}, "около полуночи Пратт шёл наверх", _say("около полуночи", "", true, "около полуночи", "00:00"))
 	var entry: Dictionary = ((vague.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
 	assert_false(entry.get("time_exact"))
 	assert_eq(_mark(rules, vague.get("state"), "a_e_pratt_up"), RulesEngine.MARK_VAGUE)
-	var sharp := rules.record_statement(vague.get("state"), "agnes", "a_e_pratt_up", "full", {"time": "full"}, "это было в 23:35", "это было в 23:35")
+	assert_true(str(entry.get("text")).contains("около полуночи"))
+	var sharp := rules.record_statement(vague.get("state"), "agnes", "a_e_pratt_up", "full", {"time": "full"}, "это было в 23:35", _say("это было в 23:35", "23:35"))
 	var later: Dictionary = ((sharp.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
 	assert_true(later.get("time_exact"))
 	assert_eq(_mark(rules, sharp.get("state"), "a_e_pratt_up"), "")
-	assert_eq(str(later.get("text")), "это было в 23:35")
+	assert_true(str(later.get("text")).contains("в 23:35"))
 	assert_false(str(later.get("text")).contains("около полуночи"))
 
 
 func test_vague_time_opens_a_lock_that_does_not_demand_exact() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
-	var vague := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"time": "full"}, "около полуночи Пратт шёл наверх", "около полуночи Пратт шёл наверх")
+	var vague := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"time": "full"}, "около полуночи Пратт шёл наверх", _say("около полуночи", "", true, "около полуночи", "00:00"))
 	var turn := rules.apply(vague.get("state"), "pratt", {"retell": ["a_e_pratt_up"]})
 	assert_true((turn.get("removed") as Array).has("pratt_l_office"))
 
@@ -85,10 +86,12 @@ func test_spoken_lie_and_confession_use_the_admission_line() -> void:
 func test_retell_needs_the_parts_the_lock_asks_for() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
-	var partial := rules.record_statement(state, "agnes", "a_e_pratt_up", "partial", {"time": "full"}, "около полуночи", "около полуночи")
+	var partial := rules.record_statement(state, "agnes", "a_e_pratt_up", "partial", {"time": "full"}, "около полуночи", _say("около полуночи", "", true, "около полуночи", "00:00"))
+	assert_false(partial.get("added"))
+	assert_eq(str(partial.get("reason")), "суть неполная")
 	var early := rules.apply(partial.get("state"), "pratt", {"retell": ["a_e_pratt_up"]})
 	assert_false((early.get("removed") as Array).has("pratt_l_office"))
-	var full := rules.record_statement(partial.get("state"), "agnes", "a_e_pratt_up", "full", {"time": "full"}, "Пратт шёл наверх", "около полуночи Пратт шёл наверх")
+	var full := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"time": "full"}, "около полуночи Пратт шёл наверх", _say("Пратт шёл наверх", "", true, "около полуночи", "00:00"))
 	var turn := rules.apply(full.get("state"), "pratt", {"retell": ["a_e_pratt_up"]})
 	assert_true((turn.get("removed") as Array).has("pratt_l_office"))
 
@@ -133,13 +136,13 @@ func test_developer_mode_does_not_use_the_stub() -> void:
 func test_wrong_numeric_time_does_not_count_and_hearsay_is_labeled() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
-	var wrong := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"time": "full", "source": "full"}, "Пратт шёл наверх в 22:10", "Пратт шёл наверх в 22:10")
+	var wrong := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {"time": "full", "source": "full"}, "Пратт шёл наверх в 22:10", _say("Пратт шёл наверх", "22:10"))
 	var entry: Dictionary = ((wrong.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up")
 	assert_eq(str((entry.get("parts") as Dictionary).get("time", "none")), "none")
 	assert_false(entry.get("time_exact"))
-	var clean := StatementCheck.sanitize(rules, "Мэлоун видел Пратта в 23:35", "Пратт шёл в 23:35")
-	assert_false(clean.contains("Мэлоун"))
-	assert_true(clean.contains("23:35"))
+	assert_eq(str(wrong.get("reason")), "время не совпало")
+	var source: Dictionary = ((entry.get("parts") as Dictionary))
+	assert_eq(str(source.get("source", "none")), "full")
 
 
 func test_editor_splits_a_statement_and_keeps_lock_parts() -> void:
@@ -161,10 +164,11 @@ func test_editor_splits_a_statement_and_keeps_lock_parts() -> void:
 func test_a_new_entry_replaces_the_old_note() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var state := rules.fresh_state()
-	var first := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {}, "Пратт следом на цыпочках перья распускал", "Пратт следом на цыпочках перья распускал")
-	var second := rules.record_statement(first.get("state"), "agnes", "a_e_pratt_up", "full", {}, "Пратт поднялся наверх следом за Мэлоуном", "Пратт поднялся наверх следом за Мэлоуном")
+	var first := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {}, "Пратт шёл наверх", _say("Пратт шёл наверх"))
+	var second := rules.record_statement(first.get("state"), "agnes", "a_e_pratt_up", "full", {"manner": "full"}, "Пратт шёл наверх на цыпочках по лестнице", _say("на цыпочках по лестнице"))
 	var text := str((((second.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text"))
-	assert_eq(text, "Пратт поднялся наверх следом за Мэлоуном")
+	assert_true(text.contains("Пратт шёл наверх"), text)
+	assert_true(text.contains("на цыпочках по лестнице"), text)
 	assert_false(text.contains("перья"))
 
 
@@ -195,7 +199,7 @@ func test_none_rows_do_not_fill_the_notebook_or_the_board() -> void:
 	for row in board.get("rows", []):
 		if row is Dictionary:
 			assert_false(str((row as Dictionary).get("kind", "")) == "character")
-	var direct := rules.record_statement(state, "agnes", "a_e_pratt_up", "none", {"time": "full"}, "Пратт шёл наверх", "Пратт шёл наверх")
+	var direct := rules.record_statement(state, "agnes", "a_e_pratt_up", "none", {"time": "full"}, "Пратт шёл наверх", _say("Пратт шёл наверх", "23:35"))
 	assert_false(direct.get("added"))
 	assert_eq((direct.get("state") as Dictionary).get("heard_statements"), [])
 
@@ -208,40 +212,43 @@ func test_one_voiced_statement_rejects_junk_and_a_case_copy() -> void:
 	for card in StatementCheck.candidates(rules, state, "agnes", []):
 		var id := str(card.get("id", ""))
 		if id == "a_e_pratt_up":
-			rows.append({"id": id, "core": "full", "parts": [{"id": "time", "coverage": "full"}], "entry": "Агаес Агаес Агаес"})
+			rows.append({"id": id, "core": "full", "parts": [{"id": "time", "coverage": "full"}], "quote": "Агаес Агаес Агаес", "time_said": "23:35", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""})
 		else:
-			rows.append({"id": id, "core": "none", "parts": [], "entry": "Агаес Агаес Агаес"})
+			rows.append({"id": id, "core": "none", "parts": [], "quote": "Агаес Агаес Агаес", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""})
 	var junk := StatementCheck.apply(rules, state, "agnes", reply, {
 		"statements": rows,
 		"handover": [],
 		"consent": [],
 		"confessed": [],
 	})
-	var heard: Array = (junk.get("state") as Dictionary).get("heard_statements")
-	assert_eq(heard, ["a_e_pratt_up"])
-	var notes: Array = rules.notebook((junk.get("state") as Dictionary))
-	assert_eq(notes.size(), 1)
-	var junk_text := str((notes[0] as Dictionary).get("text", ""))
-	assert_false(junk_text.contains("Агаес"), junk_text)
-	assert_true(junk_text.contains("Пратт"), junk_text)
-	var quote := rules.statement_quote("a_e_pratt_up")
-	var copied := StatementCheck.apply(rules, rules.fresh_state(), "agnes", reply, {
-		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [], "entry": quote}],
+	assert_eq((junk.get("added") as Array), [])
+	assert_eq((junk.get("state") as Dictionary).get("heard_statements"), [])
+	var quoted := StatementCheck.apply(rules, state, "agnes", reply, {
+		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [{"id": "time", "coverage": "full"}], "quote": "Пратт на цыпочках", "time_said": "23:35", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
 		"handover": [],
 		"consent": [],
 		"confessed": [],
 	})
-	var copy_text := ""
-	for row in rules.notebook(copied.get("state")):
-		if row is Dictionary and str((row as Dictionary).get("id")) == "a_e_pratt_up":
-			copy_text = str((row as Dictionary).get("text", ""))
-	assert_false(copy_text == quote, copy_text)
-	assert_false(copy_text.contains("шёл наверх"), copy_text)
-	var kept := rules.record_statement((junk.get("state") as Dictionary), "agnes", "a_e_pratt_up", "full", {}, "Агаес Агаес Агаес", reply)
-	var kept_text := str((((kept.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text"))
+	var heard: Array = (quoted.get("state") as Dictionary).get("heard_statements")
+	assert_eq(heard, ["a_e_pratt_up"])
+	var notes: Array = rules.notebook((quoted.get("state") as Dictionary))
+	assert_eq(notes.size(), 1)
+	var junk_text := str((notes[0] as Dictionary).get("text", ""))
+	assert_false(junk_text.contains("Агаес"), junk_text)
+	assert_true(junk_text.contains("Пратт шёл наверх"), junk_text)
+	assert_true(junk_text.contains("в 23:35"), junk_text)
+	var quote := rules.statement_quote("a_e_pratt_up")
+	var copied := StatementCheck.apply(rules, rules.fresh_state(), "agnes", reply, {
+		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [], "quote": quote, "time_said": "23:35", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	assert_eq((copied.get("added") as Array), [])
+	var kept := rules.record_statement((quoted.get("state") as Dictionary), "agnes", "a_e_pratt_up", "full", {}, reply, _say("Агаес"))
+	assert_false(kept.get("added"))
+	var kept_text := str((((quoted.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text"))
 	assert_eq(kept_text, junk_text)
-	var good := rules.record_statement(rules.fresh_state(), "agnes", "a_e_pratt_up", "full", {}, "Пратт поднялся наверх около 23:35", reply)
-	assert_eq(str((((good.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text")), "Пратт поднялся наверх около 23:35")
 
 
 func test_checker_sees_a_short_essence_and_entry_is_optional() -> void:
@@ -260,20 +267,26 @@ func test_checker_sees_a_short_essence_and_entry_is_optional() -> void:
 	var item: Dictionary = ((request.get("schema") as Dictionary).get("properties") as Dictionary).get("statements")
 	var required: Array = ((item.get("items") as Dictionary).get("required") as Array)
 	assert_false(required.has("entry"))
+	assert_true(required.has("quote"))
+	assert_true(required.has("time_said"))
+	assert_true(required.has("fuzzy"))
 	assert_true(required.has("id"))
 	assert_true(required.has("core"))
 	assert_eq(rules.statement_essence("a_e_bang"), "сверху глухо бухнуло")
 
 
-func test_a_detective_note_may_use_the_case_name_and_a_spelled_hour() -> void:
-	var rules := RulesEngine.load_path(PATH)
-	var clean := StatementCheck.sanitize(rules, "Около 23:00 Мэлоун вышел на улицу", "Бармен Джо в одиннадцать с хвостом намылился под дождь")
-	assert_true(clean.contains("Мэлоун"), clean)
-	assert_true(clean.contains("23:00"), clean)
-	var vague := StatementCheck.sanitize(rules, "Около 00:00 Мэлоун вышел", "это было около полуночи")
-	assert_false(vague.contains("00:00"), vague)
-	var alien := StatementCheck.sanitize(rules, "Мэлоун видел Пратта в 23:35", "Пратт шёл в 23:35")
-	assert_false(alien.contains("Мэлоун"))
+func test_spoken_clock_matches_on_a_circle_and_a_quote_must_be_in_the_reply() -> void:
+	assert_true(SpokenTime.matches(SpokenTime.parse_clock("01:30"), SpokenTime.parse_clock("13:30"), false, SpokenTime.EXACT_MINUTES))
+	assert_false(SpokenTime.matches(SpokenTime.parse_clock("01:00"), SpokenTime.parse_clock("13:00"), true, SpokenTime.EXACT_MINUTES))
+	assert_true(SpokenTime.day_marked("в час ночи"))
+	assert_true(SpokenTime.matches(SpokenTime.parse_clock("23:40"), SpokenTime.parse_clock("23:35"), true, SpokenTime.EXACT_MINUTES))
+	assert_false(SpokenTime.matches(SpokenTime.parse_clock("23:41"), SpokenTime.parse_clock("23:35"), true, SpokenTime.EXACT_MINUTES))
+	assert_true(SpokenTime.matches(SpokenTime.parse_clock("00:00"), SpokenTime.parse_clock("23:35"), true, SpokenTime.FUZZY_MINUTES))
+	assert_false(SpokenTime.matches(SpokenTime.parse_clock("00:00"), SpokenTime.parse_clock("22:40"), true, SpokenTime.FUZZY_MINUTES))
+	assert_true(SpokenTime.contains_quote("Пратт шёл наверх", "  Пратт  шёл\nнаверх "))
+	assert_true(SpokenTime.contains_quote("ещё", "Ещё"))
+	assert_false(SpokenTime.contains_quote("", "Пратт шёл наверх"))
+	assert_false(SpokenTime.contains_quote("Агаес", "Пратт шёл наверх"))
 
 
 func test_presenting_an_inconsistency_counts_as_showing_the_evidence() -> void:
@@ -294,11 +307,51 @@ func test_presenting_an_inconsistency_counts_as_showing_the_evidence() -> void:
 	assert_false(_feed(shown).contains("признал"))
 
 
+func test_a_quote_from_the_previous_reply_still_counts() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	rules.append_log(state, "agnes", {"kind": "reply", "text": "Пратт шёл наверх"})
+	rules.append_log(state, "agnes", {"kind": "reply", "text": "Больше ничего."})
+	var blob := StatementCheck.heard_blob(state, "agnes", "Больше ничего.")
+	var recorded := rules.record_statement(state, "agnes", "a_e_pratt_up", "full", {}, blob, _say("Пратт шёл наверх"))
+	assert_true(recorded.get("added"))
+	assert_true(str((((recorded.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text")).contains("Пратт шёл наверх"))
+
+
+func test_a_note_may_be_absent_and_must_not_repeat_a_part() -> void:
+	var data := _case()
+	assert_true(CaseLoader.load_data(data, "blue_siren").get("ok"))
+	var event := _find_id(data, "a_e_pratt_up")
+	event.erase("note")
+	assert_true(CaseLoader.load_data(data, "blue_siren").get("ok"))
+	event["note"] = "Пратт шёл наверх в 23:35"
+	var bad := CaseLoader.load_data(data, "blue_siren")
+	assert_false(bad.get("ok"))
+	var blob := JSON.stringify(bad.get("errors"))
+	assert_true(blob.contains("Заметка содержит значение части"), blob)
+	event["note"] = "Пратт шёл наверх"
+	var time_part := _find_id(event, "time")
+	time_part["note"] = "в 23:35"
+	var timed := CaseLoader.load_data(data, "blue_siren")
+	assert_false(timed.get("ok"))
+	assert_true(JSON.stringify(timed.get("errors")).contains("час подставится сам"))
+
+
 func test_editor_writes_a_reveal_note() -> void:
 	var data := _case()
 	assert_eq(PartEditor.set_reveal_note(data, "нет", "правда"), "нет такого слоя")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "  "), "пустая пометка")
 	assert_eq(PartEditor.set_reveal_note(data, "malone_l_bar", "Мэлоун уходил из бара"), "")
+
+
+func _say(quote: String, time_said: String = "", fuzzy: bool = false, phrase: String = "", center: String = "") -> Dictionary:
+	return {
+		"quote": quote,
+		"time_said": time_said,
+		"fuzzy": fuzzy,
+		"fuzzy_phrase": phrase,
+		"approx_center": center,
+	}
 
 
 func _mark(rules: RulesEngine, state: Dictionary, statement_id: String) -> String:
@@ -332,3 +385,19 @@ func _strings(rows) -> PackedStringArray:
 func _case() -> Dictionary:
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(PATH))
 	return parsed if parsed is Dictionary else {}
+
+
+func _find_id(node, wanted: String) -> Dictionary:
+	if node is Dictionary:
+		if str((node as Dictionary).get("id", "")) == wanted:
+			return node
+		for key in (node as Dictionary).keys():
+			var found := _find_id((node as Dictionary)[key], wanted)
+			if not found.is_empty():
+				return found
+	elif node is Array:
+		for item in node:
+			var found := _find_id(item, wanted)
+			if not found.is_empty():
+				return found
+	return {}
