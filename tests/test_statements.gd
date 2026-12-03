@@ -168,6 +168,103 @@ func test_a_new_entry_replaces_the_old_note() -> void:
 	assert_false(text.contains("перья"))
 
 
+func test_none_rows_do_not_fill_the_notebook_or_the_board() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var rows: Array = []
+	for card in StatementCheck.candidates(rules, state, "agnes", []):
+		rows.append({
+			"id": str(card.get("id", "")),
+			"core": "none",
+			"parts": [],
+			"entry": "Сверху глухо бухнуло. Пратт спустился белый как мел.",
+		})
+	assert_true(rows.size() > 1, "у Агнес есть показания")
+	var applied := StatementCheck.apply(rules, state, "agnes", "Сегодня просто дождь и больше ничего.", {
+		"statements": rows,
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	var next: Dictionary = applied.get("state")
+	assert_eq(next.get("heard_statements"), [])
+	assert_eq(next.get("notebook"), {})
+	assert_eq(rules.notebook(next).size(), 0)
+	var board := TimeBoard.build(rules, next)
+	assert_eq(board.get("untimed"), [])
+	for row in board.get("rows", []):
+		if row is Dictionary:
+			assert_false(str((row as Dictionary).get("kind", "")) == "character")
+	var direct := rules.record_statement(state, "agnes", "a_e_pratt_up", "none", {"time": "full"}, "Пратт шёл наверх", "Пратт шёл наверх")
+	assert_false(direct.get("added"))
+	assert_eq((direct.get("state") as Dictionary).get("heard_statements"), [])
+
+
+func test_one_voiced_statement_rejects_junk_and_a_case_copy() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var reply := "В 23:35 Пратт на цыпочках поднялся наверх."
+	var rows: Array = []
+	for card in StatementCheck.candidates(rules, state, "agnes", []):
+		var id := str(card.get("id", ""))
+		if id == "a_e_pratt_up":
+			rows.append({"id": id, "core": "full", "parts": [{"id": "time", "coverage": "full"}], "entry": "Агаес Агаес Агаес"})
+		else:
+			rows.append({"id": id, "core": "none", "parts": [], "entry": "Агаес Агаес Агаес"})
+	var junk := StatementCheck.apply(rules, state, "agnes", reply, {
+		"statements": rows,
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	var heard: Array = (junk.get("state") as Dictionary).get("heard_statements")
+	assert_eq(heard, ["a_e_pratt_up"])
+	var notes: Array = rules.notebook((junk.get("state") as Dictionary))
+	assert_eq(notes.size(), 1)
+	var junk_text := str((notes[0] as Dictionary).get("text", ""))
+	assert_false(junk_text.contains("Агаес"), junk_text)
+	assert_true(junk_text.contains("Пратт"), junk_text)
+	var quote := rules.statement_quote("a_e_pratt_up")
+	var copied := StatementCheck.apply(rules, rules.fresh_state(), "agnes", reply, {
+		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [], "entry": quote}],
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	var copy_text := ""
+	for row in rules.notebook(copied.get("state")):
+		if row is Dictionary and str((row as Dictionary).get("id")) == "a_e_pratt_up":
+			copy_text = str((row as Dictionary).get("text", ""))
+	assert_false(copy_text == quote, copy_text)
+	assert_false(copy_text.contains("шёл наверх"), copy_text)
+	var kept := rules.record_statement((junk.get("state") as Dictionary), "agnes", "a_e_pratt_up", "full", {}, "Агаес Агаес Агаес", reply)
+	var kept_text := str((((kept.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text"))
+	assert_eq(kept_text, junk_text)
+	var good := rules.record_statement(rules.fresh_state(), "agnes", "a_e_pratt_up", "full", {}, "Пратт поднялся наверх около 23:35", reply)
+	assert_eq(str((((good.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary).get("text")), "Пратт поднялся наверх около 23:35")
+
+
+func test_checker_sees_a_short_essence_and_entry_is_optional() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var state := rules.fresh_state()
+	var request := StatementCheck.request(rules, {}, state, "agnes", "Что-нибудь про лестницу.", "", "Что было наверху?", "gemini-3.5-flash-lite")
+	var user := str(request.get("user", ""))
+	assert_true(user.contains("пустой список"), user)
+	assert_true(user.contains("a_e_pratt_up"))
+	assert_true(user.contains(rules.statement_essence("a_e_pratt_up")))
+	assert_false(user.contains("на цыпочках по лестнице"), user)
+	assert_false(user.contains("решила, что гром"), user)
+	assert_false(user.contains("стёкла задрожали"), user)
+	assert_false(user.contains("23:05: сверху"), user)
+	assert_true(str(PromptCopy.text("check_rules")).contains("пустой массив"))
+	var item: Dictionary = ((request.get("schema") as Dictionary).get("properties") as Dictionary).get("statements")
+	var required: Array = ((item.get("items") as Dictionary).get("required") as Array)
+	assert_false(required.has("entry"))
+	assert_true(required.has("id"))
+	assert_true(required.has("core"))
+	assert_eq(rules.statement_essence("a_e_bang"), "сверху глухо бухнуло")
+
+
 func test_a_detective_note_may_use_the_case_name_and_a_spelled_hour() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var clean := StatementCheck.sanitize(rules, "Около 23:00 Мэлоун вышел на улицу", "Бармен Джо в одиннадцать с хвостом намылился под дождь")

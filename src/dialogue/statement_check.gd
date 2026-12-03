@@ -46,7 +46,7 @@ static func request(rules: RulesEngine, case_data: Dictionary, state: Dictionary
 	lines.append("Недавний разговор:")
 	for row in _context(state, character_id):
 		lines.append(str(row))
-	lines.append("Показания, которые можно засчитать. Отмечай только то, что сказано в ЭТОЙ реплике, и только у своего показания.")
+	lines.append("Показания, которые можно засчитать. Верни строку только о том, что сказано в ЭТОЙ реплике, и только у своего показания. Если ничего не сказано — пустой список. У показания короткая суть, не полный текст дела.")
 	var cards := candidates(rules, state, character_id, only_ids)
 	if cards.is_empty():
 		lines.append("Новых показаний нет.")
@@ -99,6 +99,8 @@ static func apply(rules: RulesEngine, state: Dictionary, character_id: String, r
 		var id := str(row.get("id", "")).strip_edges()
 		if not allowed.has(id):
 			rejected.append({"id": id, "reason": "нет в картине"})
+			continue
+		if _coverage(row.get("core", "")) == "none":
 			continue
 		var coverages := {}
 		for part in _rows(row.get("parts")):
@@ -242,6 +244,19 @@ static func sanitize(rules: RulesEngine, entry: String, reply: String) -> String
 	return _spaces(text)
 
 
+## Запись блокнота берём, только если она из слов реплики.
+## Повтор одного слова и дословный текст дела отбрасываются: остаётся прежняя запись,
+## а если её не было — короткая заметка из предложения реплики.
+static func choose_entry(entry: String, reply: String, pieces: Array, speaker: String, previous: String) -> String:
+	var text := entry.strip_edges()
+	var kept := previous.strip_edges()
+	if text != "" and _entry_ok(text, reply, pieces, speaker):
+		return text
+	if kept != "":
+		return kept
+	return _fallback_note(reply, speaker)
+
+
 static func audit(rules: RulesEngine, entry: String, reply: String) -> PackedStringArray:
 	var problems := PackedStringArray()
 	var clean := sanitize(rules, entry, reply)
@@ -264,14 +279,25 @@ static func _candidate(rules: RulesEngine, statement_id: String) -> Dictionary:
 				"type": str((part as Dictionary).get("type", "")),
 				"value": str((part as Dictionary).get("value", "")),
 			})
-	return {"id": statement_id, "text": rules.statement_quote(statement_id), "parts": parts}
+	return {
+		"id": statement_id,
+		"text": rules.statement_quote(statement_id),
+		"essence": rules.statement_essence(statement_id),
+		"parts": parts,
+	}
 
 
 static func _card_line(card: Dictionary) -> String:
-	var bits: PackedStringArray = ["- %s. Ядро: %s" % [str(card.get("id", "")), str(card.get("text", ""))]]
+	var essence := str(card.get("essence", "")).strip_edges()
+	if essence == "":
+		essence = str(card.get("text", "")).strip_edges()
+	var bits: PackedStringArray = ["- %s — %s" % [str(card.get("id", "")), essence]]
+	var parts: PackedStringArray = []
 	for part in card.get("parts", []):
 		if part is Dictionary:
-			bits.append("  часть %s (%s, %s): %s" % [str((part as Dictionary).get("id", "")), str((part as Dictionary).get("name", "")), str((part as Dictionary).get("type", "")), str((part as Dictionary).get("value", ""))])
+			parts.append("%s (%s, %s)" % [str((part as Dictionary).get("id", "")), str((part as Dictionary).get("name", "")), str((part as Dictionary).get("type", ""))])
+	if not parts.is_empty():
+		bits.append("  части: %s" % ", ".join(parts))
 	return "\n".join(bits)
 
 
@@ -374,7 +400,7 @@ static func _schema() -> Dictionary:
 						},
 						"entry": {"type": "string"},
 					},
-					"required": ["id", "core", "parts", "entry"],
+					"required": ["id", "core", "parts"],
 				},
 			},
 			"handover": {"type": "array", "items": {"type": "string"}},
@@ -462,6 +488,161 @@ static func _jaccard(left: Dictionary, right: Dictionary) -> float:
 	if total <= 0:
 		return 0.0
 	return float(shared) / float(total)
+
+
+static func _entry_ok(entry: String, reply: String, pieces: Array, speaker: String) -> bool:
+	if _junk(entry):
+		return false
+	if _leaks_case(entry, reply, pieces):
+		return false
+	var heard := reply
+	if speaker.strip_edges() != "":
+		heard = "%s\n%s" % [reply, speaker.strip_edges()]
+	return _from_reply(entry, heard)
+
+
+static func _junk(text: String) -> bool:
+	var tokens := _letter_words(_fold(text))
+	if tokens.is_empty():
+		return true
+	var counts := {}
+	var top := 0
+	for word in tokens:
+		var count := int(counts.get(word, 0)) + 1
+		counts[word] = count
+		if count > top:
+			top = count
+	if counts.size() == 1 and top >= 2:
+		return true
+	if top >= 3 and float(top) / float(tokens.size()) >= 0.6:
+		return true
+	return false
+
+
+static func _leaks_case(entry: String, reply: String, pieces: Array) -> bool:
+	var hay := _norm(entry)
+	var said := _norm(reply)
+	if hay == "":
+		return false
+	for piece in pieces:
+		var raw := str(piece)
+		var needle := _norm(raw)
+		if needle == "":
+			continue
+		if hay == needle and said != needle:
+			return true
+		var piece_stems := _stems(raw)
+		if piece_stems.size() >= 2 and _jaccard(_stems(entry), piece_stems) >= 0.75 and _jaccard(_stems(reply), piece_stems) < 0.75:
+			return true
+		var words: PackedStringArray = needle.split(" ", false)
+		for start in words.size():
+			var chunk := ""
+			for index in range(start, words.size()):
+				chunk = words[index] if chunk == "" else "%s %s" % [chunk, words[index]]
+				if chunk.length() < 12:
+					continue
+				if hay.contains(chunk) and not said.contains(chunk):
+					return true
+				if chunk.length() >= 48:
+					break
+	return false
+
+
+static func _from_reply(entry: String, reply: String) -> bool:
+	var hay := _norm(entry)
+	var said := _norm(reply)
+	if hay.length() >= 8 and said.contains(hay):
+		return true
+	var left := _stems(entry)
+	var right := _stems(reply)
+	if left.is_empty():
+		return _clocks_shared(entry, reply)
+	var shared := 0
+	for stem in left.keys():
+		if right.has(stem):
+			shared += 1
+	if float(shared) / float(left.size()) >= 0.5:
+		return true
+	if shared >= 2:
+		return true
+	return _clocks_shared(entry, reply) and shared >= 1
+
+
+static func _fallback_note(reply: String, speaker: String) -> String:
+	var sentence := _first_sentence(reply)
+	if sentence == "":
+		return ""
+	var name := speaker.strip_edges()
+	var lower := sentence.to_lower()
+	if name != "" and (lower.begins_with("я ") or lower.begins_with("я,")):
+		sentence = "%s %s" % [name, sentence.substr(2).strip_edges()]
+	elif name != "" and lower == "я":
+		sentence = name
+	if sentence.length() > 160:
+		var cut := sentence.substr(0, 160)
+		var space := cut.rfind(" ")
+		if space >= 40:
+			cut = cut.substr(0, space)
+		sentence = cut.strip_edges()
+	return sentence
+
+
+static func _first_sentence(reply: String) -> String:
+	var text := reply.strip_edges()
+	if text == "":
+		return ""
+	for index in text.length():
+		var ch := text.substr(index, 1)
+		var stop := ch == "!" or ch == "?" or ch == "…"
+		if ch == "." and (index + 1 >= text.length() or text.substr(index + 1, 1) == " "):
+			stop = true
+		if stop and index >= 8:
+			return text.substr(0, index).strip_edges()
+	return text
+
+
+static func _stems(text: String) -> Dictionary:
+	var found := {}
+	for word in _letter_words(_fold(text)):
+		if word.length() < 4:
+			continue
+		found[word.substr(0, mini(5, word.length()))] = true
+	return found
+
+
+static func _fold(text: String) -> String:
+	return text.to_lower().replace("ё", "е")
+
+
+static func _norm(text: String) -> String:
+	var lower := _fold(text)
+	var out := ""
+	var spaced := false
+	for index in lower.length():
+		var ch := lower.substr(index, 1)
+		var keep := _is_letter(ch) or (ch >= "0" and ch <= "9")
+		if keep:
+			out += ch
+			spaced = false
+		elif not spaced and out != "":
+			out += " "
+			spaced = true
+	return out.strip_edges()
+
+
+static func _clocks_shared(entry: String, reply: String) -> bool:
+	var clock := RegEx.new()
+	if clock.compile("(\\d{1,2})[:.](\\d{2})") != OK:
+		return false
+	var from := 0
+	while true:
+		var hit := clock.search(entry, from)
+		if hit == null:
+			return false
+		if reply.contains(hit.get_string()):
+			return true
+		from = hit.get_end()
+	return false
 
 
 static func _clock_allowed(mark: String, hour: int, reply: String) -> bool:

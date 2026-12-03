@@ -6,6 +6,8 @@ signal briefing_pressed
 signal settings_pressed
 signal solved
 
+const SIDE_WIDTH := 340.0
+
 var _body: HBoxContainer
 var _people: VBoxContainer
 var _list: VBoxContainer
@@ -376,7 +378,8 @@ func _build_chat() -> void:
 func _build_side() -> void:
 	_right = VBoxContainer.new()
 	_right.name = "SideColumn"
-	_right.custom_minimum_size = Vector2(340, 0)
+	_right.custom_minimum_size = Vector2(SIDE_WIDTH, 0)
+	_right.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_right.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_right.add_theme_constant_override("separation", 8)
 	_tabs = HBoxContainer.new()
@@ -398,6 +401,7 @@ func _build_side() -> void:
 	_side_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_side_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_side_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_side_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
 	_side_body = _side_scroll
 	_right.add_child(_side_body)
 
@@ -994,7 +998,7 @@ func _apply_layout() -> void:
 	var wide := size.x < 2.0 or UiLayout.mode_for_size(size) == "wide"
 	_panels.visible = not wide
 	_people.custom_minimum_size = Vector2(240 if wide else 0, 0)
-	_right.custom_minimum_size = Vector2(340 if wide else 0, 0)
+	_right.custom_minimum_size = Vector2(SIDE_WIDTH if wide else 0, 0)
 	var center: Control = _board if _board_open else _chat
 	if _board != null:
 		_board.visible = _board_open
@@ -1276,12 +1280,17 @@ func _fill_side() -> void:
 	var body := VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 8)
+	body.custom_minimum_size = Vector2(_side_content_width(), 0)
 	_side_scroll.add_child(body)
-	UiWidgets.follow_width(_side_scroll, body)
 	if _tab == "notebook":
 		_fill_notebook(body)
 	else:
 		_fill_evidence(body)
+
+
+func _side_content_width() -> float:
+	var gutter := UiWidgets.v_gutter(_side_scroll)
+	return maxf(SIDE_WIDTH - gutter, 160.0)
 
 
 func _fill_evidence(host: VBoxContainer) -> void:
@@ -1302,6 +1311,8 @@ func _fill_evidence(host: VBoxContainer) -> void:
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var kind := UiStrings.evidence_kind(str(info.get("type", "")))
 		var button := UiWidgets.button("%s · %s" % [kind, str(info.get("title", ""))], "Evidence_%s" % id)
+		button.clip_text = true
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.pressed.connect(_open_evidence.bind(id))
@@ -1398,6 +1409,9 @@ func _fill_found(host: VBoxContainer) -> void:
 func _slot_button(item_id: String, node_name: String) -> Button:
 	var caption := UiStrings.SLOT_EMPTY if item_id == "" else _side_caption(item_id)
 	var button := UiWidgets.button(caption, node_name)
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.custom_minimum_size = Vector2(0, 48)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.pressed.connect(_clear_slot.bind(node_name))
@@ -1407,18 +1421,11 @@ func _slot_button(item_id: String, node_name: String) -> Button:
 func _side_caption(item_id: String) -> String:
 	for row in Game.notebook_rows():
 		if row is Dictionary and str((row as Dictionary).get("id", "")) == item_id:
-			return _short(str((row as Dictionary).get("text", item_id)))
+			return str((row as Dictionary).get("text", item_id)).strip_edges()
 	for row in Game.evidence_rows():
 		if row is Dictionary and str((row as Dictionary).get("id", "")) == item_id:
-			return _short(str((row as Dictionary).get("title", item_id)))
+			return str((row as Dictionary).get("title", item_id)).strip_edges()
 	return item_id
-
-
-func _short(text: String) -> String:
-	var clean := text.strip_edges()
-	if clean.length() <= 42:
-		return clean
-	return "%s…" % clean.substr(0, 41)
 
 
 func _note_card(body: Dictionary, badges: Array, owner_id: String) -> Control:

@@ -148,6 +148,16 @@ func test_escape_chain_stays_on_the_investigation() -> void:
 	_end()
 
 
+func _fit(screen: Control, width: float, height: float) -> void:
+	var window := screen.get_window()
+	if window != null:
+		window.size = Vector2i(int(width), int(height))
+	screen.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	screen.position = Vector2.ZERO
+	screen.size = Vector2(width, height)
+	screen._apply_layout()
+
+
 func _open() -> Control:
 	var tree := Engine.get_main_loop() as SceneTree
 	var screen := (load("res://ui/screens/investigation.tscn") as PackedScene).instantiate()
@@ -300,6 +310,98 @@ func test_side_tabs_show_cards_and_notes_at_tablet_size() -> void:
 	assert_true(note != null)
 	assert_true(note.size.x > 40.0, str(note.size))
 	assert_true(note.size.y > 8.0, str(note.size))
+	screen.free()
+	_end()
+
+
+func test_side_panel_stays_narrow_and_the_board_opens_beside_it() -> void:
+	_begin()
+	_developer()
+	assert_true(Game.start_case(PATH))
+	var long_pratt := "В 23:35 Пратт очень долго и осторожно поднимался по лестнице наверх, а потом остановился и прислушался к темноте в коридоре над гардеробом."
+	var long_book := "Агнес ведёт гардеробную книгу и записывает, кто когда сдал и взял пальто, по номеркам, химическим карандашом."
+	Game.apply_statement_check("agnes", long_pratt, {
+		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [{"id": "time", "coverage": "full"}], "entry": long_pratt}],
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	Game.apply_statement_check("agnes", long_book, {
+		"statements": [{"id": "a_f_book", "core": "full", "parts": [], "entry": long_book}],
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	var screen := await _open()
+	_fit(screen, 1280, 800)
+	screen._show_tab("notebook")
+	screen._offer_slot("a_e_pratt_up")
+	screen._offer_slot("a_f_book")
+	await _frames(2)
+	var side := screen.find_child("SideColumn", true, false) as Control
+	var chat := screen.find_child("ChatColumn", true, false) as Control
+	var before := side.size.x
+	for _i in 10:
+		screen._fill_side()
+		await _frames(1)
+	assert_true(absf(side.size.x - 340.0) <= 2.0, str(side.size))
+	assert_true(absf(side.size.x - before) <= 1.0, "панель выросла с %s до %s" % [before, side.size.x])
+	assert_true(chat.size.x >= 450.0, str(chat.size))
+	var left := screen.find_child("SlotLeft", true, false) as Button
+	var right := screen.find_child("SlotRight", true, false) as Button
+	assert_true(left.clip_text)
+	assert_true(right.clip_text)
+	assert_eq(int(left.text_overrun_behavior), int(TextServer.OVERRUN_TRIM_ELLIPSIS))
+	assert_true(left.size.x < 200.0, str(left.size))
+	var scroll := screen.find_child("SideBody", true, false) as ScrollContainer
+	assert_true(scroll.resized.get_connections().is_empty(), "боковая панель не вешает follow_width")
+	var probe := ScrollContainer.new()
+	var inner := Control.new()
+	screen.add_child(probe)
+	probe.add_child(inner)
+	UiWidgets.follow_width(probe, inner)
+	UiWidgets.follow_width(probe, inner)
+	assert_eq(probe.resized.get_connections().size(), 1)
+	probe.free()
+	_fit(screen, 1000, 700)
+	screen._toggle_board()
+	await _frames(3)
+	var board := screen.find_child("TimeBoard", true, false) as Control
+	assert_true(board.visible)
+	assert_true(board.size.x >= 370.0, str(board.size))
+	assert_true(absf(side.size.x - 340.0) <= 2.0, str(side.size))
+	assert_true(board.custom_minimum_size.x >= 370.0)
+	var untimed := screen.find_child("UntimedList", true, false) as VBoxContainer
+	var texts: Array = []
+	for child in untimed.get_children():
+		var line := str(child.get("text"))
+		assert_false(texts.has(line), line)
+		texts.append(line)
+	var layout := Game.time_board()
+	var ids: Array = []
+	for item in layout.get("untimed", []):
+		if item is Dictionary:
+			var id := str((item as Dictionary).get("id", ""))
+			assert_false(ids.has(id), id)
+			ids.append(id)
+	assert_eq(ids, ["a_f_book"])
+	assert_eq(texts.size(), 1)
+	assert_false(str(texts[0]).contains("Агаес"))
+	Game.apply_statement_check("agnes", long_book, {
+		"statements": [
+			{"id": "a_f_book", "core": "full", "parts": [], "entry": "Агаес Агаес Агаес"},
+			{"id": "a_e_bang", "core": "none", "parts": [], "entry": "сверху глухо бухнуло"},
+		],
+		"handover": [],
+		"consent": [],
+		"confessed": [],
+	})
+	var again := Game.time_board()
+	var again_ids: Array = []
+	for item in again.get("untimed", []):
+		if item is Dictionary:
+			again_ids.append(str((item as Dictionary).get("id", "")))
+	assert_eq(again_ids, ["a_f_book"])
 	screen.free()
 	_end()
 
