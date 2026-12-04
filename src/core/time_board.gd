@@ -168,8 +168,6 @@ static func _mark_card(card: Dictionary, mark: Dictionary) -> Dictionary:
 	copy["from"] = mark.get("from")
 	copy["to"] = mark.get("to")
 	copy["point"] = mark.get("point", false)
-	copy["vague"] = mark.get("vague", false)
-	copy["fuzzy"] = mark.get("fuzzy", false)
 	copy["time_label"] = str(mark.get("time_label", ""))
 	copy["timed"] = true
 	return copy

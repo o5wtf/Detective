@@ -195,13 +195,6 @@ static func _picture_line(rules: RulesEngine, item: Dictionary, label: String) -
 			extra.append(PromptCopy.format("motive", [motive]))
 		if weak != "":
 			extra.append(PromptCopy.format("weak", [weak]))
-	if not hiding:
-		for part in rules.statement_parts(str(item.get("id", ""))):
-			if part is Dictionary:
-				var value := str((part as Dictionary).get("value", "")).strip_edges()
-				var title := str((part as Dictionary).get("name", "")).strip_edges()
-				if value != "":
-					extra.append("%s: %s" % [title if title != "" else str((part as Dictionary).get("id", "")), value])
 	return "\n".join(extra)
 
 

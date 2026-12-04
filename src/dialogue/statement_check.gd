@@ -74,43 +74,32 @@ static func apply(rules: RulesEngine, state: Dictionary, character_id: String, r
 	for row in _rows(payload.get("statements")):
 		var id := str(row.get("id", "")).strip_edges()
 		var quote := str(row.get("quote", "")).strip_edges()
-		var time_said := str(row.get("time_said", "")).strip_edges()
+		var spoken: bool = row.get("spoken") == true
 		var verdict := {
 			"id": id,
+			"spoken": spoken,
 			"quote": quote,
-			"time_said": time_said,
-			"fuzzy": row.get("fuzzy") == true,
-			"fuzzy_phrase": str(row.get("fuzzy_phrase", "")).strip_edges(),
-			"approx_center": str(row.get("approx_center", "")).strip_edges(),
 			"accepted": false,
 			"reason": "",
 		}
+		if not spoken:
+			verdict["reason"] = "не сказано"
+			verdicts.append(verdict)
+			continue
 		if not allowed.has(id):
 			verdict["reason"] = "нет в картине"
 			verdicts.append(verdict)
 			rejected.append({"id": id, "reason": "нет в картине"})
 			continue
-		var heard := _heard(quote, time_said, row)
-		verdict["time_said"] = str(heard.get("time_said", ""))
-		verdict["fuzzy"] = heard.get("fuzzy") == true
-		var coverages := {}
-		var part_quotes := {}
-		for part in _rows(row.get("parts")):
-			var part_id := str(part.get("id", "")).strip_edges()
-			if part_id == "":
-				continue
-			coverages[part_id] = _coverage(part.get("coverage", part.get("spoken", "")))
-			part_quotes[part_id] = str(part.get("quote", "")).strip_edges()
-		heard["part_quotes"] = part_quotes
-		var recorded := rules.record_statement(working, character_id, id, _coverage(row.get("core", "")), coverages, blob, heard)
-		if recorded.get("added") == true:
+		var recorded := rules.record_statement(working, character_id, id, blob, quote)
+		if recorded.get("changed") == true:
 			working = recorded.get("state", working)
-			added.append(id)
 			verdict["accepted"] = true
-			verdict["reason"] = str(recorded.get("reason", ""))
+			if recorded.get("added") == true:
+				added.append(id)
 		else:
 			verdict["reason"] = str(recorded.get("reason", "пусто"))
-			if verdict["reason"] != "не сказано" and verdict["reason"] != "суть неполная":
+			if verdict["reason"] != "не сказано":
 				rejected.append({"id": id, "reason": verdict["reason"]})
 		verdicts.append(verdict)
 	var opened: Array = []
@@ -188,10 +177,9 @@ static func similar(rules: RulesEngine, state: Dictionary, character_id: String,
 	for card in candidates(rules, state, character_id, []):
 		var id := str(card.get("id", ""))
 		var entry: Dictionary = book.get(id, {}) if book.get(id) is Dictionary else {}
-		if str(entry.get("core", "")) == "full":
+		if _complete(rules, book, id):
 			continue
-		var blob := "%s %s" % [str(card.get("text", "")), _part_blob(card)]
-		var right := _words(blob)
+		var right := _words(str(card.get("text", "")))
 		if _jaccard(left, right) >= 0.34 or _distinctive(note, card):
 			found.append(id)
 	return found
@@ -267,20 +255,10 @@ static func heard_blob(state: Dictionary, character_id: String, current: String)
 
 
 static func _candidate(rules: RulesEngine, statement_id: String) -> Dictionary:
-	var parts: Array = []
-	for part in rules.statement_parts(statement_id):
-		if part is Dictionary:
-			parts.append({
-				"id": str((part as Dictionary).get("id", "")),
-				"name": str((part as Dictionary).get("name", "")),
-				"type": str((part as Dictionary).get("type", "")),
-				"value": str((part as Dictionary).get("value", "")),
-			})
 	return {
 		"id": statement_id,
 		"text": rules.statement_quote(statement_id),
 		"essence": rules.statement_essence(statement_id),
-		"parts": parts,
 	}
 
 
@@ -288,30 +266,20 @@ static func _card_line(card: Dictionary) -> String:
 	var essence := str(card.get("essence", "")).strip_edges()
 	if essence == "":
 		essence = str(card.get("text", "")).strip_edges()
-	var bits: PackedStringArray = ["- %s — %s" % [str(card.get("id", "")), essence]]
-	var parts: PackedStringArray = []
-	for part in card.get("parts", []):
-		if part is Dictionary:
-			parts.append("%s (%s, %s)" % [str((part as Dictionary).get("id", "")), str((part as Dictionary).get("name", "")), str((part as Dictionary).get("type", ""))])
-	if not parts.is_empty():
-		bits.append("  части: %s" % ", ".join(parts))
-	return "\n".join(bits)
+	return "- %s — %s" % [str(card.get("id", "")), essence]
 
 
 static func _complete(rules: RulesEngine, book: Dictionary, statement_id: String) -> bool:
 	var entry = book.get(statement_id, {})
 	if entry is not Dictionary:
 		return false
-	if str((entry as Dictionary).get("core", "")) != "full":
+	if str((entry as Dictionary).get("text", "")).strip_edges() == "":
 		return false
-	var parts: Dictionary = (entry as Dictionary).get("parts", {}) if (entry as Dictionary).get("parts") is Dictionary else {}
-	for part in rules.statement_parts(statement_id):
-		if part is Dictionary and str(parts.get(str((part as Dictionary).get("id", "")), "none")) != "full":
-			return false
-	if rules.case_clock_of(statement_id) >= 0 and (entry as Dictionary).get("time_exact") != true and str((entry as Dictionary).get("spoken", "none")) != "fuzzy":
-		var times = (entry as Dictionary).get("times", [])
-		if not (times is Array) or (times as Array).is_empty():
-			return false
+	var kind := rules.statement_time_kind(statement_id)
+	if kind == "moment":
+		return (entry as Dictionary).get("said_from") == true
+	if kind == "interval":
+		return (entry as Dictionary).get("said_from") == true and (entry as Dictionary).get("said_to") == true
 	return true
 
 
@@ -377,7 +345,6 @@ static func _context(state: Dictionary, character_id: String) -> PackedStringArr
 
 
 static func _schema() -> Dictionary:
-	var coverage := {"type": "string", "enum": ["none", "partial", "full"]}
 	return {
 		"type": "object",
 		"properties": {
@@ -387,26 +354,10 @@ static func _schema() -> Dictionary:
 					"type": "object",
 					"properties": {
 						"id": {"type": "string"},
-						"core": coverage,
-						"parts": {
-							"type": "array",
-							"items": {
-								"type": "object",
-								"properties": {
-									"id": {"type": "string"},
-									"coverage": coverage,
-									"quote": {"type": "string"},
-								},
-								"required": ["id", "coverage", "quote"],
-							},
-						},
+						"spoken": {"type": "boolean"},
 						"quote": {"type": "string"},
-						"time_said": {"type": "string"},
-						"fuzzy": {"type": "boolean"},
-						"fuzzy_phrase": {"type": "string"},
-						"approx_center": {"type": "string"},
 					},
-					"required": ["id", "core", "parts", "quote", "time_said", "fuzzy", "fuzzy_phrase", "approx_center"],
+					"required": ["id", "spoken", "quote"],
 				},
 			},
 			"handover": {"type": "array", "items": {"type": "string"}},
@@ -415,45 +366,6 @@ static func _schema() -> Dictionary:
 		},
 		"required": ["statements", "handover", "consent", "confessed"],
 	}
-
-
-static func _heard(quote: String, time_said: String, row: Dictionary) -> Dictionary:
-	var heard := {
-		"quote": quote,
-		"time_said": time_said,
-		"fuzzy": row.get("fuzzy") == true,
-		"fuzzy_phrase": str(row.get("fuzzy_phrase", "")).strip_edges(),
-		"approx_center": str(row.get("approx_center", "")).strip_edges(),
-	}
-	var parsed := SpokenTime.read_spoken(quote)
-	var kind := str(parsed.get("kind", "none"))
-	if kind == "exact":
-		heard["time_said"] = str(parsed.get("clock", ""))
-		heard["fuzzy"] = false
-		heard["fuzzy_phrase"] = ""
-		heard["approx_center"] = ""
-	elif kind == "vague":
-		heard["time_said"] = ""
-		heard["fuzzy"] = true
-		heard["fuzzy_phrase"] = str(parsed.get("phrase", ""))
-		heard["approx_center"] = str(parsed.get("center", ""))
-	elif kind == "interval":
-		heard["time_said"] = ""
-		heard["fuzzy"] = false
-		heard["interval"] = true
-		heard["time_from"] = str(parsed.get("from", ""))
-		heard["time_to"] = str(parsed.get("to", ""))
-		heard["fuzzy_phrase"] = str(parsed.get("phrase", ""))
-	return heard
-
-
-static func _coverage(value) -> String:
-	var text := str(value).strip_edges().to_lower()
-	if text == "full" or text == "partial" or text == "none":
-		return text
-	if text == "yes" or text == "да" or text == "true":
-		return "full"
-	return "none"
 
 
 static func _rows(value) -> Array:
@@ -470,32 +382,14 @@ static func _strings(value) -> Array:
 	return found
 
 
-static func _part_blob(card: Dictionary) -> String:
-	var bits: PackedStringArray = []
-	for part in card.get("parts", []):
-		if part is Dictionary:
-			bits.append(str((part as Dictionary).get("value", "")))
-			bits.append(str((part as Dictionary).get("name", "")))
-	return " ".join(bits)
-
-
 static func _distinctive(note: String, card: Dictionary) -> bool:
-	var hay := note.to_lower()
-	var core := _words(str(card.get("text", "")))
 	var shared := false
+	var words := _words(str(card.get("text", "")))
 	for word in _words(note):
-		if core.has(word):
+		if words.has(word):
 			shared = true
 			break
-	if not shared:
-		return false
-	for part in card.get("parts", []):
-		if not (part is Dictionary):
-			continue
-		var value := str((part as Dictionary).get("value", "")).strip_edges().to_lower()
-		if value.length() >= 4 and hay.contains(value):
-			return true
-	return false
+	return shared
 
 
 static func _words(text: String) -> Dictionary:
