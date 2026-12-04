@@ -1033,20 +1033,13 @@ func check_verdict_text() -> String:
 		var quote := str(card.get("quote", "")).strip_edges()
 		if quote.length() > 80:
 			quote = quote.substr(0, 77) + "…"
-		var when := str(card.get("time_said", "")).strip_edges()
-		if when == "" and card.get("fuzzy") == true:
-			when = "%s (~%s)" % [str(card.get("fuzzy_phrase", "")), str(card.get("approx_center", ""))]
-		if when == "":
-			when = "—"
+		var said := "сказано" if card.get("spoken") == true else "не сказано"
 		var outcome := "принято" if card.get("accepted") == true else "отклонено"
 		var reason := str(card.get("reason", "")).strip_edges()
-		if card.get("accepted") == true and reason == "время не совпало":
-			outcome = "принято, время не совпало"
-			reason = ""
 		var tail := ""
 		if reason != "":
 			tail = ": %s" % reason
-		lines.append("%s | цитата: «%s» | время: %s | %s%s" % [str(card.get("id", "")), quote, when, outcome, tail])
+		lines.append("%s | %s | цитата: «%s» | %s%s" % [str(card.get("id", "")), said, quote, outcome, tail])
 	return "\n".join(lines)
 
 

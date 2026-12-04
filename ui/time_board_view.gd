@@ -519,8 +519,6 @@ func _fill_list(cards: Array) -> void:
 			caption = "%s · %s" % [caption, str(body.get("time_label", ""))]
 		if body.get("refuted") == true:
 			caption = "%s · %s" % [caption, RulesEngine.MARK_REFUTED]
-		elif body.get("vague") == true:
-			caption = "%s · %s" % [caption, RulesEngine.MARK_VAGUE]
 		var button := UiWidgets.button(caption, "CardPick")
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.pressed.connect(_fill_detail.bind(body))
@@ -558,12 +556,6 @@ func _fill_detail(card: Dictionary) -> void:
 		mark.text = RulesEngine.MARK_REFUTED
 		mark.add_theme_color_override("font_color", NoirTheme.MUTED)
 		_sheet_box.add_child(mark)
-	elif card.get("vague") == true:
-		var vague := Label.new()
-		vague.name = "CardVague"
-		vague.text = RulesEngine.MARK_VAGUE
-		vague.add_theme_color_override("font_color", NoirTheme.MUTED)
-		_sheet_box.add_child(vague)
 	_sheet.visible = true
 
 
@@ -752,8 +744,6 @@ func _tip(card: Dictionary) -> String:
 		parts.append(when)
 	if card.get("refuted") == true:
 		parts.append(RulesEngine.MARK_REFUTED)
-	elif card.get("vague") == true:
-		parts.append(RulesEngine.MARK_VAGUE)
 	return "\n".join(parts)
 
 
@@ -889,9 +879,7 @@ func _paint_bar(canvas: Control, font: Font, card: Dictionary, y: float, height:
 func _paint_events(canvas: Control, font: Font, lane: Array, y: float, height: float) -> void:
 	var pins: Array = []
 	for card in lane:
-		if card is Dictionary and (card as Dictionary).get("fuzzy") == true:
-			_paint_fuzzy(canvas, font, card, y, height)
-		elif card is Dictionary:
+		if card is Dictionary:
 			pins.append(card)
 	if pins.is_empty():
 		return
@@ -929,18 +917,6 @@ func _paint_grid(canvas: Control, header: float, box: Vector2) -> void:
 		if x < _gutter() or x > box.x:
 			continue
 		canvas.draw_line(Vector2(x, header), Vector2(x, box.y), NoirTheme.LINE, 1.0)
-
-
-func _paint_fuzzy(canvas: Control, font: Font, card: Dictionary, y: float, height: float) -> void:
-	var rect := _bar_rect(card, y + 8.0, maxf(height - 16.0, 12.0))
-	if rect.size.x < 1.0:
-		return
-	var wash := NoirTheme.GOLD
-	wash.a = 0.28
-	canvas.draw_rect(rect, wash)
-	canvas.draw_rect(rect, NoirTheme.GOLD, false, 1.0)
-	var phrase := str(card.get("time_label", card.get("label", "")))
-	_paint_side_label(canvas, font, phrase, rect.position.x + 6.0, rect.position.y + rect.size.y * 0.72, maxf(rect.size.x - 8.0, 48.0), false)
 
 
 func _paint_side_label(canvas: Control, font: Font, caption: String, x: float, baseline: float, room: float, struck: bool) -> void:
@@ -1064,12 +1040,7 @@ func _collect_events(found: Array, seen: Dictionary, packed: Array, y: float, la
 			continue
 		var pins: Array = []
 		for card in lane:
-			if card is Dictionary and (card as Dictionary).get("fuzzy") == true:
-				var band := _inflate(_bar_rect(card, cursor, lane_h - 4))
-				if band.size.x > 1.0 and band.has_point(pos) and not seen.has(str((card as Dictionary).get("id", ""))):
-					seen[str((card as Dictionary).get("id", ""))] = true
-					found.append(card)
-			elif card is Dictionary:
+			if card is Dictionary:
 				pins.append(card)
 		for group in TimeBoard.clusters(pins, gap):
 			if not (group is Dictionary):

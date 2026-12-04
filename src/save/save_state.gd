@@ -4,7 +4,7 @@ extends RefCounted
 ## Снимки разработчика: user://saves/snapshots/<case_id>_<N>.json.
 ## В файле нет ключа API. Конверт — DATA_MODEL §5.
 
-const SAVE_VERSION := 5
+const SAVE_VERSION := 6
 const DIR := "user://saves"
 const SNAP_DIR := "user://saves/snapshots"
 

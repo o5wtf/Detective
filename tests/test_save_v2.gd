@@ -92,7 +92,7 @@ func test_version_three_restarts_an_old_notebook_and_keeps_board_order() -> void
 		"state": {
 			"board_order": ["ev_program", "malone"],
 			"heard_statements": ["a_e_bang"],
-			"notebook": {"a_e_bang": {"core": "none", "parts": {}, "time_exact": false, "text": "Агаес Агаес Агаес"}},
+			"notebook": {"a_e_bang": {"text": "Агаес Агаес Агаес", "said_from": false, "said_to": false}},
 			"characters": {"malone": {"tension": 77}},
 		},
 	}))

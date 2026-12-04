@@ -90,11 +90,12 @@ static func _touch(code: String, data: Dictionary) -> void:
 		"time_outside":
 			_place(malone, "m_p_guard")["to"] = "2 02:00"
 		"time_order":
-			_activity(malone, "m_a_phone")["to"] = "2 00:42"
+			_place(malone, "m_a_phone")["to"] = "2 00:42"
 		"overlap":
 			_place(malone, "m_p_alley")["from"] = "23:10"
 		"activity_outside":
-			_activity(malone, "m_a_pour")["to"] = "23:30"
+			data["time_window"]["end"] = "2 02:00"
+			_activity(_character(data, "agnes"), "a_a_watch")["to"] = "2 01:31"
 		"event_time":
 			_event(malone, "m_e_quarrel")["time"] = "23:30"
 		"event_order":
@@ -108,7 +109,11 @@ static func _touch(code: String, data: Dictionary) -> void:
 		"target_count":
 			_layer(pratt, "pratt_l_ledger")["target"]["ids"] = ["p_f_ledger", "p_f_safe"]
 		"target_place":
-			_layer(malone, "malone_l_smoke")["target"] = {"type": "activity", "ids": ["m_a_smuggle", "m_a_wait"]}
+			var alley := _place(malone, "m_p_alley")
+			var later := _place(malone, "m_p_bar2")
+			alley["activities"] = [{"id": "m_a_left", "from": "23:20", "to": "23:50", "text": "проба слева"}]
+			later["activities"] = [{"id": "m_a_right", "from": "23:50", "to": "2 00:35", "text": "проба справа"}]
+			_layer(malone, "malone_l_smoke")["target"] = {"type": "activity", "ids": ["m_a_left", "m_a_right"]}
 		"target_order":
 			_layer(malone, "malone_l_smoke")["target"]["ids"] = ["m_p_bar2", "m_p_alley"]
 		"target_span":
@@ -271,6 +276,9 @@ static func _event(ch: Dictionary, id: String) -> Dictionary:
 	for place in ch.get("timeline", []):
 		if not (place is Dictionary):
 			continue
+		for event in (place as Dictionary).get("events", []):
+			if event is Dictionary and str((event as Dictionary).get("id")) == id:
+				return event
 		for act in (place as Dictionary).get("activities", []):
 			if not (act is Dictionary):
 				continue

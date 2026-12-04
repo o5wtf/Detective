@@ -299,7 +299,7 @@ func test_side_tabs_show_cards_and_notes_at_tablet_size() -> void:
 	assert_true(card.size.x > 80.0, str(card.size))
 	assert_true(card.size.y > 20.0, str(card.size))
 	Game.apply_statement_check("malone", "Я стоял за стойкой и никуда не отлучался.", {
-		"statements": [{"id": "malone_l_bar", "core": "full", "parts": [], "quote": "стоял за стойкой", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
+		"statements": [{"id": "malone_l_bar", "spoken": true, "quote": "стоял за стойкой"}],
 		"handover": [],
 		"consent": [],
 		"confessed": [],
@@ -321,13 +321,13 @@ func test_side_panel_stays_narrow_and_the_board_opens_beside_it() -> void:
 	var long_pratt := "В 23:35 Пратт очень долго и осторожно поднимался по лестнице наверх, а потом остановился и прислушался к темноте в коридоре над гардеробом."
 	var long_book := "Агнес ведёт гардеробную книгу и записывает, кто когда сдал и взял пальто, по номеркам, химическим карандашом."
 	Game.apply_statement_check("agnes", long_pratt, {
-		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [{"id": "time", "coverage": "full"}], "quote": "Пратт очень долго", "time_said": "23:35", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
+		"statements": [{"id": "a_e_pratt_up", "spoken": true, "quote": "Пратт очень долго"}],
 		"handover": [],
 		"consent": [],
 		"confessed": [],
 	})
 	Game.apply_statement_check("agnes", long_book, {
-		"statements": [{"id": "a_f_book", "core": "full", "parts": [], "quote": "гардеробную книгу", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
+		"statements": [{"id": "a_f_book", "spoken": true, "quote": "гардеробную книгу"}],
 		"handover": [],
 		"consent": [],
 		"confessed": [],
@@ -389,8 +389,8 @@ func test_side_panel_stays_narrow_and_the_board_opens_beside_it() -> void:
 	assert_false(str(texts[0]).contains("Агаес"))
 	Game.apply_statement_check("agnes", long_book, {
 		"statements": [
-			{"id": "a_f_book", "core": "full", "parts": [], "quote": "Агаес Агаес Агаес", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""},
-			{"id": "a_e_bang", "core": "none", "parts": [], "quote": "сверху глухо бухнуло", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""},
+			{"id": "a_f_book", "spoken": true, "quote": "Агаес Агаес Агаес"},
+			{"id": "a_e_bang", "core": "none", "quote": "сверху глухо бухнуло"},
 		],
 		"handover": [],
 		"consent": [],
@@ -449,13 +449,13 @@ func test_notebook_shows_a_retell_a_pair_and_a_new_mark() -> void:
 	assert_true(Game.start_case(PATH))
 	Game.dev_open_all_evidence()
 	Game.apply_statement_check("agnes", "В 23:35 Пратт на цыпочках поднялся наверх.", {
-		"statements": [{"id": "a_e_pratt_up", "core": "full", "parts": [{"id": "time", "coverage": "full"}], "quote": "Пратт на цыпочках", "time_said": "23:35", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
+		"statements": [{"id": "a_e_pratt_up", "spoken": true, "quote": "Пратт на цыпочках"}],
 		"handover": [],
 		"consent": [],
 		"confessed": [],
 	})
-	Game.apply_statement_check("malone", "Я стоял за стойкой и никуда не отлучался.", {
-		"statements": [{"id": "malone_l_bar", "core": "full", "parts": [], "quote": "стоял за стойкой", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
+	Game.apply_statement_check("malone", "С 23:20 до 00:35 я стоял за стойкой и никуда не отлучался.", {
+		"statements": [{"id": "malone_l_bar", "spoken": true, "quote": "стоял за стойкой"}],
 		"handover": [],
 		"consent": [],
 		"confessed": [],

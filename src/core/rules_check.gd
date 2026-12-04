@@ -175,7 +175,7 @@ static func intermediate_silent() -> String:
 	var feed := _join_feed(turn)
 	if event.contains("вышел покурить") or feed.contains("причале"):
 		return "промежуточный слой попал в событие хода или в ленту"
-	if not event.contains("наливал, никуда не отлучался"):
+	if not event.contains("Наливал, никуда не отлучался"):
 		return "в событии нет легенды, которая была активна"
 	if not feed.contains("Улика раскрыла: Мэлоун уходил из бара"):
 		return "в ленте нет пометки про бар"
@@ -207,7 +207,7 @@ static func pratt_one_turn() -> String:
 static func agnes_opening_picture() -> String:
 	var picture: Array = engine().world(engine().fresh_state(), "agnes")
 	var ids := _ids(picture)
-	var expected := ["a_p_cloak", "agnes_l_blind", "a_e_bang", "a_e_mal_coat", "a_e_mal_leave", "a_e_pratt_up", "a_e_pratt_down", "a_e_pratt_lock", "a_e_mal_back", "a_e_mal_box", "a_f_book", "agnes_l_wallet", "agnes_l_coat", "agnes_l_sand"]
+	var expected := ["a_p_cloak", "agnes_l_blind", "a_e_bang", "a_e_mal_coat", "a_e_pratt_up", "a_e_pratt_down", "a_e_mal_back", "a_f_book", "agnes_l_wallet", "agnes_l_coat", "agnes_l_sand"]
 	if ids != expected:
 		return "порядок картины: %s" % [ids]
 	var hidden := {}
@@ -259,7 +259,7 @@ static func break_notes() -> String:
 		return "событие хода не начинается с показанной книги"
 	if not event.contains("№1, Мэлоун"):
 		return "в событии нет текста книги"
-	if not event.contains("наливал, никуда не отлучался") or not event.contains("не ври") or event.contains("тебя поймали"):
+	if not event.contains("Наливал, никуда не отлучался") or not event.contains("не ври") or event.contains("тебя поймали"):
 		return "нет строки про снятую легенду бара"
 	return ""
 
@@ -298,7 +298,7 @@ static func judge_candidates() -> String:
 	var words: Dictionary = rows[1]
 	if str(pistol.get("id")) != "ev_pistol" or pistol.get("require_show") != true:
 		return "кольт не кандидат или без «показать»"
-	if str(words.get("id")) != "m_e_alone" or not str(words.get("text")).begins_with("00:42:"):
+	if str(words.get("id")) != "m_e_alone" or not str(words.get("text")).begins_with("В 00:42"):
 		return "нет слов Мэлоуна о 00:42"
 	if not str(words.get("speaker")).contains("Мэлоун"):
 		return "у показания не назван Мэлоун"
@@ -374,9 +374,9 @@ static func holder_evidence() -> String:
 static func notebook_entries() -> String:
 	var rules := engine()
 	var state := rules.fresh_state()
-	if not _ids(rules.world(state, "malone")).has("m_p_phone"):
-		return "место у телефона не в картине Мэлоуна"
-	var quiet := rules.hear(state, "malone", ["m_p_phone"])
+	if not _ids(rules.world(state, "malone")).has("m_a_phone"):
+		return "звонок у телефона не в картине Мэлоуна"
+	var quiet := rules.hear(state, "malone", ["m_a_phone"])
 	var quiet_heard: Array = (quiet.get("state") as Dictionary).get("heard_statements", [])
 	if not (quiet.get("added") as Array).is_empty() or not quiet_heard.is_empty():
 		return "неважное место попало в блокнот"
@@ -533,10 +533,10 @@ static func _alibi(field: String, statement_id: String) -> String:
 	if not _feed_has(turn, "Улика раскрыла: Вивиан в антракте поднималась к мужу"):
 		return "нет пометки про антракт"
 	var event := _join(turn.get("turn_event"))
-	if not event.contains("весь антракт переодевалась ко второму отделению, одна") or not event.contains("не ври"):
+	if not event.contains("Весь антракт переодевалась ко второму отделению, одна") or not event.contains("не ври"):
 		return "в событии хода нет снятого алиби"
 	if field == "retell":
-		var expected := "Вы пересказали слова Агнес: „22:48: видела, как Вивиан в антракте, прямо в концертном платье, поднялась по лестнице наверх, к мужу“"
+		var expected := "Вы пересказали слова Агнес: „В 22:48 видела, как Вивиан в антракте, прямо в концертном платье, поднялась по лестнице наверх, к мужу.“"
 		if not _feed_has(turn, expected):
 			return "в ленте нет пересказа"
 	elif _feed_has(turn, "пересказали"):
