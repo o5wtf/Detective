@@ -32,7 +32,7 @@ func test_checker_opens_holder_evidence_and_not_a_hidden_one() -> void:
 	assert_false((covered.get("opened_evidence") as Array).has("ev_reel"))
 	var book := rules.fresh_state()
 	var given := StatementCheck.apply(rules, book, "agnes", "На, читай книгу.", {
-		"statements": [{"id": "a_f_book", "core": "full", "parts": [], "quote": "читай книгу", "time_said": "", "fuzzy": false, "fuzzy_phrase": "", "approx_center": ""}],
+		"statements": [{"id": "a_f_book", "spoken": true, "quote": "читай книгу"}],
 		"handover": [],
 		"consent": ["ev_cloakbook"],
 		"confessed": [],

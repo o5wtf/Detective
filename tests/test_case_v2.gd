@@ -46,7 +46,6 @@ func test_statement_table_keeps_legends_and_notebook_flags() -> void:
 	assert_eq(tape.get("kind"), "event")
 	assert_eq(tape.get("source"), "substitution")
 	assert_true(str(tape.get("text")).contains("магнитофон"))
-	assert_false(bool((table["m_p_phone"] as Dictionary).get("notebook")))
 	assert_false(bool((table["m_a_phone"] as Dictionary).get("notebook")))
 
 

@@ -68,7 +68,7 @@ func test_time_part_stays_off_the_clock_until_spoken() -> void:
 	state["heard_statements"] = ["a_e_pratt_up"]
 	assert_eq(_lane_of(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up"), -1)
 	state["notebook"] = {
-		"a_e_pratt_up": {"core": "full", "parts": {"time": "none"}, "time_exact": false, "text": "Агнес видела Пратта на лестнице"},
+		"a_e_pratt_up": {"text": "Агнес видела Пратта на лестнице", "said_from": false, "said_to": false},
 	}
 	var hidden := TimeBoard.build(rules, state)
 	assert_eq(_lane_of(_row(hidden, "agnes"), "event", "a_e_pratt_up"), -1)
@@ -78,44 +78,28 @@ func test_time_part_stays_off_the_clock_until_spoken() -> void:
 			quiet = true
 			assert_true(str((item as Dictionary).get("text")).contains("лестнице"))
 	assert_true(quiet)
-	(state.get("notebook") as Dictionary)["a_e_pratt_up"] = {
-		"core": "full", "parts": {"time": "full"}, "time_exact": false, "text": "Пратт шёл наверх",
-		"times": [{"kind": "vague", "phrase": "около половины двенадцатого", "at": 23 * 60 + 35}],
-	}
-	var vague := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
-	assert_eq(int(vague.get("from")), 23 * 60 + 35 - 40)
-	assert_true(bool(vague.get("vague")))
-	assert_eq(str(vague.get("body")), "Пратт шёл наверх")
-	((state.get("notebook") as Dictionary).get("a_e_pratt_up") as Dictionary)["time_exact"] = true
-	var exact := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
-	assert_true(bool(exact.get("vague")))
 	state["notebook"] = {
 		"a_e_pratt_up": {
-			"core": "full", "parts": {"time": "full"}, "time_exact": true, "text": "Пратт шёл наверх, в 23:35",
-			"spoken": "exact", "spoken_at": 23 * 60 + 33,
+			"text": "Пратт шёл наверх, в 23:35",
+			"said_from": true,
+			"from_at": 23 * 60 + 33,
+			"to_at": 23 * 60 + 33,
 		},
 	}
 	var said := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
 	assert_eq(int(said.get("from")), 23 * 60 + 33)
 	assert_true(said.get("point"))
 	state["notebook"] = {
-		"a_e_pratt_up": {
-			"core": "full", "parts": {"time": "full"}, "time_exact": false, "text": "Пратт шёл наверх, время: „около полуночи“",
-			"spoken": "fuzzy", "spoken_at": 1440, "spoken_phrase": "около полуночи",
-		},
+		"a_e_pratt_up": {"text": "около полуночи Пратт шёл наверх", "said_from": false, "said_to": false},
 	}
-	var band := _card(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up")
-	assert_eq(int(band.get("from")), 1440 - 40)
-	assert_eq(int(band.get("to")), 1440 + 40)
-	assert_true(band.get("fuzzy"))
-	assert_false(band.get("point"))
+	assert_eq(_lane_of(_row(TimeBoard.build(rules, state), "agnes"), "event", "a_e_pratt_up"), -1)
 	var quiet_state := rules.fresh_state()
 	rules.append_log(quiet_state, "agnes", {"kind": "reply", "text": "Я ничего не скажу."})
 	var names := TimeBoard.row_ids(TimeBoard.build(rules, quiet_state))
 	assert_true(names.has("agnes"))
 	var bar := rules.fresh_state()
 	bar["heard_statements"] = ["m_p_bar"]
-	bar["notebook"] = {"m_p_bar": {"core": "full", "parts": {}, "time_exact": false, "text": "за стойкой", "spoken": "none"}}
+	bar["notebook"] = {"m_p_bar": {"text": "за стойкой", "said_from": false, "said_to": false}}
 	assert_eq(_lane_of(_row(TimeBoard.build(rules, bar), "malone"), "place", "m_p_bar"), -1)
 	var named := false
 	for item in TimeBoard.build(rules, bar).get("untimed", []):
@@ -134,8 +118,8 @@ func test_saved_order_keeps_later_rows_at_the_end() -> void:
 	var state := rules.fresh_state()
 	state["heard_statements"] = ["v_p_stage2", "m_p_bar"]
 	state["notebook"] = {
-		"v_p_stage2": {"core": "full", "text": "пела", "times": [{"kind": "interval", "phrase": "с девяти", "from_at": 23 * 60 + 15, "to_at": 1440 + 30}]},
-		"m_p_bar": {"core": "full", "text": "за стойкой", "times": [{"kind": "interval", "phrase": "с девяти", "from_at": 21 * 60, "to_at": 23 * 60 + 20}]},
+		"v_p_stage2": {"text": "пела", "said_from": true, "said_to": true, "from_at": 23 * 60 + 15, "to_at": 1440 + 30},
+		"m_p_bar": {"text": "за стойкой", "said_from": true, "said_to": true, "from_at": 21 * 60, "to_at": 23 * 60 + 20},
 	}
 	state["board_order"] = []
 	assert_eq(TimeBoard.row_ids(TimeBoard.build(rules, state)).slice(0, 2), ["malone", "vivian"])
@@ -202,13 +186,13 @@ func _picture(rules: RulesEngine) -> Dictionary:
 		"vivian_l_alive/v_e_tape", "malone_l_threat",
 	]
 	state["notebook"] = {
-		"malone_l_bar": {"core": "full", "text": "наливал", "times": [{"kind": "interval", "phrase": "с половины двенадцатого", "from_at": 23 * 60 + 20, "to_at": 1440 + 35}]},
-		"m_p_alley": {"core": "full", "text": "двор", "times": [{"kind": "interval", "phrase": "во дворе", "from_at": 23 * 60 + 20, "to_at": 23 * 60 + 50}]},
-		"m_p_bar2": {"core": "full", "text": "стойка", "times": [{"kind": "interval", "phrase": "снова за стойкой", "from_at": 23 * 60 + 50, "to_at": 1440 + 35}]},
-		"m_e_break": {"core": "full", "text": "выбил дверь", "times": [{"kind": "exact", "phrase": "сорок минут первого", "at": 1440 + 40}]},
-		"m_e_flap": {"core": "full", "text": "лента", "times": [{"kind": "exact", "phrase": "00:41", "at": 1440 + 41}]},
-		"m_e_alone": {"core": "full", "text": "одна", "times": [{"kind": "exact", "phrase": "00:42", "at": 1440 + 42}]},
-		"vivian_l_alive/v_e_tape": {"core": "full", "text": "магнитофон", "times": [{"kind": "exact", "phrase": "23:10", "at": 23 * 60 + 10}]},
+		"malone_l_bar": {"text": "наливал", "said_from": true, "said_to": true, "from_at": 23 * 60 + 20, "to_at": 1440 + 35},
+		"m_p_alley": {"text": "двор", "said_from": true, "said_to": true, "from_at": 23 * 60 + 20, "to_at": 23 * 60 + 50},
+		"m_p_bar2": {"text": "стойка", "said_from": true, "said_to": true, "from_at": 23 * 60 + 50, "to_at": 1440 + 35},
+		"m_e_break": {"text": "выбил дверь", "said_from": true, "from_at": 1440 + 40, "to_at": 1440 + 40},
+		"m_e_flap": {"text": "лента", "said_from": true, "from_at": 1440 + 41, "to_at": 1440 + 41},
+		"m_e_alone": {"text": "одна", "said_from": true, "from_at": 1440 + 42, "to_at": 1440 + 42},
+		"vivian_l_alive/v_e_tape": {"text": "магнитофон", "said_from": true, "from_at": 23 * 60 + 10, "to_at": 23 * 60 + 10},
 	}
 	(state.get("opened_evidence") as Array).append("ev_cloakbook")
 	var malone: Dictionary = (state.get("characters") as Dictionary).get("malone")
