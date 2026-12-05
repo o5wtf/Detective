@@ -66,6 +66,10 @@ var _actor_heard_closed := false
 var _judge_heard := ""
 var _judge_heard_closed := false
 var _hearing_hint := ""
+var _speech_end := 0.0
+var _actor_first_ms := -1
+var _actor_reply_ms := -1
+var _models: Array = []
 
 
 func _network_retries() -> int:
@@ -83,6 +87,10 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	_ceiling = false
 	_model = ""
 	_started = Time.get_ticks_msec()
+	_speech_end = Time.get_unix_time_from_system()
+	_actor_first_ms = -1
+	_actor_reply_ms = -1
+	_models = []
 	_ready_at = -1
 	published = false
 	_stop = {"stop": false, "user": false}
@@ -538,6 +546,8 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	var previous := str(card.get("emotion", "neutral"))
 	var spoken := _spoken(state, character_id)
 	var gestures := ActorPrompt.recent_remarks(state, character_id)
+	_actor_first_ms = -1
+	_actor_reply_ms = -1
 	var reader := ReplyStream.new()
 	var box := {"shown": false}
 	var streaming := _streams(client)
@@ -566,7 +576,10 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 			reader.reset()
 			_actor_heard_closed = false
 		request["on_delta"] = func(piece: String) -> void:
+			_note_actor_byte()
 			reader.push_text(piece)
+			if reader.closed("reply"):
+				_note_reply_closed()
 			_take_stream_heard(reader)
 			if _unheard or _restart or box["shown"] or bool(_stop.get("stop", false)):
 				return
@@ -592,6 +605,7 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	if _restart:
 		return {"ok": false, "error": "restart", "data": {}}
 	if reader.closed("reply"):
+		_note_reply_closed()
 		var data := ReplyCheck.soften(reader.fields(), allowed, previous)
 		var lost := not reader.complete() or reader.broken()
 		if box["shown"] or published:
@@ -612,7 +626,10 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		return {"ok": false, "error": "unheard", "data": {}}
 	if _restart:
 		return {"ok": false, "error": "restart", "data": {}}
-	return {"ok": true, "data": ReplyCheck.read(result), "tail_lost": bool(result.get("tail_lost", false))}
+	var whole := ReplyCheck.read(result)
+	if str(whole.get("reply", "")).strip_edges() != "":
+		_note_reply_closed()
+	return {"ok": true, "data": whole, "tail_lost": bool(result.get("tail_lost", false))}
 
 
 func _streams(client: LLMClient) -> bool:
@@ -704,6 +721,7 @@ func _ask(client: LLMClient, request: Dictionary, remember_model: bool = true) -
 	var model := str(result.get("model", "")).strip_edges()
 	if remember_model and model != "":
 		_model = model
+	_remember_model(request, result)
 	return result
 
 
@@ -926,8 +944,64 @@ func _finish(result: Dictionary) -> Dictionary:
 			row[key] = _journal[key]
 	if result.get("ok", false):
 		row["emotion"] = str(result.get("emotion", ""))
+	row["speech_end"] = _speech_end
+	row["input"] = _input_kind()
+	if _voice:
+		row["audio_s"] = snappedf(wav_seconds, 0.01)
+	if _actor_first_ms >= 0:
+		row["actor_first_byte_ms"] = _actor_first_ms
+	if _actor_reply_ms >= 0:
+		row["actor_reply_ms"] = _actor_reply_ms
+	row["transcript_mismatch"] = _transcripts_differ()
+	if not _models.is_empty():
+		row["models"] = _models
 	TurnLog.write(row)
 	return result
+
+
+func _note_actor_byte() -> void:
+	if _actor_first_ms >= 0:
+		return
+	_actor_first_ms = 0 if instant else maxi(Time.get_ticks_msec() - _started, 0)
+
+
+func _note_reply_closed() -> void:
+	_note_actor_byte()
+	if _actor_reply_ms >= 0:
+		return
+	_actor_reply_ms = 0 if instant else maxi(Time.get_ticks_msec() - _started, 0)
+
+
+func _remember_model(request: Dictionary, result: Dictionary) -> void:
+	var role := str(request.get("model_role", "")).strip_edges()
+	var model := str(result.get("model", "")).strip_edges()
+	if model == "":
+		model = str(request.get("model", "")).strip_edges()
+	if role == "" or model == "":
+		return
+	_models.append({"role": role, "model": model})
+
+
+func _input_kind() -> String:
+	if not _voice:
+		return "text"
+	if wav_seconds > TurnLog.LONG_S:
+		return "long"
+	return "voice"
+
+
+func _transcripts_differ() -> bool:
+	if not _actor_heard_closed or not _judge_heard_closed:
+		return false
+	var left := _flat_heard(_actor_heard)
+	var right := _flat_heard(_judge_heard)
+	if left == "" or right == "":
+		return false
+	return left != right
+
+
+func _flat_heard(text: String) -> String:
+	return " ".join(text.strip_edges().to_lower().split(" ", false))
 
 
 func _notice(error: String) -> String:

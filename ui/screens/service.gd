@@ -11,6 +11,12 @@ var _check_spend: Label
 var _verdicts: Label
 var _check: Label
 var _save: Label
+var _measure: Label
+var _series: Label
+var _series_start: Button
+var _series_vpn: CheckButton
+var _series_pause := 600
+var _pause_buttons := {}
 var _issues: CaseIssues
 var _confirm: ConfirmBox
 var _snapshot_slot := 0
@@ -52,6 +58,7 @@ func _ready() -> void:
 	var stream := UiWidgets.button(UiStrings.stream_mode(SettingsStore.actor_streams()), "StreamModeButton")
 	stream.pressed.connect(_toggle_stream)
 	box.add_child(stream)
+	_build_measure(box)
 	var store := SettingsStore.load_current()
 	box.add_child(_option("ForceQuotaButton", UiStrings.VOICE_FORCE, store.force_exhausted, _toggle_force))
 	_requests = UiWidgets.label("", "RequestsLabel")
@@ -104,6 +111,105 @@ func _ready() -> void:
 	add_child(_confirm)
 	_confirm.decided.connect(_on_snapshot)
 	_refresh_spend()
+	_refresh_measure()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
+		_refresh_measure()
+
+
+func _build_measure(box: VBoxContainer) -> void:
+	var title := UiWidgets.label(UiStrings.MEASURE_TITLE, "MeasureTitle")
+	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	box.add_child(title)
+	_measure = UiWidgets.label("", "MeasureSummary")
+	_measure.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_measure)
+	var copies := HBoxContainer.new()
+	copies.add_theme_constant_override("separation", 8)
+	var summary := UiWidgets.button(UiStrings.COPY_SUMMARY, "CopySummaryButton")
+	summary.pressed.connect(_copy_summary)
+	copies.add_child(summary)
+	var journal := UiWidgets.button(UiStrings.COPY_JOURNAL, "CopyJournalButton")
+	journal.pressed.connect(_copy_journal)
+	copies.add_child(journal)
+	box.add_child(copies)
+	_series = UiWidgets.label(UiStrings.SERIES_NONE, "SeriesLabel")
+	box.add_child(_series)
+	_series_vpn = _option("SeriesVpn", UiStrings.SERIES_VPN, false, _on_series_vpn)
+	box.add_child(_series_vpn)
+	var pauses := HBoxContainer.new()
+	pauses.name = "SeriesPauses"
+	pauses.add_theme_constant_override("separation", 8)
+	for ms in [400, 600, 800]:
+		var pause := UiWidgets.button(UiStrings.series_pause(ms), "SeriesPause%d" % ms)
+		pause.pressed.connect(_pick_pause.bind(ms))
+		pauses.add_child(pause)
+		_pause_buttons[ms] = pause
+	box.add_child(pauses)
+	_series_start = UiWidgets.button(UiStrings.SERIES_START, "SeriesStartButton")
+	_series_start.pressed.connect(_toggle_series)
+	box.add_child(_series_start)
+	_paint_pauses()
+
+
+func _refresh_measure() -> void:
+	if _measure == null:
+		return
+	_measure.text = TurnLog.summary_text()
+	var label := TurnLog.series_label
+	if _series != null:
+		_series.text = UiStrings.series_running(label) if label != "" else UiStrings.SERIES_NONE
+	if _series_start != null:
+		_series_start.text = UiStrings.SERIES_STOP if label != "" else UiStrings.SERIES_START
+	if _series_vpn != null:
+		_series_vpn.disabled = label != ""
+	_paint_pauses()
+
+
+func _paint_pauses() -> void:
+	for ms in _pause_buttons.keys():
+		var button := _pause_buttons[ms] as Button
+		if button == null:
+			continue
+		var mark := "● " if int(ms) == _series_pause else ""
+		button.text = mark + UiStrings.series_pause(int(ms))
+		button.disabled = TurnLog.series_label != ""
+
+
+func _on_series_vpn(_on: bool) -> void:
+	pass
+
+
+func _pick_pause(ms: int) -> void:
+	if TurnLog.series_label != "":
+		return
+	_series_pause = ms
+	_paint_pauses()
+
+
+func _toggle_series() -> void:
+	if TurnLog.series_label != "":
+		TurnLog.end_series()
+		_refresh_measure()
+		return
+	var vpn := _series_vpn != null and _series_vpn.button_pressed
+	var label := TurnLog.begin_series(vpn, _series_pause)
+	if label == "":
+		return
+	SettingsStore.save_value("mic", "pause_ms", _series_pause)
+	_refresh_measure()
+
+
+func _copy_summary() -> void:
+	TurnLog.copy_summary()
+	_status.text = UiStrings.SUMMARY_COPIED
+
+
+func _copy_journal() -> void:
+	TurnLog.copy_journal()
+	_status.text = UiStrings.JOURNAL_COPIED
 
 
 func consume_back() -> bool:
