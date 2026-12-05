@@ -53,7 +53,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	var base: Array = []
 	var outcome := await _actor(client, config, rules, case_data, state, character_id, player_text, turn, base)
 	if bool(outcome.get("shown", false)):
-		return _accept(rules, state, character_id, outcome.get("data", {}), false, false, false, false, bool(outcome.get("tail_lost", false)))
+		return _accept(rules, state, character_id, outcome.get("data", {}), false, bool(outcome.get("tail_lost", false)))
 	if not outcome.get("ok", false):
 		return _finish(outcome)
 	var data: Dictionary = outcome.get("data", {})
@@ -63,7 +63,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 		format_note.append(PromptCopy.text("format_retry"))
 		outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, format_note)
 		if bool(outcome.get("shown", false)):
-			return _accept(rules, state, character_id, outcome.get("data", {}), false, false, false, false, bool(outcome.get("tail_lost", false)))
+			return _accept(rules, state, character_id, outcome.get("data", {}), false, bool(outcome.get("tail_lost", false)))
 		if not outcome.get("ok", false):
 			return _finish(outcome)
 		data = outcome.get("data", {})
@@ -77,7 +77,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 		verbatim_note.append(PromptCopy.text("verbatim_retry"))
 		outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, verbatim_note)
 		if bool(outcome.get("shown", false)):
-			return _accept(rules, state, character_id, outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false)))
+			return _accept(rules, state, character_id, outcome.get("data", {}), true, bool(outcome.get("tail_lost", false)))
 		if not outcome.get("ok", false):
 			return _finish(outcome)
 		data = outcome.get("data", {})
@@ -86,7 +86,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			verbatim_format.append(PromptCopy.text("format_retry"))
 			outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, verbatim_format)
 			if bool(outcome.get("shown", false)):
-				return _accept(rules, state, character_id, outcome.get("data", {}), true, false, false, false, bool(outcome.get("tail_lost", false)))
+				return _accept(rules, state, character_id, outcome.get("data", {}), true, bool(outcome.get("tail_lost", false)))
 			if not outcome.get("ok", false):
 				return _finish(outcome)
 			data = outcome.get("data", {})
@@ -97,40 +97,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	data = ReplyCheck.soften(data, allowed, str(card.get("emotion", "neutral")))
 	if ReplyCheck.remark_repeats(str(data.get("remark", "")), ActorPrompt.recent_remarks(state, character_id)):
 		data["remark"] = ""
-	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), base)
-	var suspicion := FactFilter.scan(str(data.get("reply", "")), str(data.get("remark", "")), str(built.get("seen", "")))
-	var fact_check := false
-	var fact_failed := false
-	var invented := false
-	if not suspicion.is_empty():
-		fact_check = true
-		var judged := await _judge(client, config, data, suspicion, str(built.get("judge_seen", "")))
-		if cancelled:
-			return _finish(_fail("cancelled", "", false, false))
-		if not judged.get("ok", false):
-			fact_failed = true
-		elif judged.get("garbage", false):
-			fact_failed = true
-		elif not (judged.get("facts") as Array).is_empty():
-			var facts: PackedStringArray = []
-			for item in judged.get("facts"):
-				facts.append(str(item))
-			var forbid: Array = base.duplicate()
-			forbid.append(PromptCopy.format("forbid", [", ".join(facts)]))
-			outcome = await _actor(client, config, rules, case_data, state, character_id, player_text, turn, forbid)
-			if not outcome.get("ok", false):
-				return _finish(outcome)
-			data = ReplyCheck.soften(outcome.get("data", {}), allowed, str(card.get("emotion", "neutral")))
-			if bool(outcome.get("shown", false)):
-				return _accept(rules, state, character_id, data, true, true, false, false, bool(outcome.get("tail_lost", false)))
-			if ReplyCheck.hard_problem(data, language) != "":
-				return _finish(_fail("bad_response", UiStrings.NO_ANSWER, true, false))
-			var rebuilt := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), forbid)
-			var still := FactFilter.scan(str(data.get("reply", "")), str(data.get("remark", "")), str(rebuilt.get("seen", "")))
-			if not still.is_empty():
-				invented = true
-			repeated = true
-	return _accept(rules, state, character_id, data, repeated, fact_check, fact_failed, invented, bool(outcome.get("tail_lost", false)))
+	return _accept(rules, state, character_id, data, repeated, bool(outcome.get("tail_lost", false)))
 
 
 static func note_memory(state: Dictionary, character_id: String, action: Dictionary, turn: Dictionary, rules: RulesEngine = null) -> void:
@@ -220,7 +187,6 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	var previous := str(card.get("emotion", "neutral"))
 	var spoken := _spoken(state, character_id)
 	var gestures := ActorPrompt.recent_remarks(state, character_id)
-	var seen := str(built.get("seen", ""))
 	var reader := ReplyStream.new()
 	var box := {"shown": false}
 	var streaming := _streams(client)
@@ -256,9 +222,6 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 				return
 			if reader.closed("remark") and ReplyCheck.remark_repeats(str(partial.get("remark", "")), gestures):
 				partial["remark"] = ""
-			var remark_now := str(partial.get("remark", "")) if reader.closed("remark") else ""
-			if not FactFilter.scan(str(partial.get("reply", "")), remark_now, seen).is_empty():
-				return
 			box["shown"] = true
 			_mark_ready()
 			_reveal(partial)
@@ -269,7 +232,7 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		var data := ReplyCheck.soften(reader.fields(), allowed, previous)
 		var lost := not reader.complete() or reader.broken()
 		if box["shown"]:
-			if ReplyCheck.remark_repeats(str(data.get("remark", "")), gestures) or not FactFilter.scan("", str(data.get("remark", "")), seen).is_empty():
+			if ReplyCheck.remark_repeats(str(data.get("remark", "")), gestures):
 				data["remark"] = ""
 			return {"ok": true, "data": data, "shown": true, "tail_lost": lost}
 		if str(result.get("error", "")) == "blocked":
@@ -303,41 +266,6 @@ func _seconds() -> float:
 		return 0.0
 	_mark_ready()
 	return (_ready_at - _started) / 1000.0
-
-
-func _judge(client: LLMClient, config: LLMConfig, data: Dictionary, suspicion: PackedStringArray, known: String) -> Dictionary:
-	var words := ", ".join(suspicion)
-	var user := "\n".join(PackedStringArray([
-		PromptCopy.text("judge_task"),
-		PromptCopy.format("judge_reply", [str(data.get("reply", ""))]),
-		PromptCopy.format("judge_words", [words]),
-		PromptCopy.format("judge_known", [known]),
-	]))
-	var request := {
-		"system": PromptCopy.text("judge_task"),
-		"user": user,
-		"schema": {
-			"type": "object",
-			"properties": {"new_facts": {"type": "array", "items": {"type": "string"}}},
-			"required": ["new_facts"],
-		},
-		"model": config.judge_model,
-		"model_role": "fact_check",
-		"timeout_s": 10.0,
-		"no_transport_retry": true,
-		"temperature": 0.0,
-		"max_output_tokens": 1024,
-	}
-	var result := await _with_network(client, request)
-	if cancelled:
-		return {"ok": false}
-	if not result.get("ok", false):
-		return {"ok": false}
-	var body := ReplyCheck.read(result)
-	var facts = body.get("new_facts", null)
-	if facts == null or not (facts is Array):
-		return {"ok": true, "garbage": true, "facts": []}
-	return {"ok": true, "garbage": false, "facts": facts}
 
 
 func _with_network(client: LLMClient, request: Dictionary) -> Dictionary:
@@ -393,11 +321,11 @@ func _expired() -> bool:
 	return Time.get_ticks_msec() - _started >= DEADLINE_MS
 
 
-func _accept(rules: RulesEngine, state: Dictionary, character_id: String, data: Dictionary, repeated: bool, fact_check: bool, fact_failed: bool, invented: bool, tail_lost: bool) -> Dictionary:
+func _accept(rules: RulesEngine, state: Dictionary, character_id: String, data: Dictionary, repeated: bool, tail_lost: bool) -> Dictionary:
 	var body: Dictionary = data if data is Dictionary else {}
 	var labels := ActorPrompt.label_map(rules, state, character_id)
 	_journal = Tension.closing(_case, state, character_id, body, _line, _pressure, labels, rules.unremovable_layer_ids(character_id))
-	var ready := _ready(body, repeated, fact_check, fact_failed, invented, tail_lost)
+	var ready := _ready(body, repeated, tail_lost)
 	ready["prompt_step"] = prompt_step
 	ready["voiced"] = _mark_list(body.get("voiced"))
 	ready["gives_evidence"] = _mark_list(body.get("gives_evidence"))
@@ -409,7 +337,7 @@ func _accept(rules: RulesEngine, state: Dictionary, character_id: String, data: 
 	return _finish(ready)
 
 
-func _ready(data: Dictionary, repeated: bool, fact_check: bool, fact_failed: bool, invented: bool, tail_lost: bool = false) -> Dictionary:
+func _ready(data: Dictionary, repeated: bool, tail_lost: bool = false) -> Dictionary:
 	return {
 		"ok": true,
 		"reply": str(data.get("reply", "")),
@@ -423,10 +351,7 @@ func _ready(data: Dictionary, repeated: bool, fact_check: bool, fact_failed: boo
 		"requests": _requests,
 		"retries": maxi(_requests - 1, 0),
 		"ceiling": _ceiling,
-		"fact_check": fact_check,
-		"fact_check_failed": fact_failed,
 		"actor_repeat": repeated,
-		"invented": invented,
 		"model": _model,
 		"reply_ready_s": _seconds(),
 		"tail_lost": tail_lost,
@@ -448,10 +373,7 @@ func _fail(error: String, notice: String, retry: bool, settings: bool) -> Dictio
 		"requests": _requests,
 		"retries": maxi(_requests - 1, 0),
 		"ceiling": _ceiling or error == "ceiling",
-		"fact_check": false,
-		"fact_check_failed": false,
 		"actor_repeat": false,
-		"invented": false,
 		"model": _model,
 	}
 
@@ -465,10 +387,7 @@ func _finish(result: Dictionary) -> Dictionary:
 		"retries": int(result.get("retries", 0)),
 		"ceiling": result.get("ceiling", false) == true,
 		"error": str(result.get("error", "")),
-		"fact_check": result.get("fact_check", false) == true,
 		"actor_repeat": result.get("actor_repeat", false) == true,
-		"invented": result.get("invented", false) == true,
-		"fact_check_failed": result.get("fact_check_failed", false) == true,
 	}
 	if result.get("ok", false):
 		row["reply_ready_s"] = float(result.get("reply_ready_s", 0.0))

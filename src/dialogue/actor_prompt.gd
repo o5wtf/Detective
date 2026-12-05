@@ -51,7 +51,6 @@ static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, 
 		"system": "\n\n".join(blocks),
 		"user": PromptCopy.text("user"),
 		"labels": picture["labels"],
-		"seen": _seen(case_data, rules, state, character, player_text, picture["text"]),
 		"judge_seen": _judge_seen(case_data, rules, character, picture["text"]),
 		"schema": _schema(character, state, picture["labels"], picture["unremovable"]),
 	}
@@ -409,14 +408,6 @@ static func _schema(character: Dictionary, _state: Dictionary, _labels: Dictiona
 		"required": ["tactic", "impact", "emotion", "reply", "remark"],
 		"propertyOrdering": ["tactic", "impact", "emotion", "reply", "remark"],
 	}
-
-
-static func _seen(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character: Dictionary, player_text: String, picture: String) -> String:
-	return "\n".join(PackedStringArray([
-		_judge_seen(case_data, rules, character, picture),
-		_memory(case_data, rules, state, str(character.get("id", ""))),
-		player_text,
-	]))
 
 
 static func _judge_seen(case_data: Dictionary, rules: RulesEngine, character: Dictionary, picture: String) -> String:
