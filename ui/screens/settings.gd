@@ -187,6 +187,8 @@ func _build_ai(body: VBoxContainer) -> void:
 	_deepseek_show = UiWidgets.button(UiStrings.SHOW_KEY, "ShowDeepSeekKeyButton")
 	_deepseek_show.pressed.connect(_toggle_deepseek)
 	deep_row.add_child(_deepseek_show)
+	_add_secret(body, UiStrings.GROQ_KEY_LABEL, "GroqKeyCaption", "GroqKeyField", "ShowGroqKeyButton", "GroqCheckButton", "groq_api_key")
+	_add_secret(body, UiStrings.INWORLD_KEY_LABEL, "InworldKeyCaption", "InworldKeyField", "ShowInworldKeyButton", "InworldCheckButton", "inworld_api_key")
 	body.add_child(UiWidgets.label(UiStrings.GAME_MODEL % LLMConfig.DEFAULT_DIALOGUE_MODEL, "GameModelLabel"))
 
 
@@ -221,6 +223,7 @@ func _build_developer(parent: VBoxContainer) -> void:
 	_developer_body.add_child(_tts_order)
 	var swap := UiWidgets.button(UiStrings.TTS_SWAP, "TtsSwapButton")
 	swap.pressed.connect(_swap_tts)
+	swap.visible = store.voice_engine != "inworld"
 	_developer_body.add_child(swap)
 	_role_spend = UiWidgets.label("", "RoleSpendLabel")
 	_developer_body.add_child(_role_spend)
@@ -378,6 +381,9 @@ func _paint_voice() -> void:
 func _paint_tts() -> void:
 	if _tts_order == null:
 		return
+	if SettingsStore.load_current().voice_engine == "inworld":
+		_tts_order.text = InworldTtsBackend.MODEL
+		return
 	var lines: PackedStringArray = PackedStringArray()
 	for model in VoiceBudget.chain():
 		var left := 0
@@ -461,6 +467,95 @@ func _toggle_deepseek() -> void:
 	else:
 		_deepseek.secret = true
 		_deepseek_show.text = UiStrings.SHOW_KEY
+
+
+func _add_secret(body: VBoxContainer, caption: String, caption_name: String, field_name: String, show_name: String, check_name: String, config_key: String) -> void:
+	body.add_child(UiWidgets.label(caption, caption_name))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	body.add_child(row)
+	var field := LineEdit.new()
+	field.name = field_name
+	field.secret = true
+	field.custom_minimum_size = Vector2(360, 48)
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.focus_exited.connect(func() -> void: _save_named_quietly(field, config_key))
+	row.add_child(field)
+	var show := UiWidgets.button(UiStrings.SHOW_KEY, show_name)
+	show.pressed.connect(func() -> void: _toggle_named(field, show, config_key))
+	row.add_child(show)
+	var check := UiWidgets.button(UiStrings.TEST_LINK, check_name)
+	check.pressed.connect(func() -> void: _ping_vendor(field, config_key))
+	row.add_child(check)
+
+
+func _save_named_quietly(field: LineEdit, config_key: String) -> void:
+	var typed := field.text.strip_edges()
+	if typed == "":
+		return
+	SettingsStore.save_value("llm", config_key, typed)
+	field.text = ""
+	field.placeholder_text = "сохранён"
+	saved.emit()
+
+
+func _toggle_named(field: LineEdit, show: Button, config_key: String) -> void:
+	if field.secret:
+		if field.text.strip_edges() == "":
+			field.text = _stored_key(config_key)
+		field.secret = false
+		show.text = UiStrings.HIDE_KEY
+	else:
+		field.secret = true
+		show.text = UiStrings.SHOW_KEY
+
+
+func _stored_key(config_key: String) -> String:
+	var store := SettingsStore.load_current()
+	if config_key == "groq_api_key":
+		return store.groq_key
+	if config_key == "inworld_api_key":
+		return store.inworld_key
+	return ""
+
+
+func _ping_vendor(field: LineEdit, config_key: String) -> void:
+	if _testing:
+		return
+	_testing = true
+	_status.text = UiStrings.CHECKING
+	var typed := field.text.strip_edges()
+	var key := typed if typed != "" else _stored_key(config_key)
+	if key == "":
+		_status.text = UiStrings.NEED_KEY
+		_testing = false
+		return
+	SettingsStore.save_value("llm", config_key, key)
+	field.text = ""
+	field.placeholder_text = "сохранён"
+	var url := "https://api.groq.com/openai/v1/models" if config_key == "groq_api_key" else "https://api.eu.inworld.ai/tts/v1/voices?filter=language%3Dru"
+	var header := "Authorization: Bearer %s" % key if config_key == "groq_api_key" else "Authorization: Basic %s" % key
+	var http := HTTPRequest.new()
+	add_child(http)
+	var headers := PackedStringArray()
+	headers.append(header)
+	var err := http.request(url, headers, HTTPClient.METHOD_GET)
+	if err != OK:
+		_status.text = UiStrings.NO_LINK
+		http.queue_free()
+		_testing = false
+		return
+	var result: Array = await http.request_completed
+	http.queue_free()
+	var code := int(result[1]) if result.size() > 1 else 0
+	if code >= 200 and code < 300:
+		_status.text = UiStrings.LINK_OK
+	elif code == 401 or code == 403:
+		_status.text = UiStrings.NEED_KEY_SETTINGS
+	else:
+		_status.text = UiStrings.NO_LINK
+	_testing = false
+	saved.emit()
 
 
 func _save_deepseek_quietly() -> void:

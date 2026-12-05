@@ -19,8 +19,8 @@ var text_scale: float = 1.0
 ## Строка времени хода. Пока экран допроса не собран, флаг просто хранится.
 var timing_debug: bool = true
 var voice_enabled: bool = true
-## Всегда gemini. Старый ключ voice/engine при переносе удаляется.
-var voice_engine: String = "gemini"
+## inworld по умолчанию. gemini — запасной путь, если в файле явно написано gemini.
+var voice_engine: String = "inworld"
 ## Первая модель цепочки озвучки.
 var tts_model: String = TTS_MODELS[0]
 ## Цепочка озвучки всегда идёт вниз по списку. Старый переключатель tts_auto удалён.
@@ -72,6 +72,8 @@ static func load_current() -> SettingsStore:
 		store.timing_debug = flag_of(file.get_value("llm", "timing_debug"), true)
 	if loaded and file.has_section_key("voice", "enabled"):
 		store.voice_enabled = flag_of(file.get_value("voice", "enabled"), true)
+	if loaded and file.has_section_key("voice", "engine"):
+		store.voice_engine = canonical_engine(str(file.get_value("voice", "engine")))
 	var models := _tts_models(file if loaded else null)
 	store.tts_model = models[0]
 	if loaded and file.has_section_key("mic", "enabled"):
@@ -131,8 +133,10 @@ static func _file_hash() -> String:
 	return FileAccess.get_sha256(PATH)
 
 
-static func canonical_engine(_engine: String) -> String:
-	return "gemini"
+static func canonical_engine(engine: String) -> String:
+	if engine.strip_edges() == "gemini":
+		return "gemini"
+	return "inworld"
 
 
 static func wants_merged_stt() -> bool:

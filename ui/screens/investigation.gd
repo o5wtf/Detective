@@ -71,7 +71,7 @@ var _mic_state: Label
 var _mic_hint: Label
 var _talk: PushToTalk
 var _hands: HandsFreeListen
-var _stt: GeminiStt
+var _stt: SttBackend
 var _mic_input: MicInput
 var _access: MicAccess
 var _meter := LevelMeter.new()
@@ -148,6 +148,8 @@ func _ready() -> void:
 func _warm_links() -> void:
 	await HttpSession.warm_pool(self, HttpSession.WARM_POOL)
 	await HttpSession.warm_pool(self, 1, "api.deepseek.com")
+	await HttpSession.warm_pool(self, 1, "api.groq.com")
+	await HttpSession.warm_pool(self, 1, "api.eu.inworld.ai")
 
 
 func _process(delta: float) -> void:
@@ -424,8 +426,8 @@ func _build_chat() -> void:
 	_mic_level.custom_minimum_size = Vector2(72, 18)
 	_mic_level.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	input.add_child(_mic_level)
-	_stt = GeminiStt.new()
-	_stt.name = "GeminiStt"
+	_stt = SttFactory.create()
+	_stt.name = "CloudStt"
 	add_child(_stt)
 	_talk = PushToTalk.new()
 	_talk.name = "PushToTalk"
