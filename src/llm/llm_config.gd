@@ -177,11 +177,17 @@ static func _migrate_saved_settings() -> void:
 	if file.load(path) != OK:
 		return
 	var changed := false
-	var version := int(file.get_value("llm", "settings_version", 0))
-	if version < 14:
+	# Нет ключа версии — файл только что дописан (один ключ из настроек или теста).
+	# Старые установки версию пишут явно, их и переносим.
+	var has_version := file.has_section_key("llm", "settings_version")
+	var version := int(file.get_value("llm", "settings_version", 0)) if has_version else SETTINGS_VERSION
+	if not has_version:
+		file.set_value("llm", "settings_version", SETTINGS_VERSION)
+		changed = true
+	elif version < 14:
 		_transfer_from_v1(file)
 		changed = true
-	if version < SETTINGS_VERSION:
+	if has_version and version < SETTINGS_VERSION:
 		_migrate_v15(file)
 		file.set_value("llm", "settings_version", SETTINGS_VERSION)
 		changed = true
