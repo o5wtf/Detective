@@ -5,6 +5,8 @@ signal saved
 
 var _key: LineEdit
 var _show: Button
+var _deepseek: LineEdit
+var _deepseek_show: Button
 var _status: Label
 var _developer: CheckBox
 var _developer_body: VBoxContainer
@@ -133,7 +135,7 @@ func _build_input(body: VBoxContainer) -> void:
 	var pause := _slider(400, 2000, 50, store.mic_pause_ms, "PauseSlider")
 	pause.value_changed.connect(_on_pause)
 	body.add_child(pause)
-	body.add_child(_check("FastVoiceButton", UiStrings.MIC_FAST, store.mic_merged, _on_fast))
+	# Быстрый голос выключен: актёр DeepSeek не принимает звук.
 
 
 func _build_screen(body: VBoxContainer) -> void:
@@ -171,6 +173,22 @@ func _build_ai(body: VBoxContainer) -> void:
 	actions.add_child(check)
 	_status = UiWidgets.label("", "StatusLabel")
 	body.add_child(_status)
+	body.add_child(UiWidgets.label(UiStrings.DEEPSEEK_KEY_LABEL, "DeepSeekKeyCaption"))
+	var deep_row := HBoxContainer.new()
+	deep_row.add_theme_constant_override("separation", 8)
+	body.add_child(deep_row)
+	_deepseek = LineEdit.new()
+	_deepseek.name = "DeepSeekKeyField"
+	_deepseek.secret = true
+	_deepseek.custom_minimum_size = Vector2(360, 48)
+	_deepseek.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_deepseek.focus_exited.connect(_save_deepseek_quietly)
+	deep_row.add_child(_deepseek)
+	_deepseek_show = UiWidgets.button(UiStrings.SHOW_KEY, "ShowDeepSeekKeyButton")
+	_deepseek_show.pressed.connect(_toggle_deepseek)
+	deep_row.add_child(_deepseek_show)
+	_add_secret(body, UiStrings.GROQ_KEY_LABEL, "GroqKeyCaption", "GroqKeyField", "ShowGroqKeyButton", "GroqCheckButton", "groq_api_key")
+	_add_secret(body, UiStrings.INWORLD_KEY_LABEL, "InworldKeyCaption", "InworldKeyField", "ShowInworldKeyButton", "InworldCheckButton", "inworld_api_key")
 	body.add_child(UiWidgets.label(UiStrings.GAME_MODEL % LLMConfig.DEFAULT_DIALOGUE_MODEL, "GameModelLabel"))
 
 
@@ -205,6 +223,7 @@ func _build_developer(parent: VBoxContainer) -> void:
 	_developer_body.add_child(_tts_order)
 	var swap := UiWidgets.button(UiStrings.TTS_SWAP, "TtsSwapButton")
 	swap.pressed.connect(_swap_tts)
+	swap.visible = store.voice_engine != "inworld"
 	_developer_body.add_child(swap)
 	_role_spend = UiWidgets.label("", "RoleSpendLabel")
 	_developer_body.add_child(_role_spend)
@@ -218,9 +237,15 @@ func _load_fields() -> void:
 	_key.secret = true
 	_key.placeholder_text = "сохранён" if store.api_key.strip_edges() != "" else ""
 	_show.text = UiStrings.SHOW_KEY
+	_deepseek.text = ""
+	_deepseek.secret = true
+	_deepseek.placeholder_text = "сохранён" if store.deepseek_key.strip_edges() != "" else ""
+	_deepseek_show.text = UiStrings.SHOW_KEY
 	_developer.set_pressed_no_signal(store.developer)
 	_developer_body.visible = store.developer
-	if store.provider != "mock" and store.api_key.strip_edges() == "":
+	if store.provider == "deepseek" and store.deepseek_key.strip_edges() == "":
+		_status.text = UiStrings.NEED_DEEPSEEK
+	elif store.provider == "gemini" and store.api_key.strip_edges() == "":
 		_status.text = UiStrings.NEED_KEY
 	_paint_key()
 	_paint_pause(store.mic_pause_ms)
@@ -356,6 +381,9 @@ func _paint_voice() -> void:
 func _paint_tts() -> void:
 	if _tts_order == null:
 		return
+	if SettingsStore.load_current().voice_engine == "inworld":
+		_tts_order.text = InworldTtsBackend.MODEL
+		return
 	var lines: PackedStringArray = PackedStringArray()
 	for model in VoiceBudget.chain():
 		var left := 0
@@ -430,6 +458,116 @@ func _toggle_secret() -> void:
 		_show.text = UiStrings.SHOW_KEY
 
 
+func _toggle_deepseek() -> void:
+	if _deepseek.secret:
+		if _deepseek.text.strip_edges() == "":
+			_deepseek.text = SettingsStore.load_current().deepseek_key
+		_deepseek.secret = false
+		_deepseek_show.text = UiStrings.HIDE_KEY
+	else:
+		_deepseek.secret = true
+		_deepseek_show.text = UiStrings.SHOW_KEY
+
+
+func _add_secret(body: VBoxContainer, caption: String, caption_name: String, field_name: String, show_name: String, check_name: String, config_key: String) -> void:
+	body.add_child(UiWidgets.label(caption, caption_name))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	body.add_child(row)
+	var field := LineEdit.new()
+	field.name = field_name
+	field.secret = true
+	field.custom_minimum_size = Vector2(360, 48)
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.focus_exited.connect(func() -> void: _save_named_quietly(field, config_key))
+	row.add_child(field)
+	var show := UiWidgets.button(UiStrings.SHOW_KEY, show_name)
+	show.pressed.connect(func() -> void: _toggle_named(field, show, config_key))
+	row.add_child(show)
+	var check := UiWidgets.button(UiStrings.TEST_LINK, check_name)
+	check.pressed.connect(func() -> void: _ping_vendor(field, config_key))
+	row.add_child(check)
+
+
+func _save_named_quietly(field: LineEdit, config_key: String) -> void:
+	var typed := field.text.strip_edges()
+	if typed == "":
+		return
+	SettingsStore.save_value("llm", config_key, typed)
+	field.text = ""
+	field.placeholder_text = "сохранён"
+	saved.emit()
+
+
+func _toggle_named(field: LineEdit, show: Button, config_key: String) -> void:
+	if field.secret:
+		if field.text.strip_edges() == "":
+			field.text = _stored_key(config_key)
+		field.secret = false
+		show.text = UiStrings.HIDE_KEY
+	else:
+		field.secret = true
+		show.text = UiStrings.SHOW_KEY
+
+
+func _stored_key(config_key: String) -> String:
+	var store := SettingsStore.load_current()
+	if config_key == "groq_api_key":
+		return store.groq_key
+	if config_key == "inworld_api_key":
+		return store.inworld_key
+	return ""
+
+
+func _ping_vendor(field: LineEdit, config_key: String) -> void:
+	if _testing:
+		return
+	_testing = true
+	_status.text = UiStrings.CHECKING
+	var typed := field.text.strip_edges()
+	var key := typed if typed != "" else _stored_key(config_key)
+	if key == "":
+		_status.text = UiStrings.NEED_KEY
+		_testing = false
+		return
+	SettingsStore.save_value("llm", config_key, key)
+	field.text = ""
+	field.placeholder_text = "сохранён"
+	var url := "https://api.groq.com/openai/v1/models" if config_key == "groq_api_key" else "https://api.eu.inworld.ai/tts/v1/voices?filter=language%3Dru"
+	var header := "Authorization: Bearer %s" % key if config_key == "groq_api_key" else "Authorization: Basic %s" % key
+	var http := HTTPRequest.new()
+	add_child(http)
+	var headers := PackedStringArray()
+	headers.append(header)
+	var err := http.request(url, headers, HTTPClient.METHOD_GET)
+	if err != OK:
+		_status.text = UiStrings.NO_LINK
+		http.queue_free()
+		_testing = false
+		return
+	var result: Array = await http.request_completed
+	http.queue_free()
+	var code := int(result[1]) if result.size() > 1 else 0
+	if code >= 200 and code < 300:
+		_status.text = UiStrings.LINK_OK
+	elif code == 401 or code == 403:
+		_status.text = UiStrings.NEED_KEY_SETTINGS
+	else:
+		_status.text = UiStrings.NO_LINK
+	_testing = false
+	saved.emit()
+
+
+func _save_deepseek_quietly() -> void:
+	var typed := _deepseek.text.strip_edges()
+	if typed == "":
+		return
+	if typed == SettingsStore.load_current().deepseek_key.strip_edges():
+		return
+	SettingsStore.save_value("llm", "deepseek_api_key", typed)
+	saved.emit()
+
+
 func _save_key_quietly() -> void:
 	var typed := _key.text.strip_edges()
 	if typed == "":
@@ -467,13 +605,14 @@ func _test_connection() -> void:
 	_testing = true
 	_status.text = UiStrings.CHECKING
 	var store := SettingsStore.load_current()
-	var typed := _key.text.strip_edges()
-	var key := typed if typed != "" else store.api_key.strip_edges()
+	var deepseek := store.provider == "deepseek"
+	var typed := (_deepseek.text if deepseek else _key.text).strip_edges()
+	var key := typed if typed != "" else (store.deepseek_key if deepseek else store.api_key).strip_edges()
 	if store.provider != "mock" and key == "":
-		_status.text = UiStrings.NEED_KEY_SETTINGS
+		_status.text = UiStrings.NEED_DEEPSEEK if deepseek else UiStrings.NEED_KEY_SETTINGS
 		_testing = false
 		return
-	SettingsStore.save_value("llm", "api_key", key)
+	SettingsStore.save_value("llm", "deepseek_api_key" if deepseek else "api_key", key)
 	LLM.reload_client()
 	var message := UiStrings.LINK_MOCK
 	if store.provider != "mock":

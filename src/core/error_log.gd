@@ -69,10 +69,13 @@ static func _redact(text: String) -> String:
 static func _secrets() -> PackedStringArray:
 	var found := PackedStringArray()
 	if SettingsStore != null:
-		var key := SettingsStore.load_current().api_key.strip_edges()
-		if key != "":
-			found.append(key)
-	for env_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_PAID"]:
+		var store := SettingsStore.load_current()
+		var keys := PackedStringArray([store.api_key, store.deepseek_key, store.groq_key, store.inworld_key])
+		for key in keys:
+			var secret := str(key).strip_edges()
+			if secret != "" and not found.has(secret):
+				found.append(secret)
+	for env_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_PAID", "DEEPSEEK_API_KEY", "GROQ_API_KEY", "INWORLD_API_KEY"]:
 		var env := OS.get_environment(env_name).strip_edges()
 		if env != "" and not found.has(env):
 			found.append(env)

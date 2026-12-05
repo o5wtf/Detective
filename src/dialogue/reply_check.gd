@@ -2,6 +2,9 @@ class_name ReplyCheck
 extends RefCounted
 ## Проверки реплики до показа (AI_PROTOCOL §4.6). Мягкие ошибки чинятся здесь, грубые — повод повтора.
 
+const NUANCES: Array = ["", "whisper", "sarcastic", "gritted", "hurried", "mocking", "holding", "trembling", "breathless", "flat", "drawling"]
+const SOUNDS: Array = ["", "laugh", "breathe", "clear_throat", "sigh", "cough", "yawn"]
+
 
 static func read(result: Dictionary) -> Dictionary:
 	var body = result.get("json", {})
@@ -39,6 +42,12 @@ static func soften(data: Dictionary, allowed: Array, previous: String) -> Dictio
 		copy["impact"] = impact
 	copy["remark"] = shown_remark(str(copy.get("remark", "")))
 	copy["reply"] = without_service_labels(str(copy.get("reply", "")))
+	var nuance := str(copy.get("nuance", "")).strip_edges().to_lower()
+	copy["nuance"] = nuance if NUANCES.has(nuance) else ""
+	var sound := str(copy.get("sound", "")).strip_edges().to_lower().replace(" ", "_")
+	if sound == "clearthroat":
+		sound = "clear_throat"
+	copy["sound"] = sound if SOUNDS.has(sound) else ""
 	copy["voiced"] = _labels(copy.get("voiced"))
 	copy["gives_evidence"] = _labels(copy.get("gives_evidence"))
 	return copy

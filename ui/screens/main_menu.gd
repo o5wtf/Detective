@@ -77,7 +77,7 @@ func _ready() -> void:
 func refresh() -> void:
 	var store := SettingsStore.load_current()
 	if _key_hint != null:
-		_key_hint.visible = store.provider != "mock" and store.api_key.strip_edges() == ""
+		_key_hint.visible = not SettingsStore.has_playable_key()
 	if _service != null:
 		_service.visible = store.developer
 	_sync_continue()

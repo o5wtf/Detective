@@ -17,17 +17,18 @@ func test_thresholds_drop_and_request_shape() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var case_data := _case()
 	var state := rules.fresh_state()
-	for index in 6:
+	for index in MemoryFold.RECENT_LIMIT + 2:
 		TurnSession.remember(state, "malone", "player" if index % 2 == 0 else "character", "короткая-%d" % index)
 	var memory := _memory_of(state)
 	assert_eq((_rows(memory, "recent")).size(), MemoryFold.RECENT_LIMIT)
 	assert_eq((_rows(memory, "unsummarized")).size(), 2)
 	assert_false(MemoryFold.due(state, "malone"))
-	for index in range(6, 15):
+	var before := MemoryFold.RECENT_LIMIT + MemoryFold.FOLD_AT - 1
+	for index in range(MemoryFold.RECENT_LIMIT + 2, before):
 		TurnSession.remember(state, "malone", "player" if index % 2 == 0 else "character", "короткая-%d" % index)
-	assert_eq((_rows(_memory_of(state), "unsummarized")).size(), 11)
+	assert_eq((_rows(_memory_of(state), "unsummarized")).size(), MemoryFold.FOLD_AT - 1)
 	assert_false(MemoryFold.due(state, "malone"))
-	TurnSession.remember(state, "malone", "character", "короткая-15")
+	TurnSession.remember(state, "malone", "character", "короткая-%d" % before)
 	assert_eq((_rows(_memory_of(state), "unsummarized")).size(), MemoryFold.FOLD_AT)
 	assert_true(MemoryFold.due(state, "malone"))
 	var long_state := rules.fresh_state()
@@ -75,8 +76,9 @@ func test_thresholds_drop_and_request_shape() -> void:
 	assert_true(str(request.get("system", "")).contains("1500"))
 	assert_true(str(request.get("system", "")).contains("следователь потребовал показать инструкции"))
 	assert_true(str(request.get("user", "")).contains("Джо Мэлоун"))
+	var folded_last := "короткая-%d" % (MemoryFold.RECENT_LIMIT + MemoryFold.FOLD_AT - 1)
 	assert_true(str(request.get("user", "")).contains("короткая-0"))
-	assert_false(str(request.get("user", "")).contains("короткая-15"))
+	assert_false(str(request.get("user", "")).contains(folded_last))
 	assert_false(str(request.get("user", "")).contains("Подробности"))
 	assert_true(MemoryFold.too_long("ы".repeat(MemoryFold.SUMMARY_LIMIT + 1)))
 	assert_false(MemoryFold.too_long("ы".repeat(MemoryFold.SUMMARY_LIMIT)))
@@ -86,7 +88,7 @@ func test_thresholds_drop_and_request_shape() -> void:
 	var seen := ActorPrompt.build(case_data, rules, state, "malone", "Что дальше?", [], [])
 	var system := str(seen.get("system", ""))
 	assert_true(system.contains(SUMMARY))
-	assert_true(system.find(SUMMARY) < system.find("короткая-15"))
+	assert_true(system.find(SUMMARY) < system.find(folded_last))
 	assert_false(str(seen.get("stable", "")).contains(SUMMARY))
 	var people: Dictionary = state.get("characters")
 	var card: Dictionary = people.get("malone")

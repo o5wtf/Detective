@@ -44,6 +44,9 @@ func test_short_recording_and_silence_make_no_requests() -> void:
 func test_judge_transcript_wins_in_the_feed_and_memory() -> void:
 	_begin()
 	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "actor_model", "gemini-3.5-flash-lite")
+	SettingsStore.save_value("llm", "judge_model", "gemini-3.5-flash-lite")
+	SettingsStore.save_value("mic", "merged", true)
 	LLMConfig.invalidate_cache()
 	LLM.reload_client()
 	var client := LLM.client as MockLLMClient
@@ -266,6 +269,10 @@ func _begin() -> void:
 	Game.is_busy = false
 	Game.clear_party()
 	SaveState.discard("blue_siren")
+	SettingsStore.save_value("llm", "actor_model", "gemini-3.5-flash-lite")
+	SettingsStore.save_value("llm", "judge_model", "gemini-3.5-flash-lite")
+	SettingsStore.save_value("llm", "actor_stream", true)
+	LLMConfig.invalidate_cache()
 
 
 func _end() -> void:

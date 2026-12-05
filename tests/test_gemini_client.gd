@@ -20,6 +20,10 @@ func test_config_key_order() -> void:
 	assert_eq(release.key_source, "none")
 	assert_eq(release.api_key, "")
 	assert_eq(release.dialogue_model, LLMConfig.DEFAULT_DIALOGUE_MODEL)
+	var deepseek := LLMConfig.create_client(user_key)
+	assert_true(deepseek is DeepSeekClient)
+	deepseek.free()
+	user_key.provider = "gemini"
 	var gemini := LLMConfig.create_client(user_key)
 	assert_true(gemini is GeminiClient)
 	gemini.free()

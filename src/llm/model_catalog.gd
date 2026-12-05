@@ -5,6 +5,17 @@ extends RefCounted
 
 const ROWS: Array[Dictionary] = [
 	{
+		"name": "deepseek-flash",
+		"provider": "deepseek",
+		"roles": ["actor", "judge", "summary", "check"],
+		"audio_in": false,
+		"json_schema": false,
+		"stream": true,
+		"thinking": [],
+		"daily_limit": false,
+		"languages": ["ru"],
+	},
+	{
 		"name": "gemini-3.5-flash-lite",
 		"provider": "gemini",
 		"roles": ["actor", "judge", "summary", "stt", "editor"],
@@ -46,6 +57,28 @@ const ROWS: Array[Dictionary] = [
 		"stream": true,
 		"thinking": [],
 		"daily_limit": true,
+		"languages": ["ru"],
+	},
+	{
+		"name": "whisper-large-v3-turbo",
+		"provider": "groq",
+		"roles": ["stt"],
+		"audio_in": true,
+		"json_schema": false,
+		"stream": false,
+		"thinking": [],
+		"daily_limit": false,
+		"languages": ["ru"],
+	},
+	{
+		"name": "inworld-tts-2",
+		"provider": "inworld",
+		"roles": ["tts"],
+		"audio_in": false,
+		"json_schema": false,
+		"stream": true,
+		"thinking": [],
+		"daily_limit": false,
 		"languages": ["ru"],
 	},
 ]

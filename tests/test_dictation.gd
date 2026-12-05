@@ -201,7 +201,7 @@ func test_settings_migration_adds_push_to_talk() -> void:
 	assert_eq(int(check.get_value("llm", "settings_version", 0)), LLMConfig.SETTINGS_VERSION)
 	assert_eq(str(check.get_value("mic", "mode", "")), "push_to_talk")
 	assert_false(check.has_section_key("mic", "stt"))
-	assert_true(bool(check.get_value("mic", "merged", false)))
+	assert_false(bool(check.get_value("mic", "merged", true)))
 	assert_false(check.has_section_key("mic", "stt_offline"))
 	if previous == "":
 		DirAccess.remove_absolute(path)

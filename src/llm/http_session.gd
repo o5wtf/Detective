@@ -72,30 +72,37 @@ static func prewarm(node: Node) -> void:
 	await warm_pool(node, 1)
 
 
-static func warm_pool(node: Node, count: int = WARM_POOL) -> void:
+static func warm_pool(node: Node, count: int = WARM_POOL, host: String = HOST) -> void:
 	if DisplayServer.get_name() == "headless" and not maker.is_valid():
 		return
 	var held: Array = []
 	for _index in maxi(count, 0):
-		var slot := checkout(HOST)
+		var slot := checkout(host)
 		var http: Object = slot.client
 		var alive := _status(http) == HTTPClient.STATUS_CONNECTED
 		if not alive:
-			alive = await _connect(node, http, _now_ms() + 4000)
+			alive = await _connect(node, http, _now_ms() + 4000, host)
 		held.append({"client": http, "ok": alive})
 	for item in held:
 		if item is Dictionary:
-			checkin(HOST, (item as Dictionary).get("client"), bool((item as Dictionary).get("ok", false)))
+			checkin(host, (item as Dictionary).get("client"), bool((item as Dictionary).get("ok", false)))
 
 
 static func exchange(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String = "", on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
-	var first := await _exchange_once(node, url, headers, body, timeout_s, byte_mark, on_chunk, stop)
+	var first := await _exchange_once(node, url, headers, body, PackedByteArray(), false, timeout_s, byte_mark, on_chunk, stop)
 	if bool(first.get("reused", false)) and str(first.get("error", "")) == "offline" and int(first.get("status", 0)) == 0:
-		return await _exchange_once(node, url, headers, body, timeout_s, byte_mark, on_chunk, stop)
+		return await _exchange_once(node, url, headers, body, PackedByteArray(), false, timeout_s, byte_mark, on_chunk, stop)
 	return first
 
 
-static func _exchange_once(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String, on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
+static func exchange_raw(node: Node, url: String, headers: PackedStringArray, body: PackedByteArray, timeout_s: float, byte_mark: String = "", on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
+	var first := await _exchange_once(node, url, headers, "", body, true, timeout_s, byte_mark, on_chunk, stop)
+	if bool(first.get("reused", false)) and str(first.get("error", "")) == "offline" and int(first.get("status", 0)) == 0:
+		return await _exchange_once(node, url, headers, "", body, true, timeout_s, byte_mark, on_chunk, stop)
+	return first
+
+
+static func _exchange_once(node: Node, url: String, headers: PackedStringArray, body: String, raw_body: PackedByteArray, use_raw: bool, timeout_s: float, byte_mark: String, on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
 	var parts := split_url(url)
 	var host := str(parts.get("host", ""))
 	var slot := checkout(host)
@@ -129,7 +136,11 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 	if _halted(stop):
 		checkin(host, http, false)
 		return _fail("cancelled", reused)
-	var request_err := int(http.call("request", HTTPClient.METHOD_POST, str(parts.get("path", "/")), headers, body))
+	var request_err := FAILED
+	if use_raw:
+		request_err = int(http.call("request_raw", HTTPClient.METHOD_POST, str(parts.get("path", "/")), headers, raw_body))
+	else:
+		request_err = int(http.call("request", HTTPClient.METHOD_POST, str(parts.get("path", "/")), headers, body))
 	if request_err != OK or _dropped(http):
 		checkin(host, http, false)
 		return _fail("offline", reused)
@@ -201,10 +212,10 @@ static func split_url(url: String) -> Dictionary:
 	return {"host": host, "port": port, "tls": tls, "path": path}
 
 
-static func _connect(node: Node, http: Object, deadline: int) -> bool:
+static func _connect(node: Node, http: Object, deadline: int, host: String = HOST) -> bool:
 	if http == null or not http.has_method("connect_to_host"):
 		return false
-	var err := int(http.call("connect_to_host", HOST, 443, TLSOptions.client()))
+	var err := int(http.call("connect_to_host", host, 443, TLSOptions.client()))
 	if err != OK:
 		return false
 	while _status(http) == HTTPClient.STATUS_CONNECTING or _status(http) == HTTPClient.STATUS_RESOLVING:

@@ -49,10 +49,10 @@ func test_imprecise_time_stays_in_the_phrase() -> void:
 	assert_false(entry.get("said_from"))
 	assert_false(entry.has("from_at"))
 	assert_true(str(entry.get("text")).contains("половине двенадцатого"))
-	assert_eq(SpokenTime.named_clocks(reply), [])
-	assert_eq(SpokenTime.named_clocks("около полуночи и ближе к часу"), [])
-	assert_eq(SpokenTime.read_spoken("полвторого").get("kind"), "none")
-	assert_eq(SpokenTime.read_spoken("около трёх").get("kind"), "none")
+	assert_eq(SpokenTime.named_clocks(reply), [11 * 60 + 30])
+	assert_eq(SpokenTime.named_clocks("около полуночи и ближе к часу"), [0])
+	assert_eq(SpokenTime.read_spoken("полвторого").get("clock"), "01:30")
+	assert_eq(SpokenTime.read_spoken("около трёх").get("clock"), "03:00")
 
 
 func test_twelve_hour_clock_lands_inside_the_case_window() -> void:
@@ -67,7 +67,7 @@ func test_twelve_hour_clock_lands_inside_the_case_window() -> void:
 	assert_false(str(entry.get("text")).contains("11:20"), str(entry.get("text")))
 	var rows: Array = rules.notebook(recorded.get("state"))
 	assert_eq(rows.size(), 1)
-	assert_eq(str((rows[0] as Dictionary).get("text")), "В 23:20 Мэлоун взял свой плащ, номерок первый, и вышел чёрным ходом.")
+	assert_eq(str((rows[0] as Dictionary).get("text")), "23:20 — Мэлоун взял свой плащ, номерок первый, и вышел чёрным ходом.")
 
 
 func test_morning_clock_stays_in_a_morning_window() -> void:
@@ -120,7 +120,7 @@ func test_checker_wants_spoken_and_a_quote() -> void:
 	var schema: Dictionary = StatementCheck.request(rules, {}, rules.fresh_state(), "agnes", "", "", "Что было?", "gemini-3.5-flash-lite").get("schema", {})
 	var item: Dictionary = ((schema.get("properties") as Dictionary).get("statements") as Dictionary).get("items")
 	var required: Array = item.get("required", [])
-	assert_true(required.has("spoken"))
+	assert_false(required.has("spoken"))
 	assert_true(required.has("quote"))
 	assert_false(required.has("core"))
 	assert_false(required.has("fuzzy"))
@@ -179,8 +179,8 @@ func test_case_time_is_a_ready_phrase() -> void:
 	assert_eq(SpokenTime.read_spoken("тридцать пять минут двенадцатого").get("clock"), "23:35")
 	assert_eq(SpokenTime.read_spoken("с девяти до 23:30").get("from"), "21:00")
 	assert_eq(SpokenTime.read_spoken("с девяти до 23:30").get("to"), "23:30")
-	assert_eq(SpokenTime.read_spoken("полвторого").get("kind"), "none")
-	assert_eq(SpokenTime.read_spoken("половина второго").get("kind"), "none")
+	assert_eq(SpokenTime.read_spoken("полвторого").get("clock"), "01:30")
+	assert_eq(SpokenTime.read_spoken("половина второго").get("clock"), "01:30")
 	var rules := RulesEngine.load_path(PATH)
 	var prompt := ActorPrompt.build(_case(), rules, rules.fresh_state(), "malone", "Который был час?", [], [])
 	var system := str(prompt.get("system", ""))
@@ -195,6 +195,32 @@ func test_minute_words_agree_for_each_minute_of_the_hour() -> void:
 		var words := str(MINUTE_WORDS[minute - 1])
 		assert_eq(SpokenTime.hour_minutes_phrase(minute, "первого"), "%s первого" % words)
 		assert_eq(SpokenTime.read_spoken("%s первого" % words).get("clock"), "%02d:%02d" % [0, minute])
+
+
+func test_said_hour_prefixes_the_notebook_and_an_unsaid_hour_does_not() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	var line := "Слышь, я уже говорил, около двенадцати сорока ночи выломал эту чертову дверь и нашел шефа в кресле."
+	var recorded := rules.record_statement(rules.fresh_state(), "malone", "m_e_break", line, "выломал эту чертову дверь")
+	assert_true(recorded.get("added"), str(recorded.get("reason")))
+	var entry: Dictionary = ((recorded.get("state") as Dictionary).get("notebook") as Dictionary).get("m_e_break")
+	assert_true(entry.get("said_from"))
+	assert_eq(posmod(int(entry.get("from_at", -1)), 1440), 40)
+	var rows: Array = rules.notebook(recorded.get("state"))
+	assert_eq(str((rows[0] as Dictionary).get("text")), "00:40 — Выбил дверь кабинета и нашёл Вэйла мёртвым в кресле: на груди кровь.")
+	var quiet := rules.record_statement(rules.fresh_state(), "malone", "m_e_break", "Я выломал эту чертову дверь и нашёл шефа.", "выломал эту чертову дверь")
+	var plain: Dictionary = ((quiet.get("state") as Dictionary).get("notebook") as Dictionary).get("m_e_break")
+	assert_false(plain.get("said_from"))
+	assert_eq(str(plain.get("text")), "Выбил дверь кабинета и нашёл Вэйла мёртвым в кресле: на груди кровь.")
+	assert_false(str(plain.get("text")).contains("00:40"))
+	var board := TimeBoard.build(rules, quiet.get("state"))
+	var untimed: Array = board.get("untimed", [])
+	assert_true(untimed.size() > 0)
+	assert_eq(SpokenTime.read_spoken("в двенадцать сорок").get("clock"), "00:40")
+	assert_eq(SpokenTime.read_spoken("около двенадцати сорока ночи").get("clock"), "00:40")
+	assert_eq(SpokenTime.read_spoken("без двадцати час").get("clock"), "00:40")
+	assert_eq(SpokenTime.read_spoken("в половине первого").get("clock"), "00:30")
+	assert_eq(SpokenTime.read_spoken("час ночи").get("clock"), "01:00")
+	assert_eq(SpokenTime.read_spoken("пять минут первого").get("clock"), "00:05")
 
 
 const MINUTE_WORDS: PackedStringArray = [

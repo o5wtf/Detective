@@ -15,8 +15,8 @@ FORBIDDEN_PREFIXES = (
     "res://tests/",
     "res://.github/",
 )
-KEY_RE = re.compile(br"AIza[0-9A-Za-z_\-]{20,}")
-FILLED_KEY_RE = re.compile(br"api_key\"\s*[:=]\s*\"[^\"]+\"")
+KEY_RE = re.compile(br"AIza[0-9A-Za-z_\-]{20,}|sk-[0-9a-f]{20,}|gsk_[0-9A-Za-z]{20,}")
+FILLED_KEY_RE = re.compile(b"(?:api_key|deepseek_api_key|groq_api_key|inworld_api_key)\"\\s*[:=]\\s*\"[^\"]+\"")
 
 
 def fail(message: str) -> None:
@@ -108,7 +108,28 @@ def check_file(path: Path) -> None:
     check_paths(path.name, pck_paths(blob), [blob])
 
 
+def self_test() -> None:
+    samples = {
+        b"AIzaSyA0123456789abcdefghij": True,
+        b"sk-0123456789abcdef0123456789abcdef": True,
+        b"gsk_abcdefghijklmnopqrstuvwxyz": True,
+        b'deepseek_api_key": "filled-value"': True,
+        b'groq_api_key": "filled-value"': True,
+        b'inworld_api_key": "filled-value"': True,
+        b'api_key=""': False,
+        b"not-a-key": False,
+    }
+    for blob, expect in samples.items():
+        hit = bool(KEY_RE.search(blob) or FILLED_KEY_RE.search(blob))
+        if hit != expect:
+            fail(f"самопроверка ключа не сошлась: {blob!r}")
+    print("check_build: самопроверка ключей прошла")
+
+
 def main() -> None:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--self-test":
+        self_test()
+        return
     if len(sys.argv) < 2:
         fail("укажите apk или pck")
     for arg in sys.argv[1:]:

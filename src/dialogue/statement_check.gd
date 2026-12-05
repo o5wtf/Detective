@@ -47,7 +47,7 @@ static func request(rules: RulesEngine, case_data: Dictionary, state: Dictionary
 		"timeout_s": 20.0,
 		"no_transport_retry": true,
 		"temperature": 0.0,
-		"max_output_tokens": 2048,
+		"max_output_tokens": 768,
 	}
 
 
@@ -74,7 +74,9 @@ static func apply(rules: RulesEngine, state: Dictionary, character_id: String, r
 	for row in _rows(payload.get("statements")):
 		var id := str(row.get("id", "")).strip_edges()
 		var quote := str(row.get("quote", "")).strip_edges()
-		var spoken: bool = row.get("spoken") == true
+		var spoken := true
+		if row.has("spoken"):
+			spoken = row.get("spoken") == true
 		var verdict := {
 			"id": id,
 			"spoken": spoken,
@@ -357,7 +359,7 @@ static func _schema() -> Dictionary:
 						"spoken": {"type": "boolean"},
 						"quote": {"type": "string"},
 					},
-					"required": ["id", "spoken", "quote"],
+					"required": ["id", "quote"],
 				},
 			},
 			"handover": {"type": "array", "items": {"type": "string"}},

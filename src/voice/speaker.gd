@@ -37,7 +37,7 @@ func _ready() -> void:
 	var store := SettingsStore.load_current()
 	enabled = store.voice_enabled
 	if backend == null:
-		backend = VoiceOut.new()
+		backend = _make_backend()
 	if backend.get_parent() == null:
 		add_child(backend)
 	_bind_backend()
@@ -51,9 +51,15 @@ func apply_settings() -> void:
 	var store := SettingsStore.load_current()
 	enabled = store.voice_enabled
 	if backend == null:
-		use_backend(VoiceOut.new())
+		use_backend(_make_backend())
 	if not enabled:
 		stop_and_clear()
+
+
+func _make_backend() -> SpeechBackend:
+	if SettingsStore.load_current().voice_engine == "gemini":
+		return VoiceOut.new()
+	return InworldTtsBackend.new()
 
 
 func use_backend(next: SpeechBackend) -> void:
@@ -257,6 +263,17 @@ func _play_filler(agent_id: String, token: int) -> void:
 			_start_filler_stream(stream, text)
 		return
 	if speaking or filler_playing:
+		return
+	if backend != null and backend.has_method("capture_line"):
+		var pack := InworldSteering.pack_stable(voice)
+		var made: Dictionary = await backend.capture_line(text, InworldVoices.voice_id(voice), pack)
+		if token != _filler_token or not made.get("ok", false):
+			return
+		var pcm: PackedByteArray = made.get("pcm", PackedByteArray())
+		var made_wav := _wav_from_pcm(pcm)
+		if made_wav.data.is_empty():
+			return
+		_start_filler_stream(made_wav, text)
 		return
 	if _tts() == null:
 		return
@@ -594,7 +611,9 @@ func _on_case_opened() -> void:
 	if Game.case_data != null:
 		TtsCache.set_pins(GreetingPlan.pin_keys(Game.case_data))
 	var store := SettingsStore.load_current()
-	if not enabled or store.on_tap or store.voice_engine != "gemini":
+	if not enabled or store.on_tap:
+		return
+	if store.voice_engine != "gemini" and store.voice_engine != "inworld":
 		return
 	var token := _prefetch_token
 	for job in GreetingPlan.jobs(Game.case_data, true, true):

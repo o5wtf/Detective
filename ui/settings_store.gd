@@ -9,15 +9,18 @@ const TTS_MODELS: PackedStringArray = [
 	"gemini-3.8-flash-tts",
 ]
 
-var provider: String = "gemini"
+var provider: String = "deepseek"
 var api_key: String = ""
+var deepseek_key: String = ""
+var groq_key: String = ""
+var inworld_key: String = ""
 var dialogue_model: String = LLMConfig.DEFAULT_DIALOGUE_MODEL
 var text_scale: float = 1.0
 ## Строка времени хода. Пока экран допроса не собран, флаг просто хранится.
 var timing_debug: bool = true
 var voice_enabled: bool = true
-## Всегда gemini. Старый ключ voice/engine при переносе удаляется.
-var voice_engine: String = "gemini"
+## inworld по умолчанию. gemini — запасной путь, если в файле явно написано gemini.
+var voice_engine: String = "inworld"
 ## Первая модель цепочки озвучки.
 var tts_model: String = TTS_MODELS[0]
 ## Цепочка озвучки всегда идёт вниз по списку. Старый переключатель tts_auto удалён.
@@ -29,7 +32,7 @@ var mic_pause_ms: int = 700
 var developer: bool = false
 ## Распознавание одно — Gemini. Старый ключ mic/stt при переносе удаляется.
 var stt_backend: String = "gemini"
-var mic_merged: bool = true
+var mic_merged: bool = false
 var fillers: bool = true
 ## Реплики сами не звучат: только кнопка ▶. Приветствия и междометия тоже молчат.
 var on_tap: bool = false
@@ -49,7 +52,7 @@ static func invalidate_cache() -> void:
 
 
 static func load_current() -> SettingsStore:
-	var env := OS.get_environment("GEMINI_API_KEY")
+	var env := _env_signature()
 	var digest := _file_hash()
 	if _cached != null and digest == _cached_hash and env == _cached_env:
 		return _cached.detached()
@@ -57,6 +60,9 @@ static func load_current() -> SettingsStore:
 	var config := LLMConfig.load_settings()
 	store.provider = config.provider
 	store.api_key = config.api_key
+	store.deepseek_key = config.deepseek_key
+	store.groq_key = config.groq_key
+	store.inworld_key = config.inworld_key
 	store.dialogue_model = config.dialogue_model
 	var file := ConfigFile.new()
 	var loaded := file.load(PATH) == OK
@@ -66,6 +72,8 @@ static func load_current() -> SettingsStore:
 		store.timing_debug = flag_of(file.get_value("llm", "timing_debug"), true)
 	if loaded and file.has_section_key("voice", "enabled"):
 		store.voice_enabled = flag_of(file.get_value("voice", "enabled"), true)
+	if loaded and file.has_section_key("voice", "engine"):
+		store.voice_engine = canonical_engine(str(file.get_value("voice", "engine")))
 	var models := _tts_models(file if loaded else null)
 	store.tts_model = models[0]
 	if loaded and file.has_section_key("mic", "enabled"):
@@ -79,7 +87,7 @@ static func load_current() -> SettingsStore:
 	if loaded and file.has_section_key("llm", "developer"):
 		store.developer = flag_of(file.get_value("llm", "developer"), false)
 	if loaded and file.has_section_key("mic", "merged"):
-		store.mic_merged = flag_of(file.get_value("mic", "merged"), true)
+		store.mic_merged = flag_of(file.get_value("mic", "merged"), false)
 	if loaded and file.has_section_key("voice", "fillers"):
 		store.fillers = flag_of(file.get_value("voice", "fillers"), true)
 	if loaded and file.has_section_key("voice", "on_tap"):
@@ -96,6 +104,9 @@ func detached() -> SettingsStore:
 	var copy := SettingsStore.new()
 	copy.provider = provider
 	copy.api_key = api_key
+	copy.deepseek_key = deepseek_key
+	copy.groq_key = groq_key
+	copy.inworld_key = inworld_key
 	copy.dialogue_model = dialogue_model
 	copy.text_scale = text_scale
 	copy.timing_debug = timing_debug
@@ -122,8 +133,10 @@ static func _file_hash() -> String:
 	return FileAccess.get_sha256(PATH)
 
 
-static func canonical_engine(_engine: String) -> String:
-	return "gemini"
+static func canonical_engine(engine: String) -> String:
+	if engine.strip_edges() == "gemini":
+		return "gemini"
+	return "inworld"
 
 
 static func wants_merged_stt() -> bool:
@@ -133,7 +146,10 @@ static func wants_merged_stt() -> bool:
 ## Быстрый режим: запись сразу актёру. Иначе сначала отдельное распознавание.
 ## Выключен в настройках или модель актёра не принимает звук (ARCHITECTURE §4.3).
 static func wants_fast_voice() -> bool:
-	return fast_voice_on(load_current().mic_merged, LLMConfig.load_settings().actor_model)
+	var config := LLMConfig.load_settings()
+	if config.provider == "deepseek":
+		return false
+	return fast_voice_on(load_current().mic_merged, config.actor_model)
 
 
 static func fast_voice_on(merged: bool, actor_model: String) -> bool:
@@ -215,7 +231,7 @@ static func set_last_case_id(case_id: String) -> void:
 static func save_value(section: String, key: String, value: Variant) -> void:
 	var file := ConfigFile.new()
 	file.load(PATH)
-	if section == "llm" and key == "api_key":
+	if section == "llm" and (key == "api_key" or key == "deepseek_api_key" or key == "groq_api_key" or key == "inworld_api_key"):
 		value = str(value).strip_edges()
 	elif section == "ui" and key == "text_scale":
 		value = scale_of(value)
@@ -241,8 +257,9 @@ static func save_values(provider: String, api_key: String, dialogue_model: Strin
 	file.set_value("llm", "provider", provider)
 	file.set_value("llm", "api_key", api_key.strip_edges())
 	var model := LLMConfig.canonical_model(dialogue_model)
-	for key in ["actor_model", "judge_model", "summary_model", "stt_model"]:
+	for key in ["actor_model", "judge_model", "summary_model"]:
 		file.set_value("llm", key, model)
+	file.set_value("llm", "stt_model", LLMConfig.canonical_stt(str(file.get_value("llm", "stt_model", ""))))
 	if file.has_section_key("llm", "dialogue_model"):
 		file.erase_section_key("llm", "dialogue_model")
 	if not LLMConfig.EDITOR_MODELS.has(str(file.get_value("llm", "editor_model", "")).strip_edges()):
@@ -314,7 +331,24 @@ static func _thinking_text(accepted: Dictionary) -> String:
 
 static func has_playable_key() -> bool:
 	var store := load_current()
-	return store.provider == "mock" or store.api_key.strip_edges() != ""
+	if store.provider == "mock":
+		return true
+	if store.provider == "gemini":
+		return store.api_key.strip_edges() != ""
+	return store.deepseek_key.strip_edges() != ""
+
+
+static func text_key_missing() -> bool:
+	return not has_playable_key()
+
+
+static func _env_signature() -> String:
+	return "%s|%s|%s|%s" % [
+		OS.get_environment("GEMINI_API_KEY"),
+		OS.get_environment("DEEPSEEK_API_KEY"),
+		OS.get_environment("GROQ_API_KEY"),
+		OS.get_environment("INWORLD_API_KEY"),
+	]
 
 
 static func _tts_models(file: ConfigFile) -> PackedStringArray:

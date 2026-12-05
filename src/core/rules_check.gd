@@ -298,7 +298,7 @@ static func judge_candidates() -> String:
 	var words: Dictionary = rows[1]
 	if str(pistol.get("id")) != "ev_pistol" or pistol.get("require_show") != true:
 		return "кольт не кандидат или без «показать»"
-	if str(words.get("id")) != "m_e_alone" or not str(words.get("text")).begins_with("В 00:42"):
+	if str(words.get("id")) != "m_e_alone" or not str(words.get("text")).contains("(в 00:42)"):
 		return "нет слов Мэлоуна о 00:42"
 	if not str(words.get("speaker")).contains("Мэлоун"):
 		return "у показания не назван Мэлоун"
@@ -536,7 +536,7 @@ static func _alibi(field: String, statement_id: String) -> String:
 	if not event.contains("Весь антракт переодевалась ко второму отделению, одна") or not event.contains("не ври"):
 		return "в событии хода нет снятого алиби"
 	if field == "retell":
-		var expected := "Вы пересказали слова Агнес: „В 22:48 видела, как Вивиан в антракте, прямо в концертном платье, поднялась по лестнице наверх, к мужу.“"
+		var expected := "Вы пересказали слова Агнес: „Видела, как Вивиан в антракте, прямо в концертном платье, поднялась по лестнице наверх, к мужу. (в 22:48)“"
 		if not _feed_has(turn, expected):
 			return "в ленте нет пересказа"
 	elif _feed_has(turn, "пересказали"):

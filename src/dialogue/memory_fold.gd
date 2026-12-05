@@ -3,8 +3,8 @@ extends RefCounted
 ## Сжатие памяти диалога (AI_PROTOCOL §3.4). Запрос собирается здесь, сеть — у партии.
 
 const RECENT_LIMIT := 4
-const FOLD_AT := 12
-const DROP_AT := 36
+const FOLD_AT := 40
+const DROP_AT := 80
 const SUMMARY_LIMIT := 1500
 
 
@@ -35,11 +35,11 @@ static func request(case_data: Dictionary, rules: RulesEngine, state: Dictionary
 	for row in lines:
 		if row is Dictionary:
 			spoken.append(_line(name, row))
-	return _call(model, PromptCopy.format("fold_user", [name, world, previous, "\n".join(spoken)]))
+	return _call(model, PromptCopy.format("fold_user", [name, world, previous, "\n".join(spoken)]), false)
 
 
 static func shorten_request(summary: String, model: String) -> Dictionary:
-	return _call(model, PromptCopy.format("fold_shorten", [SUMMARY_LIMIT, summary]))
+	return _call(model, PromptCopy.format("fold_shorten", [SUMMARY_LIMIT, summary]), true)
 
 
 static func read_summary(result: Dictionary) -> String:
@@ -50,7 +50,7 @@ static func read_summary(result: Dictionary) -> String:
 
 
 ## Убирает из текущего списка только реплики снимка. Новые, пришедшие пока шёл запрос, остаются.
-## Если самые старые уже вытеснены пределом 36, совпадает хвост снимка.
+## Если самые старые уже вытеснены пределом DROP_AT, совпадает хвост снимка.
 static func drop_taken(current: Array, snapshot: Array) -> Array:
 	var cut := 0
 	while cut <= snapshot.size():
@@ -78,7 +78,7 @@ static func land(state: Dictionary, character_id: String, snapshot: Array, summa
 	state["characters"] = characters
 
 
-static func _call(model: String, user: String) -> Dictionary:
+static func _call(model: String, user: String, shorten: bool) -> Dictionary:
 	return {
 		"system": PromptCopy.format("fold_rules", [SUMMARY_LIMIT]),
 		"user": user,
@@ -91,8 +91,8 @@ static func _call(model: String, user: String) -> Dictionary:
 		"model_role": "summary",
 		"timeout_s": 10.0,
 		"no_transport_retry": true,
-		"temperature": 0.2,
-		"max_output_tokens": 4096,
+		"temperature": 0.3 if not shorten else 0.2,
+		"max_output_tokens": 768 if shorten else 1024,
 	}
 
 

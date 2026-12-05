@@ -163,6 +163,10 @@ func test_hands_free_pauses_while_the_board_is_open() -> void:
 
 func test_screen_toggles_reorders_and_returns_to_the_question() -> void:
 	_begin()
+	SettingsStore.save_value("llm", "provider", "deepseek")
+	SettingsStore.save_value("llm", "api_key", "")
+	SettingsStore.save_value("llm", "deepseek_api_key", "")
+	LLMConfig.invalidate_cache()
 	_developer()
 	assert_true(Game.start_case(PATH), "старт")
 	var screen := await _open()

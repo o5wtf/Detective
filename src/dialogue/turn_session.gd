@@ -504,7 +504,7 @@ static func note_memory(state: Dictionary, character_id: String, action: Diction
 	_put(state, character_id, card)
 
 
-static func remember(state: Dictionary, character_id: String, speaker: String, text: String) -> void:
+static func remember(state: Dictionary, character_id: String, speaker: String, text: String, raw: String = "") -> void:
 	var trimmed := text.strip_edges()
 	if trimmed == "":
 		return
@@ -514,7 +514,10 @@ static func remember(state: Dictionary, character_id: String, speaker: String, t
 	var memory: Dictionary = card.get("memory", {}) if card.get("memory") is Dictionary else {}
 	var recent := _as_array(memory.get("recent"))
 	var waiting := _as_array(memory.get("unsummarized"))
-	recent.append({"speaker": speaker, "text": trimmed})
+	var row := {"speaker": speaker, "text": trimmed}
+	if raw.strip_edges() != "":
+		row["raw"] = raw.strip_edges()
+	recent.append(row)
 	while recent.size() > MemoryFold.RECENT_LIMIT:
 		waiting.append(recent.pop_front())
 	while waiting.size() > MemoryFold.DROP_AT:
@@ -551,16 +554,18 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	var reader := ReplyStream.new()
 	var box := {"shown": false}
 	var streaming := _streams(client)
+	var deepseek := config.provider == "deepseek"
 	var request := {
 		"system": built.get("system", ""),
 		"user": built.get("user", ""),
+		"messages": built.get("messages", []),
 		"schema": _schema_for(built.get("schema", {})),
 		"model": config.actor_model,
 		"model_role": "actor",
 		"timeout_s": 10.0,
 		"no_transport_retry": true,
-		"temperature": 0.9,
-		"max_output_tokens": LLMConfig.REPLY_MAX_OUTPUT_TOKENS,
+		"temperature": 1.0 if deepseek else 0.9,
+		"max_output_tokens": 600 if deepseek else LLMConfig.REPLY_MAX_OUTPUT_TOKENS,
 	}
 	if _use_audio and not wav.is_empty():
 		request["wav"] = wav
@@ -611,12 +616,18 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		if box["shown"] or published:
 			if ReplyCheck.remark_repeats(str(data.get("remark", "")), gestures):
 				data["remark"] = ""
+			data["_raw"] = reader.model_text()
 			return {"ok": true, "data": data, "shown": true, "tail_lost": lost}
 		if str(result.get("error", "")) == "blocked":
 			return _fail("blocked", _notice("blocked"), false, false)
+		if str(result.get("error", "")) == "content_filter":
+			return _content_fallback(previous)
+		data["_raw"] = reader.model_text()
 		return {"ok": true, "data": data, "shown": false, "tail_lost": lost}
 	var error := str(result.get("error", ""))
 	if not result.get("ok", false):
+		if error == "content_filter":
+			return _content_fallback(previous)
 		if error == "bad_response" or error == "truncated":
 			return {"ok": true, "data": {}}
 		return _fail(error, _notice(error), _can_retry(error), _is_auth(error))
@@ -629,6 +640,7 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	var whole := ReplyCheck.read(result)
 	if str(whole.get("reply", "")).strip_edges() != "":
 		_note_reply_closed()
+	whole["_raw"] = str(result.get("raw_text", ""))
 	return {"ok": true, "data": whole, "tail_lost": bool(result.get("tail_lost", false))}
 
 
@@ -762,6 +774,7 @@ func _ready(data: Dictionary, repeated: bool, tail_lost: bool = false) -> Dictio
 		"reply": str(data.get("reply", "")),
 		"remark": ReplyCheck.shown_remark(str(data.get("remark", ""))),
 		"emotion": str(data.get("emotion", "")),
+		"raw": str(data.get("_raw", "")),
 		"strength": str(_pressure.get("strength", "")),
 		"notice": "",
 		"retry": false,
@@ -902,6 +915,26 @@ func _judge_wait_s() -> float:
 	return maxf(finish - _judge_t0, 0) / 1000.0
 
 
+func _content_fallback(previous: String) -> Dictionary:
+	var emotion := previous.strip_edges()
+	if emotion == "":
+		emotion = "neutral"
+	return {
+		"ok": true,
+		"data": {
+			"tactic": "question",
+			"impact": 0,
+			"emotion": emotion,
+			"nuance": "",
+			"sound": "",
+			"reply": "Я не стану об этом говорить.",
+			"remark": "",
+		},
+		"shown": false,
+		"tail_lost": false,
+	}
+
+
 func _fail(error: String, notice: String, retry: bool, settings: bool) -> Dictionary:
 	return _judge_fields({
 		"ok": false,
@@ -955,6 +988,11 @@ func _finish(result: Dictionary) -> Dictionary:
 	row["transcript_mismatch"] = _transcripts_differ()
 	if not _models.is_empty():
 		row["models"] = _models
+		for entry in _models:
+			if entry is Dictionary and str((entry as Dictionary).get("role", "")) == "actor":
+				for key in ["prompt_cache_hit_tokens", "prompt_cache_miss_tokens"]:
+					if (entry as Dictionary).has(key):
+						row[key] = (entry as Dictionary)[key]
 	TurnLog.write(row)
 	return result
 
@@ -979,7 +1017,12 @@ func _remember_model(request: Dictionary, result: Dictionary) -> void:
 		model = str(request.get("model", "")).strip_edges()
 	if role == "" or model == "":
 		return
-	_models.append({"role": role, "model": model})
+	var entry := {"role": role, "model": model}
+	var usage: Dictionary = result.get("usage", {}) if result.get("usage") is Dictionary else {}
+	for key in ["prompt_cache_hit_tokens", "prompt_cache_miss_tokens"]:
+		if usage.has(key):
+			entry[key] = int(usage[key])
+	_models.append(entry)
 
 
 func _input_kind() -> String:
