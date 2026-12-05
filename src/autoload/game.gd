@@ -372,6 +372,11 @@ func submit_voice(wav: PackedByteArray) -> bool:
 	return apply_turn({}, "", wav)
 
 
+## Отдельное распознавание: текст уже готов, ход как для текста, в ленте остаётся голосовая строка.
+func submit_spoken(text: String) -> bool:
+	return apply_turn({}, text, PackedByteArray(), true)
+
+
 func present_evidence(evidence_id: String, player_text: String = "") -> bool:
 	return apply_turn({"show": [evidence_id]}, player_text)
 
@@ -462,9 +467,10 @@ func character_form(character_id: String, form: String) -> String:
 	return _rules.character_form(character_id, form)
 
 
-func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArray = PackedByteArray()) -> bool:
+func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArray = PackedByteArray(), from_mic: bool = false) -> bool:
 	var trimmed := player_text.strip_edges()
 	var voice := wav.size() > 44
+	var spoken := from_mic and not voice and trimmed != ""
 	var empty_action := action.is_empty()
 	if not _playing or is_busy or _rules == null:
 		return false
@@ -490,7 +496,11 @@ func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArr
 	is_busy = true
 	if FillerBank.allowed() and DisplayServer.get_name() != "headless":
 		Speaker.arm_filler(current_character_id())
-	var shown := UiStrings.mic_line("") if voice else trimmed
+	var shown := trimmed
+	if voice:
+		shown = UiStrings.mic_line("")
+	elif spoken:
+		shown = UiStrings.mic_line(trimmed)
 	pending = {
 		"player": shown,
 		"typing": true,
@@ -499,9 +509,10 @@ func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArr
 		"notice": "",
 		"retry": false,
 		"settings": false,
+		"spoken": spoken,
 		"wav": wav if voice else PackedByteArray(),
 	}
-	_live(token, action.duplicate(true), trimmed, wav if voice else PackedByteArray())
+	_live(token, action.duplicate(true), trimmed, wav if voice else PackedByteArray(), spoken)
 	return true
 
 
@@ -539,7 +550,7 @@ func _apply_stub(action: Dictionary, trimmed: String) -> bool:
 	return save_now()
 
 
-func _live(token: int, action: Dictionary, trimmed: String, wav: PackedByteArray = PackedByteArray()) -> void:
+func _live(token: int, action: Dictionary, trimmed: String, wav: PackedByteArray = PackedByteArray(), spoken: bool = false) -> void:
 	var id := current_character_id()
 	var voice := wav.size() > 44
 	var turn := _rules.apply(_party, id, action)
@@ -553,9 +564,9 @@ func _live(token: int, action: Dictionary, trimmed: String, wav: PackedByteArray
 		turn["turn_event"] = events
 	var box := {
 		"logged": false,
-		"voice": voice,
+		"voice": voice or spoken,
 		"words": "" if voice else trimmed,
-		"shown": UiStrings.mic_line("") if voice else trimmed,
+		"shown": UiStrings.mic_line(trimmed if spoken else "") if (voice or spoken) else trimmed,
 	}
 	_session.wav = wav if voice else PackedByteArray()
 	_session.wav_seconds = _wav_seconds(_session.wav)

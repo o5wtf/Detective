@@ -15,6 +15,7 @@ const RETRY_CAP_S := 2.0
 var model: String = MODEL
 var api_key: String = ""
 var hint: String = ""
+var prompt_language: String = "ru"
 var transport: Object = null
 var _instant: bool = false
 var _clock_s: float = 0.0
@@ -42,7 +43,7 @@ func transcribe(wav: PackedByteArray) -> Dictionary:
 	while true:
 		if _left_s(deadline) < MIN_ATTEMPT_S:
 			return _failure("timeout", UiStrings.NO_LINK)
-		var body := build_body(wav, thinking, hint)
+		var body := build_body(wav, thinking, hint, prompt_language)
 		var outcome: Dictionary = await _post(body)
 		var transport_error := str(outcome.get("error", ""))
 		if transport_error == "timeout" or transport_error == "offline":
@@ -84,7 +85,19 @@ func set_hint(text: String) -> void:
 	hint = text
 
 
-static func build_body(wav: PackedByteArray, thinking: String, hint_text: String = "") -> Dictionary:
+## Модель распознавания и язык инструкции — из настроек и языка дела, перед запросом.
+static func arm(backend: SttBackend, hint_text: String, language: String) -> void:
+	if backend == null:
+		return
+	if backend is GeminiStt:
+		var cloud := backend as GeminiStt
+		cloud.model = LLMConfig.load_settings().stt_model
+		cloud.prompt_language = language if language.strip_edges() != "" else "ru"
+	if backend.has_method("set_hint"):
+		backend.set_hint(hint_text)
+
+
+static func build_body(wav: PackedByteArray, thinking: String, hint_text: String = "", language: String = "") -> Dictionary:
 	var generation := {
 		"temperature": 0.0,
 		"maxOutputTokens": 512,
@@ -93,7 +106,7 @@ static func build_body(wav: PackedByteArray, thinking: String, hint_text: String
 		generation["thinkingConfig"] = {"thinkingLevel": thinking}
 	var parts: Array = [
 		{"inlineData": {"mimeType": "audio/wav", "data": Marshalls.raw_to_base64(wav)}},
-		{"text": GameLanguage.text("stt_prompt")},
+		{"text": GameLanguage.text_in(language, "stt_prompt")},
 	]
 	var extra := hint_text.strip_edges()
 	if extra != "":

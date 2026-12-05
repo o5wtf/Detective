@@ -24,6 +24,8 @@ var state_name: String = STATE_LISTEN
 var submit: Callable = Callable()
 var pending_wav: PackedByteArray = PackedByteArray()
 var hint_source: Callable = Callable()
+## Правка имён по открытым данным дела. Пустая — текст уходит как распознан.
+var correct_names: Callable = Callable()
 var vad: PhraseVad = PhraseVad.new()
 var _generation: int = 0
 
@@ -33,6 +35,8 @@ func set_pause_ms(ms: int) -> void:
 
 
 func set_output_lock(active: bool) -> void:
+	if active == output_lock:
+		return
 	output_lock = active
 	vad.set_blocked(active or echo)
 	if active or echo:
@@ -42,6 +46,8 @@ func set_output_lock(active: bool) -> void:
 
 
 func set_echo(active: bool) -> void:
+	if active == echo:
+		return
 	var was := echo
 	echo = active
 	vad.set_blocked(active or output_lock)
@@ -105,7 +111,7 @@ func _recognize(pcm: PackedByteArray) -> void:
 	TurnTiming.begin(_backend_name())
 	_apply_hint()
 	var wav := VoiceAudio.wav_bytes(VoiceAudio.normalize_speech(pcm), PhraseVad.RATE)
-	if SettingsStore.wants_merged_stt():
+	if SettingsStore.wants_fast_voice():
 		pending_wav = wav
 		if submit.is_valid():
 			await submit.call("")
@@ -128,7 +134,7 @@ func _recognize(pcm: PackedByteArray) -> void:
 		retry_visible.emit(true)
 		_set_state(_idle_state())
 		return
-	var text := str(result.get("text", "")).strip_edges()
+	var text := _polish(str(result.get("text", "")))
 	var hint := ""
 	if hint_source.is_valid():
 		hint = str(hint_source.call())
@@ -145,9 +151,21 @@ func _recognize(pcm: PackedByteArray) -> void:
 	_set_state(_idle_state())
 
 
+func _polish(text: String) -> String:
+	var clean := text.strip_edges()
+	if not correct_names.is_valid():
+		return clean
+	return str(correct_names.call(clean)).strip_edges()
+
+
 func _apply_hint() -> void:
-	if stt != null and stt.has_method("set_hint") and hint_source.is_valid():
-		stt.set_hint(str(hint_source.call()))
+	var hint := ""
+	if hint_source.is_valid():
+		hint = str(hint_source.call())
+	var language := "ru"
+	if Game.case_data is Dictionary:
+		language = str((Game.case_data as Dictionary).get("language", "ru"))
+	GeminiStt.arm(stt, hint, language)
 
 
 func _backend_name() -> String:

@@ -33,5 +33,17 @@ const LINES := {
 
 
 static func text(key: String) -> String:
-	var table: Dictionary = LINES.get(CODE, {})
-	return str(table.get(key, key))
+	return text_in(CODE, key)
+
+
+## Формулировка на языке дела. Неизвестного языка в таблице нет — остаётся русский.
+static func text_in(language: String, key: String) -> String:
+	var code := language.strip_edges()
+	if not LINES.has(code):
+		code = CODE
+	var table: Dictionary = LINES.get(code, {})
+	var line := str(table.get(key, ""))
+	if line == "":
+		table = LINES.get(CODE, {})
+		line = str(table.get(key, key))
+	return line

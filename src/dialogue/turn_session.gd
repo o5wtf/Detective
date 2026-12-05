@@ -65,6 +65,7 @@ var _actor_heard := ""
 var _actor_heard_closed := false
 var _judge_heard := ""
 var _judge_heard_closed := false
+var _hearing_hint := ""
 
 
 func _network_retries() -> int:
@@ -126,6 +127,9 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	_actor_heard_closed = false
 	_judge_heard = ""
 	_judge_heard_closed = false
+	_hearing_hint = ""
+	if _voice:
+		_hearing_hint = SttHint.build(_case, _pristine, character_id, _hint_line(_pristine, character_id))
 	var config := LLMConfig.load_settings()
 	_model = config.actor_model
 	_open_phase()
@@ -154,7 +158,7 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 		if cancelled or (bool(outcome.get("cancelled", false)) and not _restart):
 			return _finish(outcome if str(outcome.get("error", "")) != "" else _fail("cancelled", "", false, false))
 		if _slow_judge and not _judge_called and outcome.get("ok", false) and not _restart:
-			var heard := str((outcome.get("data", {}) as Dictionary).get("heard", "")).strip_edges()
+			var heard := _polish(str((outcome.get("data", {}) as Dictionary).get("heard", "")))
 			var candidates_now: Array = rules.candidates(_pristine, character_id)
 			_hearing_open = false
 			_slow_judge = false
@@ -216,7 +220,9 @@ func _kick_judge(player_text: String, candidates: Array, config: LLMConfig, with
 		return
 	var hears := with_audio and _judge_hears()
 	var limit := _judge_limit_s()
-	_judge_request = Judge.request(candidates, player_text, config.judge_model, wav if hears else PackedByteArray(), hears, limit)
+	var hint := _hearing_hint if hears else ""
+	var language := str(_case.get("language", "ru"))
+	_judge_request = Judge.request(candidates, player_text, config.judge_model, wav if hears else PackedByteArray(), hears, limit, hint, language)
 	_judge_labels = _judge_request.get("labels", {})
 	_judge_request.erase("labels")
 	_judge_drop = {"drop": false, "stop": false}
@@ -524,7 +530,8 @@ static func commit_shown(state: Dictionary, character_id: String, emotion: Strin
 
 
 func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, player_text: String, turn: Dictionary, extra: Array) -> Dictionary:
-	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), extra)
+	var hint := _hearing_hint if _use_audio else ""
+	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), extra, hint)
 	var language := str(case_data.get("language", "ru"))
 	var card := _card(state, character_id)
 	var allowed := ActorPrompt.allowed_emotions(prompt_step if prompt_step != "" else ActorPrompt.step_of(int(card.get("tension", 10))))
@@ -547,7 +554,8 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	}
 	if _use_audio and not wav.is_empty():
 		request["wav"] = wav
-		request["system"] = "%s\n\n%s" % [str(request.get("system", "")), GameLanguage.text("heard_prompt")]
+		var heard_language := str(case_data.get("language", "ru"))
+		request["system"] = "%s\n\n%s" % [str(request.get("system", "")), GameLanguage.text_in(heard_language, "heard_prompt")]
 	if _unheard:
 		return {"ok": false, "error": "unheard", "data": {}}
 	if streaming:
@@ -772,13 +780,13 @@ func _remember_actor_heard(raw: String) -> void:
 	if not _hearing_open or _actor_heard_closed:
 		return
 	_actor_heard_closed = true
-	_actor_heard = raw.strip_edges()
+	_actor_heard = _polish(raw)
 	_reconcile_hearing()
 
 
 func _note_judge_heard(raw: String) -> void:
 	_judge_heard_closed = true
-	_judge_heard = raw.strip_edges()
+	_judge_heard = _polish(raw)
 	if _hearing_open:
 		_reconcile_hearing()
 
@@ -806,6 +814,17 @@ func _reconcile_hearing() -> void:
 		return
 	_offer_line(_actor_heard)
 	_try_publish()
+
+
+func _polish(raw: String) -> String:
+	return SttNameCorrect.correct(raw.strip_edges(), _case, _pristine)
+
+
+func _hint_line(state: Dictionary, character_id: String) -> String:
+	var lines := ActorPrompt.own_lines(state, character_id, 1)
+	if lines.is_empty():
+		return ""
+	return str(lines[lines.size() - 1])
 
 
 func _offer_line(words: String) -> void:

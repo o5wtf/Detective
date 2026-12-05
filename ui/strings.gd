@@ -99,6 +99,10 @@ const MIC_ENABLED := "Микрофон"
 const MIC_MODE := "Режим"
 const MIC_PUSH := "Держи, чтобы говорить"
 const MIC_HANDS_FREE := "Постоянное прослушивание"
+const MIC_HANDS_BUTTON := "Пауза / слушать"
+const MIC_MODE_PUSH := "Нажми и говори"
+const MIC_MODE_HANDS := "Свободные руки"
+const MIC_FAST := "Быстрое распознавание"
 const MIC_PAUSE_LABEL := "Пауза фразы"
 const MIC_HF_LISTEN := "Слушаю"
 const MIC_HF_RECOGNIZE := "Распознаю…"
@@ -285,6 +289,15 @@ static func stream_mode(streaming: bool) -> String:
 	if streaming:
 		return "Поток / целиком: сейчас поток"
 	return "Поток / целиком: сейчас целиком"
+
+
+static func mic_mode_label(mode: String) -> String:
+	var name := MIC_MODE_HANDS if mode == "hands_free" else MIC_MODE_PUSH
+	return "Режим: %s" % name
+
+
+static func mic_pause_label(ms: int) -> String:
+	return "%s: %d мс" % [MIC_PAUSE_LABEL, ms]
 
 
 static func voice_left(count: int) -> String:
