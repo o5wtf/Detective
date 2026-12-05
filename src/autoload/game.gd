@@ -1045,16 +1045,16 @@ func _write_turn(draft: Dictionary, id: String, shown: String, spoken: String, t
 			_rules.append_log(draft, id, row)
 	var reply := str(result.get("reply", "")).strip_edges()
 	var remark := ReplyCheck.shown_remark(str(result.get("remark", "")))
+	var step := str(result.get("prompt_step", ""))
+	if step == "" and _session != null:
+		step = _session.prompt_step
 	if reply != "":
-		var style := _line_style(id, str(result.get("emotion", "")), str(result.get("strength", "")))
+		var style := _speech_style(id, str(result.get("emotion", "")), str(result.get("strength", "")), str(result.get("nuance", "")), str(result.get("sound", "")), InworldSteering.delivery_for_step(step))
 		var vid := "line:%s:%d" % [id, Time.get_ticks_usec()]
 		_rules.append_log(draft, id, {"kind": "reply", "text": reply, "remark": remark, "speech": style, "vid": vid})
 		TurnSession.remember(draft, id, "character", reply, str(result.get("raw", "")))
 		Speaker.stop_filler()
 		_offer_voice(id, reply, style, vid, false, draft)
-	var step := str(result.get("prompt_step", ""))
-	if step == "" and _session != null:
-		step = _session.prompt_step
 	TurnSession.commit_shown(draft, id, str(result.get("emotion", "")), step)
 
 
@@ -1304,7 +1304,7 @@ func _greet(character_id: String) -> void:
 	var text := _field(character_id, "greeting").strip_edges()
 	if text != "":
 		var body := _character_dict(character_id)
-		var style := VoiceCast.greeting_style(body)
+		var style := _speech_style(character_id, str(body.get("starting_emotion", "neutral")), "", "", "", "STABLE")
 		var vid := "greet:%s:%s" % [case_id, character_id]
 		_rules.append_log(_party, character_id, {"kind": "reply", "text": text, "remark": "", "speech": style, "vid": vid})
 		TurnSession.remember(_party, character_id, "character", text)
@@ -1360,7 +1360,7 @@ func _offer_voice(character_id: String, text: String, style: String, line_id: St
 	var store := SettingsStore.load_current()
 	if not store.voice_enabled or store.on_tap:
 		return
-	var voice := VoiceCast.voice_of(_character_dict(character_id))
+	var voice := _speech_voice(_character_dict(character_id))
 	var spoken := SpeechText.clean(text)
 	if spoken == "":
 		return
@@ -1376,7 +1376,20 @@ func _offer_voice(character_id: String, text: String, style: String, line_id: St
 
 
 func _line_style(character_id: String, emotion: String, strength: String) -> String:
-	return SpeechStyle.compose(VoiceCast.manner_of(_character_dict(character_id)), emotion, strength)
+	return _speech_style(character_id, emotion, strength, "", "", "BALANCED")
+
+
+func _speech_voice(character: Dictionary) -> String:
+	if SettingsStore.load_current().voice_engine == "inworld":
+		return str(InworldVoices.resolve(character).get("id", ""))
+	return VoiceCast.voice_of(character)
+
+
+func _speech_style(character_id: String, emotion: String, strength: String, nuance: String, sound: String, delivery: String) -> String:
+	var character := _character_dict(character_id)
+	if SettingsStore.load_current().voice_engine == "inworld":
+		return InworldSteering.pack(character, emotion, strength, nuance, sound, delivery)
+	return SpeechStyle.compose(VoiceCast.manner_of(character), emotion, strength)
 
 
 func _character_dict(character_id: String) -> Dictionary:

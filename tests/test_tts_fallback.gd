@@ -223,7 +223,7 @@ func test_gemini_settings_migrate_to_google_lite_and_auto() -> void:
 		file.erase_section_key("voice", "tts_auto")
 	file.save(path)
 	var gemini := SettingsStore.load_current()
-	assert_eq(gemini.voice_engine, "gemini")
+	assert_eq(gemini.voice_engine, "inworld")
 	assert_eq(gemini.tts_model, TtsQuota.chain()[0])
 	assert_true(gemini.tts_auto)
 	file.set_value("llm", "settings_version", 8)
@@ -234,7 +234,7 @@ func test_gemini_settings_migrate_to_google_lite_and_auto() -> void:
 		file.erase_section_key("voice", "tts_auto")
 	file.save(path)
 	var former_system := SettingsStore.load_current()
-	assert_eq(former_system.voice_engine, "gemini")
+	assert_eq(former_system.voice_engine, "inworld")
 	assert_eq(former_system.tts_model, TtsQuota.chain()[0])
 	assert_true(former_system.tts_auto)
 	if previous == "":

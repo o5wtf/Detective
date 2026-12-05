@@ -108,7 +108,7 @@ func _assert_flash_model_migrates() -> void:
 	assert_eq(check.load(path), OK)
 	assert_eq(int(check.get_value("llm", "settings_version", 0)), LLMConfig.SETTINGS_VERSION)
 	assert_false(bool(check.get_value("voice", "enabled", true)))
-	assert_false(check.has_section_key("voice", "engine"))
+	assert_eq(str(check.get_value("voice", "engine", "")), "inworld")
 	assert_false(check.has_section_key("voice", "intonation"))
 	assert_false(bool(check.get_value("mic", "enabled", true)))
 	assert_eq(str(check.get_value("mic", "mode", "")), "push_to_talk")
@@ -116,7 +116,7 @@ func _assert_flash_model_migrates() -> void:
 	assert_false(check.has_section_key("mic", "stt_offline"))
 	assert_false(bool(check.get_value("mic", "merged", true)))
 	assert_eq(str(check.get_value("llm", "actor_model", "")), "deepseek-flash")
-	assert_eq(str(check.get_value("llm", "stt_model", "")), "gemini-3.5-flash-lite")
+	assert_eq(str(check.get_value("llm", "stt_model", "")), "whisper-large-v3-turbo")
 	assert_false(check.has_section_key("llm", "dialogue_model"))
 	if previous == "":
 		DirAccess.remove_absolute(path)

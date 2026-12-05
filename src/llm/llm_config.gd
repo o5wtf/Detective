@@ -3,13 +3,14 @@ extends RefCounted
 ## Ключи и модели. Ключи не пишутся в логи.
 ## Порядок каждого ключа: user://config.cfg, затем переменная окружения, затем res://config/dev.cfg только в отладочной сборке.
 
-const SETTINGS_VERSION := 15
+const SETTINGS_VERSION := 16
 const DEFAULT_DIALOGUE_MODEL := "deepseek-flash"
 const DIALOGUE_MODELS: PackedStringArray = [
 	"deepseek-flash",
 ]
-const DEFAULT_STT_MODEL := "gemini-3.5-flash-lite"
+const DEFAULT_STT_MODEL := "whisper-large-v3-turbo"
 const STT_MODELS: PackedStringArray = [
+	"whisper-large-v3-turbo",
 	"gemini-3.5-flash-lite",
 ]
 const DEFAULT_EDITOR_MODEL := "gemini-4-hydrogen"
@@ -187,8 +188,13 @@ static func _migrate_saved_settings() -> void:
 	elif version < 14:
 		_transfer_from_v1(file)
 		changed = true
-	if has_version and version < SETTINGS_VERSION:
+	if has_version and version < 15:
 		_migrate_v15(file)
+		changed = true
+	if has_version and version < 16:
+		_migrate_v16(file)
+		changed = true
+	if has_version and version < SETTINGS_VERSION:
 		file.set_value("llm", "settings_version", SETTINGS_VERSION)
 		changed = true
 	if _canon_role_models(file):
@@ -242,6 +248,11 @@ static func _transfer_from_v1(file: ConfigFile) -> void:
 	]:
 		if file.has_section_key(pair[0], pair[1]):
 			file.erase_section_key(pair[0], pair[1])
+
+
+static func _migrate_v16(file: ConfigFile) -> void:
+	file.set_value("voice", "engine", "inworld")
+	file.set_value("llm", "stt_model", DEFAULT_STT_MODEL)
 
 
 static func _migrate_v15(file: ConfigFile) -> void:
