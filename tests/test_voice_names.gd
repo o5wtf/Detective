@@ -185,12 +185,13 @@ func test_echo_guard_ignores_input_while_a_line_plays() -> void:
 func test_service_toggles_mode_fast_voice_and_pause() -> void:
 	_begin()
 	var tree := Engine.get_main_loop() as SceneTree
-	var service := (load("res://ui/screens/service.tscn") as PackedScene).instantiate()
+	var service := (load("res://ui/screens/settings.tscn") as PackedScene).instantiate()
 	tree.root.add_child(service)
 	await tree.process_frame
 	var mode := service.find_child("MicModeButton", true, false) as Button
 	var fast := service.find_child("FastVoiceButton", true, false) as CheckButton
-	var pause := service.find_child("MicPauseButton", true, false) as Button
+	var pause := service.find_child("PauseSlider", true, false) as HSlider
+	var pause_label := service.find_child("PauseValue", true, false) as Label
 	assert_true(mode != null)
 	assert_true(fast != null)
 	assert_true(pause != null)
@@ -202,11 +203,9 @@ func test_service_toggles_mode_fast_voice_and_pause() -> void:
 	assert_false(SettingsStore.load_current().mic_merged)
 	fast.button_pressed = true
 	assert_true(SettingsStore.load_current().mic_merged)
-	var before := SettingsStore.load_current().mic_pause_ms
-	pause.pressed.emit()
-	var after := SettingsStore.load_current().mic_pause_ms
-	assert_eq(after, before + 100 if before < 2000 else 400)
-	assert_eq(pause.text, UiStrings.mic_pause_label(after))
+	pause.value = 900
+	assert_eq(SettingsStore.load_current().mic_pause_ms, 900)
+	assert_eq(pause_label.text, UiStrings.mic_pause_label(900))
 	service.free()
 	_end()
 

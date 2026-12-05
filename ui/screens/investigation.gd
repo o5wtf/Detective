@@ -234,7 +234,7 @@ func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey) or not is_visible_in_tree():
 		return
 	var key := event as InputEventKey
-	if _take_space(key):
+	if _take_mic_key(key):
 		return
 	if not key.pressed or key.echo:
 		return
@@ -1066,6 +1066,55 @@ func _sync_actions() -> void:
 	_paint_mic()
 
 
+func _take_mic_key(key: InputEventKey) -> bool:
+	if SettingsStore.mic_key_code() == KEY_SPACE:
+		return _take_space(key)
+	return _take_bound_key(key)
+
+
+func _take_bound_key(key: InputEventKey) -> bool:
+	if not _matches_bound_key(key):
+		return false
+	var store := SettingsStore.load_current()
+	if not store.mic_enabled or store.mic_mode == "hands_free":
+		return false
+	if _board_open and not _dialog_open():
+		get_viewport().set_input_as_handled()
+		return true
+	if _dialog_open():
+		return false
+	if key.echo:
+		if _space_down or _button_down:
+			get_viewport().set_input_as_handled()
+			return true
+		return false
+	if not key.pressed:
+		if not _space_down:
+			return false
+		get_viewport().set_input_as_handled()
+		_unwant_hold(true)
+		return true
+	get_viewport().set_input_as_handled()
+	if _bound_starts_mic():
+		_want_hold(true)
+	return true
+
+
+func _matches_bound_key(key: InputEventKey) -> bool:
+	var code := SettingsStore.mic_key_code()
+	if code == KEY_SPACE or key.keycode != code:
+		return false
+	if code == KEY_CTRL or code == KEY_ALT or code == KEY_SHIFT or code == KEY_META:
+		return true
+	return not key.ctrl_pressed and not key.alt_pressed and not key.shift_pressed and not key.meta_pressed
+
+
+func _bound_starts_mic() -> bool:
+	if _hands_free():
+		return false
+	return _mic_allowed()
+
+
 func _take_space(key: InputEventKey) -> bool:
 	if key.keycode != KEY_SPACE or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
 		return false
@@ -1103,6 +1152,8 @@ func _take_space(key: InputEventKey) -> bool:
 
 
 func _space_starts_mic() -> bool:
+	if SettingsStore.mic_key_code() != KEY_SPACE:
+		return false
 	if _hands_free():
 		return false
 	if not _mic_allowed():

@@ -7,6 +7,12 @@ extends RefCounted
 ## Подменяется в тестах, чтобы не писать расход в настоящий user://config.cfg.
 static var store_path: String = "user://config.cfg"
 
+## Доллары за 1 млн токенов. Когда Google меняет прайс, правится эта таблица.
+## Озвучка берёт числа из GeminiTtsBackend: они же идут в запрос, оценка не расходится.
+const PRICE_TABLE := {
+	"gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
+}
+
 
 static var session_usd: float = 0.0
 static var session_stt_usd: float = 0.0
@@ -23,16 +29,24 @@ static func cost_usd(model: String, prompt_tokens: int, thought_tokens: int, out
 
 static func note(model: String, prompt_tokens: int, thought_tokens: int, output_tokens: int, role: String = "") -> void:
 	var cost := cost_usd(model, prompt_tokens, thought_tokens, output_tokens)
-	var counted := 1 if cost > 0.0 or prompt_tokens > 0 or thought_tokens > 0 or output_tokens > 0 else 0
-	_add_today(counted, cost if cost > 0.0 else 0.0)
+	var prompt := maxi(prompt_tokens, 0)
+	var output := maxi(thought_tokens, 0) + maxi(output_tokens, 0)
+	var counted := 1 if cost > 0.0 or prompt > 0 or output > 0 else 0
+	var billed := cost if cost > 0.0 else 0.0
+	_add_today(counted, billed, prompt, output)
+	var named := role.strip_edges()
+	if named == "" and SettingsStore.TTS_MODELS.has(model):
+		named = "tts"
+	if named != "":
+		_add_role(named, counted, billed, prompt, output)
 	if role != "":
 		_add_int("role_%s_requests" % role, 1)
 		if cost > 0.0:
 			_add_named("role_%s_usd" % role, cost)
 	if role == "summary":
-		_add_fold(counted, cost if cost > 0.0 else 0.0)
+		_add_fold(counted, billed)
 	if role == "check":
-		_add_check(counted, cost if cost > 0.0 else 0.0)
+		_add_check(counted, billed)
 	if cost <= 0.0:
 		return
 	session_usd += cost
@@ -64,13 +78,19 @@ static func today() -> Dictionary:
 	return {
 		"requests": int(file.get_value("spend", "today_requests", 0)),
 		"usd": float(file.get_value("spend", "today_usd", 0.0)),
+		"prompt_tokens": int(file.get_value("spend", "today_prompt_tokens", 0)),
+		"output_tokens": int(file.get_value("spend", "today_output_tokens", 0)),
 	}
 
 
 static func note_stt(model: String, prompt_tokens: int, output_tokens: int) -> void:
 	var cost := cost_usd(model, prompt_tokens, 0, output_tokens)
-	var counted := 1 if cost > 0.0 or prompt_tokens > 0 or output_tokens > 0 else 0
-	_add_today(counted, cost if cost > 0.0 else 0.0)
+	var prompt := maxi(prompt_tokens, 0)
+	var output := maxi(output_tokens, 0)
+	var counted := 1 if cost > 0.0 or prompt > 0 or output > 0 else 0
+	var billed := cost if cost > 0.0 else 0.0
+	_add_today(counted, billed, prompt, output)
+	_add_role("stt", counted, billed, prompt, output)
 	if cost <= 0.0:
 		return
 	session_usd += cost
@@ -87,10 +107,29 @@ static func stt_total_usd() -> float:
 
 
 static func total_usd() -> float:
+	return float(totals().get("usd", 0.0))
+
+
+static func totals() -> Dictionary:
 	var file := ConfigFile.new()
 	if file.load(store_path) != OK:
-		return 0.0
-	return float(file.get_value("spend", "total_usd", 0.0))
+		return {"requests": 0, "usd": 0.0, "prompt_tokens": 0, "output_tokens": 0}
+	return {
+		"requests": int(file.get_value("spend", "total_requests", 0)),
+		"usd": float(file.get_value("spend", "total_usd", 0.0)),
+		"prompt_tokens": int(file.get_value("spend", "total_prompt_tokens", 0)),
+		"output_tokens": int(file.get_value("spend", "total_output_tokens", 0)),
+	}
+
+
+static func roles() -> Dictionary:
+	var file := ConfigFile.new()
+	if file.load(store_path) != OK:
+		return {}
+	var raw: Variant = file.get_value("spend", "by_role", {})
+	if raw is Dictionary:
+		return (raw as Dictionary).duplicate(true)
+	return {}
 
 
 static func format_usd(amount: float) -> String:
@@ -98,9 +137,9 @@ static func format_usd(amount: float) -> String:
 
 
 static func _prices(model: String) -> Dictionary:
+	if PRICE_TABLE.has(model):
+		return PRICE_TABLE[model]
 	match model:
-		"gemini-3.5-flash-lite":
-			return {"input": 0.30, "output": 2.50}
 		"gemini-3.6-flash":
 			if _after_introductory_rate():
 				return {"input": 1.50, "output": 7.50}
@@ -123,8 +162,8 @@ static func _today_key() -> String:
 	return PacificTime.local_day(now)
 
 
-static func _add_today(requests: int, usd: float) -> void:
-	if requests <= 0 and usd <= 0.0:
+static func _add_today(requests: int, usd: float, prompt: int = 0, output: int = 0) -> void:
+	if requests <= 0 and usd <= 0.0 and prompt <= 0 and output <= 0:
 		return
 	var file := ConfigFile.new()
 	file.load(store_path)
@@ -132,9 +171,34 @@ static func _add_today(requests: int, usd: float) -> void:
 	var same := str(file.get_value("spend", "today_day", "")) == day
 	var count := int(file.get_value("spend", "today_requests", 0)) if same else 0
 	var amount := float(file.get_value("spend", "today_usd", 0.0)) if same else 0.0
+	var in_tokens := int(file.get_value("spend", "today_prompt_tokens", 0)) if same else 0
+	var out_tokens := int(file.get_value("spend", "today_output_tokens", 0)) if same else 0
 	file.set_value("spend", "today_day", day)
 	file.set_value("spend", "today_requests", count + requests)
 	file.set_value("spend", "today_usd", amount + usd)
+	file.set_value("spend", "today_prompt_tokens", in_tokens + prompt)
+	file.set_value("spend", "today_output_tokens", out_tokens + output)
+	file.set_value("spend", "total_requests", int(file.get_value("spend", "total_requests", 0)) + requests)
+	file.set_value("spend", "total_prompt_tokens", int(file.get_value("spend", "total_prompt_tokens", 0)) + prompt)
+	file.set_value("spend", "total_output_tokens", int(file.get_value("spend", "total_output_tokens", 0)) + output)
+	file.save(store_path)
+
+
+static func _add_role(role: String, requests: int, usd: float, prompt: int, output: int) -> void:
+	if role == "" or (requests <= 0 and usd <= 0.0 and prompt <= 0 and output <= 0):
+		return
+	var file := ConfigFile.new()
+	file.load(store_path)
+	var raw: Variant = file.get_value("spend", "by_role", {})
+	var map: Dictionary = (raw as Dictionary).duplicate(true) if raw is Dictionary else {}
+	var row: Variant = map.get(role, {})
+	var current: Dictionary = (row as Dictionary).duplicate(true) if row is Dictionary else {}
+	current["requests"] = int(current.get("requests", 0)) + requests
+	current["usd"] = float(current.get("usd", 0.0)) + usd
+	current["prompt_tokens"] = int(current.get("prompt_tokens", 0)) + prompt
+	current["output_tokens"] = int(current.get("output_tokens", 0)) + output
+	map[role] = current
+	file.set_value("spend", "by_role", map)
 	file.save(store_path)
 
 

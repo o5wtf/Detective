@@ -61,12 +61,22 @@ static func _rotate_if_needed() -> void:
 
 static func _redact(text: String) -> String:
 	var cleaned := text
-	var key := ""
-	if SettingsStore != null:
-		key = SettingsStore.load_current().api_key.strip_edges()
-	if key != "":
-		cleaned = cleaned.replace(key, "[redacted]")
+	for secret in _secrets():
+		cleaned = cleaned.replace(secret, "[redacted]")
 	return cleaned
+
+
+static func _secrets() -> PackedStringArray:
+	var found := PackedStringArray()
+	if SettingsStore != null:
+		var key := SettingsStore.load_current().api_key.strip_edges()
+		if key != "":
+			found.append(key)
+	for env_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_PAID"]:
+		var env := OS.get_environment(env_name).strip_edges()
+		if env != "" and not found.has(env):
+			found.append(env)
+	return found
 
 
 class _FileLogger:

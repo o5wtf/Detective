@@ -103,7 +103,25 @@ const MIC_HANDS_BUTTON := "Пауза / слушать"
 const MIC_MODE_PUSH := "Нажми и говори"
 const MIC_MODE_HANDS := "Свободные руки"
 const MIC_FAST := "Быстрое распознавание"
-const MIC_PAUSE_LABEL := "Пауза фразы"
+const MIC_PAUSE_LABEL := "Пауза конца фразы"
+const MIC_KEY := "Клавиша микрофона"
+const MIC_KEY_PRESS := "Нажмите клавишу"
+const MIC_KEY_RESET := "Вернуть Пробел"
+const MIC_KEY_NOW := "Сейчас: %s"
+const MIC_KEY_REJECTED := "Эту клавишу нельзя назначить"
+const MIC_ACCESS_YES := "Доступ к микрофону есть"
+const MIC_ACCESS_NO := "Доступа к микрофону нет — спросим при первом нажатии"
+const GROUP_VOICE := "Голос и озвучка"
+const GROUP_INPUT := "Ввод"
+const GROUP_SCREEN := "Экран"
+const GROUP_AI := "ИИ"
+const GROUP_SPEND := "Расходы"
+const TEXT_SCALE := "Размер текста: %s"
+const GAME_MODEL := "Модель для игры: %s"
+const SPEND_SPAN := "%s: %d запр., вход %d, выход %d, %s"
+const SPEND_ROLES_EMPTY := "По ролям пока пусто"
+const TTS_SWAP := "Поменять порядок"
+const TTS_LEFT := "%s — осталось примерно %d"
 const MIC_HF_LISTEN := "Слушаю"
 const MIC_HF_RECOGNIZE := "Распознаю…"
 const MIC_HF_CHARACTER := "Говорит персонаж"
@@ -301,7 +319,27 @@ static func mic_pause_label(ms: int) -> String:
 
 
 static func voice_left(count: int) -> String:
-	return "Озвучек осталось примерно: %d" % count
+	return "Озвучек на сегодня осталось примерно: %d" % count
+
+
+static func spend_role(role: String) -> String:
+	match role:
+		"actor":
+			return "Актёр"
+		"judge":
+			return "Судья"
+		"summary":
+			return "Сжатие"
+		"stt":
+			return "Распознавание"
+		"check":
+			return "Проверка"
+		"tts":
+			return "Озвучка"
+		"dialogue":
+			return "Диалог"
+		_:
+			return role
 
 
 static func snapshot_save(slot: int) -> String:
