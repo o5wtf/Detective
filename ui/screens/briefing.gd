@@ -77,7 +77,7 @@ func _briefing_column(data: Dictionary) -> Control:
 	box.add_theme_constant_override("separation", 14)
 	var title := UiWidgets.label(str(data.get("title", "")), "CaseTitle")
 	title.add_theme_font_size_override("font_size", 32)
-	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		title.add_theme_font_override("font", serif)
@@ -89,6 +89,14 @@ func _briefing_column(data: Dictionary) -> Control:
 
 func _side_column(data: Dictionary) -> Control:
 	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	box.add_child(_side_card(_evidence_block(data)))
+	box.add_child(_side_card(_people_block(data)))
+	return box
+
+
+func _evidence_block(data: Dictionary) -> VBoxContainer:
+	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
 	box.add_child(_heading(UiStrings.STARTING_EVIDENCE, "EvidenceHeading"))
 	for ev in data.get("evidence", []):
@@ -97,11 +105,22 @@ func _side_column(data: Dictionary) -> Control:
 		var body := ev as Dictionary
 		if body.has("holder_fact") and body.get("holder_fact") != null:
 			continue
-		var kind := UiStrings.evidence_kind(str(body.get("type", "")))
-		var button := UiWidgets.button("%s · %s" % [kind, str(body.get("title", ""))], "Evidence_%s" % str(body.get("id", "ev")))
+		var type_name := str(body.get("type", ""))
+		var title := "%s  %s" % [UiStrings.evidence_mark(type_name), str(body.get("title", ""))]
+		var short := str(body.get("short_description", "")).strip_edges()
+		if short != "":
+			title = "%s\n%s" % [title, short]
+		var button := UiWidgets.button(title, "Evidence_%s" % str(body.get("id", "ev")))
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		UiWidgets.fit_text_height(button)
 		button.pressed.connect(_show_evidence.bind(body))
 		box.add_child(button)
+	return box
+
+
+func _people_block(data: Dictionary) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
 	box.add_child(_heading(UiStrings.PARTICIPANTS, "PeopleHeading"))
 	for ch in data.get("characters", []):
 		if not (ch is Dictionary):
@@ -112,9 +131,22 @@ func _side_column(data: Dictionary) -> Control:
 	return box
 
 
+func _side_card(inner: Control) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	panel.add_child(margin)
+	margin.add_child(inner)
+	return panel
+
+
 func _heading(text: String, node_name: String) -> Label:
 	var label := UiWidgets.label(text, node_name)
-	label.add_theme_color_override("font_color", NoirTheme.GOLD)
+	label.add_theme_color_override("font_color", NoirTheme.PAPER)
 	label.add_theme_font_size_override("font_size", 18)
 	return label
 

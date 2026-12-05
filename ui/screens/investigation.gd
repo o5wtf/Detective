@@ -6,6 +6,9 @@ signal briefing_pressed
 signal settings_pressed
 signal solved
 
+## Ширины для Pad 7 лёжа (около 1280×853). Вместе с доской (минимум 370) три колонки
+## помещаются и на узком альбомном экране около 1000 точек. UI_V2 §5.1, §14.
+const PEOPLE_WIDTH := 240.0
 const SIDE_WIDTH := 340.0
 
 var _body: HBoxContainer
@@ -315,7 +318,7 @@ func _top_bar() -> HBoxContainer:
 func _build_people() -> void:
 	_people = VBoxContainer.new()
 	_people.name = "PeopleColumn"
-	_people.custom_minimum_size = Vector2(240, 0)
+	_people.custom_minimum_size = Vector2(PEOPLE_WIDTH, 0)
 	_people.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_people.add_theme_constant_override("separation", 8)
 	var heading := Label.new()
@@ -700,6 +703,7 @@ func _fill_people() -> void:
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var emotion := UiStrings.emotion_word(str(body.get("emotion", "")), str(body.get("gender", "male")))
 		button.text = "%s\n%s · %s" % [str(body.get("name", id)), str(body.get("role", "")), emotion]
+		UiWidgets.fit_text_height(button)
 		if body.get("current") == true:
 			_mark_current(button)
 		button.pressed.connect(_on_person.bind(id))
@@ -815,7 +819,7 @@ func _add_entry(entry: Dictionary) -> void:
 	else:
 		var note := _wrap(text)
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		note.add_theme_font_size_override("font_size", 15)
+		note.add_theme_font_size_override("font_size", _center_note_size())
 		if kind == "lie_broken":
 			note.add_theme_color_override("font_color", NoirTheme.GOLD)
 		else:
@@ -864,6 +868,15 @@ func _bubble(text: String, player: bool, remark: String, entry: Dictionary = {})
 		row.add_child(bubble)
 		row.add_child(gap)
 	_feed.add_child(row)
+
+
+## Реплики ленты берут размер темы (16, на Android 18) и «Размер текста».
+## Пометки по центру на 3 пункта мельче, но не ниже 14. UI_V2 §14.
+func _center_note_size() -> int:
+	var base := 18
+	if theme != null and theme.default_font_size > 0:
+		base = theme.default_font_size
+	return maxi(14, base - 3)
 
 
 func _wrap(text: String) -> Label:
@@ -1403,8 +1416,12 @@ func _paint_mic() -> void:
 	var listening := hands and _hands != null and _hands.enabled and not _hands.paused and not _hands.echo and not _hands.output_lock and not _hands.locked
 	var hot := listening or (not hands and _talk != null and _talk.state_name == PushToTalk.STATE_LISTENING)
 	if _mic_state != null:
-		_mic_state.visible = hands
-		_mic_state.text = _hands.label() if hands and _hands != null else ""
+		_mic_state.visible = hands and not _board_open
+		if hands and _hands != null:
+			_mic_state.text = UiStrings.MIC_HF_BOARD if _board_open else _hands.label()
+		else:
+			_mic_state.text = ""
+	_paint_board_pause(hands)
 	_mic.tooltip_text = UiStrings.MIC_HANDS_BUTTON if hands else UiStrings.MIC_PUSH
 	if _mic_level != null:
 		_mic_level.visible = hot
@@ -1474,6 +1491,19 @@ func _paint_tab(button: Button, on: bool, fresh: bool) -> void:
 	if button == null:
 		return
 	button.add_theme_color_override("font_color", NoirTheme.GOLD if on else NoirTheme.PAPER)
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0, 0, 0, 0)
+	box.content_margin_left = 8
+	box.content_margin_right = 8
+	box.content_margin_top = 10
+	box.content_margin_bottom = 10
+	if on:
+		box.border_color = NoirTheme.GOLD
+		box.border_width_bottom = 2
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	button.add_theme_stylebox_override("focus", box)
 	var mark := button.get_node_or_null("FreshMark") as Label
 	if fresh and not on:
 		if mark == null:
@@ -1493,7 +1523,7 @@ func _apply_layout() -> void:
 		return
 	var wide := size.x < 2.0 or UiLayout.mode_for_size(size) == "wide"
 	_panels.visible = not wide
-	_people.custom_minimum_size = Vector2(240 if wide else 0, 0)
+	_people.custom_minimum_size = Vector2(PEOPLE_WIDTH if wide else 0, 0)
 	_right.custom_minimum_size = Vector2(SIDE_WIDTH if wide else 0, 0)
 	var center: Control = _board if _board_open else _chat
 	if _board != null:
@@ -1605,6 +1635,7 @@ func _open_board() -> void:
 	_apply_layout()
 	_board.reload()
 	_focus_board()
+	_paint_board_pause(_hands_free())
 
 
 func _close_board() -> void:
@@ -1618,6 +1649,7 @@ func _close_board() -> void:
 	if _board_button != null:
 		_board_button.text = UiStrings.TIME_BOARD
 		_board_button.tooltip_text = UiStrings.TIME_BOARD_HINT
+	_paint_board_pause(false)
 	_apply_layout()
 	_focus_field()
 
@@ -1664,13 +1696,129 @@ func _feed_snap() -> Dictionary:
 	}
 
 
+func _evidence_button(evidence_id: String, type_name: String, title: String, short: String) -> Button:
+	var button := Button.new()
+	button.name = "Evidence_%s" % evidence_id
+	button.clip_contents = true
+	button.focus_mode = Control.FOCUS_ALL
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.custom_minimum_size = Vector2(0, 48 if short.strip_edges() == "" else 72)
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 10
+	box.offset_top = 6
+	box.offset_right = -10
+	box.offset_bottom = -6
+	box.add_theme_constant_override("separation", 2)
+	var head := Label.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.text = "%s  %s" % [UiStrings.evidence_mark(type_name), title]
+	head.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(head)
+	var body := short.strip_edges()
+	if body != "":
+		var sub := Label.new()
+		sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sub.text = body
+		sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sub.add_theme_color_override("font_color", NoirTheme.MUTED)
+		sub.add_theme_font_size_override("font_size", _center_note_size())
+		box.add_child(sub)
+		button.resized.connect(func() -> void: _fit_evidence(button, head, sub))
+	button.add_child(box)
+	return button
+
+
+func _fit_evidence(button: Button, head: Label, sub: Label) -> void:
+	if int(button.get_meta("fit_depth", 0)) > 0 or not is_instance_valid(button) or button.size.x < 40.0:
+		return
+	var font := sub.get_theme_font("font")
+	if font == null:
+		return
+	var width := maxf(40.0, button.size.x - 20.0)
+	var wrapped := font.get_multiline_string_size(sub.text, HORIZONTAL_ALIGNMENT_LEFT, width, sub.get_theme_font_size("font_size"))
+	var title_h := head.get_minimum_size().y
+	if title_h < 8.0:
+		title_h = 22.0
+	var height := 16.0 + title_h + wrapped.y
+	if absf(button.custom_minimum_size.y - height) <= 1.0:
+		return
+	button.set_meta("fit_depth", 1)
+	button.custom_minimum_size.y = height
+	button.set_meta("fit_depth", 0)
+
+
+func _paper(box: VBoxContainer) -> void:
+	var panel := box.get_parent().get_parent() as PanelContainer
+	if panel == null:
+		return
+	var style := StyleBoxFlat.new()
+	style.bg_color = NoirTheme.PAPER
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 8
+	style.content_margin_right = 8
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	panel.add_theme_stylebox_override("panel", style)
+
+
+func _fill_gold(button: Button) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = NoirTheme.GOLD
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	button.add_theme_stylebox_override("normal", style)
+	button.add_theme_stylebox_override("hover", style)
+	button.add_theme_stylebox_override("pressed", style)
+	button.add_theme_stylebox_override("focus", style)
+	button.add_theme_color_override("font_color", NoirTheme.INK)
+	button.add_theme_color_override("font_hover_color", NoirTheme.INK)
+	button.add_theme_color_override("font_pressed_color", NoirTheme.INK)
+	button.add_theme_color_override("font_focus_color", NoirTheme.INK)
+
+
+func _ink_outline(button: Button) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("efe6d4")
+	style.border_color = NoirTheme.INK
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	button.add_theme_stylebox_override("normal", style)
+	button.add_theme_stylebox_override("hover", style)
+	button.add_theme_stylebox_override("pressed", style)
+	button.add_theme_stylebox_override("focus", style)
+	button.add_theme_color_override("font_color", NoirTheme.INK)
+	button.add_theme_color_override("font_hover_color", NoirTheme.INK)
+	button.add_theme_color_override("font_pressed_color", NoirTheme.INK)
+
+
+func _paint_board_pause(hands: bool) -> void:
+	var label := find_child("BoardPause", true, false) as Label
+	if label == null:
+		return
+	label.visible = hands and _board_open
+	label.text = UiStrings.MIC_HF_BOARD
+
+
 func _build_evidence_card() -> void:
 	_evidence_card = _overlay("EvidenceDetailCard")
 	var box := _overlay_box(_evidence_card, 640)
+	_paper(box)
 	_evidence_kind = UiWidgets.label("", "EvidenceKind")
-	_evidence_kind.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_evidence_kind.add_theme_color_override("font_color", Color("6b5a40"))
 	box.add_child(_evidence_kind)
 	_evidence_title = _serif_label("", "EvidenceTitle")
+	_evidence_title.add_theme_color_override("font_color", NoirTheme.INK)
 	box.add_child(_evidence_title)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(0, 220)
@@ -1680,16 +1828,19 @@ func _build_evidence_card() -> void:
 	_evidence_text.name = "EvidenceText"
 	_evidence_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_evidence_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_evidence_text.add_theme_color_override("font_color", NoirTheme.INK)
 	scroll.add_child(_evidence_text)
 	UiWidgets.follow_width(scroll, _evidence_text)
 	box.add_child(scroll)
 	_evidence_mentions = UiWidgets.label("", "EvidenceMentions")
-	_evidence_mentions.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_evidence_mentions.add_theme_color_override("font_color", Color("6b5a40"))
 	box.add_child(_evidence_mentions)
 	_evidence_present = UiWidgets.button(UiStrings.PRESENT, "EvidencePresentButton")
+	_fill_gold(_evidence_present)
 	_evidence_present.pressed.connect(_present_open_evidence)
 	box.add_child(_evidence_present)
 	var close := UiWidgets.button(UiStrings.CLOSE, "EvidenceClose")
+	_ink_outline(close)
 	close.pressed.connect(func() -> void:
 		_evidence_card.visible = false
 		_open_evidence_id = ""
@@ -1806,12 +1957,7 @@ func _fill_evidence(host: VBoxContainer) -> void:
 		var line := HBoxContainer.new()
 		line.add_theme_constant_override("separation", 6)
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var kind := UiStrings.evidence_kind(str(info.get("type", "")))
-		var button := UiWidgets.button("%s · %s" % [kind, str(info.get("title", ""))], "Evidence_%s" % id)
-		button.clip_text = true
-		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var button := _evidence_button(id, str(info.get("type", "")), str(info.get("title", "")), str(info.get("short_description", "")))
 		button.pressed.connect(_open_evidence.bind(id))
 		line.add_child(button)
 		if badges.has(id):
@@ -1862,7 +2008,7 @@ func _fill_notebook(host: VBoxContainer) -> void:
 
 func _heading(text: String, node_name: String) -> Label:
 	var label := UiWidgets.label(text, node_name)
-	label.add_theme_color_override("font_color", NoirTheme.GOLD)
+	label.add_theme_color_override("font_color", NoirTheme.PAPER)
 	label.add_theme_font_size_override("font_size", 18)
 	return label
 

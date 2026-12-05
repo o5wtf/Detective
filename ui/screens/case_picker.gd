@@ -37,7 +37,7 @@ func _ready() -> void:
 	var title := UiWidgets.label(UiStrings.CASE_PICK, "TitleLabel")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 36)
-	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		title.add_theme_font_override("font", serif)

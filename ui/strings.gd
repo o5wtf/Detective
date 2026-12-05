@@ -126,6 +126,7 @@ const MIC_HF_LISTEN := "Слушаю"
 const MIC_HF_RECOGNIZE := "Распознаю…"
 const MIC_HF_CHARACTER := "Говорит персонаж"
 const MIC_HF_PAUSE := "Пауза"
+const MIC_HF_BOARD := "Пауза: доска времени"
 const MIC_PLAY_LAST := "Прослушать последнюю запись"
 const MIC_LISTEN := "слушаю"
 const MIC_RECOGNIZE := "распознаю"
@@ -557,6 +558,21 @@ static func evidence_kind(type_name: String) -> String:
 			return "сцена"
 		_:
 			return type_name
+
+
+## Значок типа улики в списке. Слова типа остаются в карточке.
+static func evidence_mark(type_name: String) -> String:
+	match type_name:
+		"document", "документ":
+			return "▤"
+		"item", "object", "предмет":
+			return "▣"
+		"place", "location", "место":
+			return "⌖"
+		"scene", "сцена":
+			return "◉"
+		_:
+			return "•"
 
 
 static func mic_line(words: String) -> String:

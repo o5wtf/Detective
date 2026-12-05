@@ -46,20 +46,22 @@ func _ready() -> void:
 	UiWidgets.follow_width(scroll, box)
 	var title := UiWidgets.label(UiStrings.SETTINGS, "TitleLabel")
 	title.add_theme_font_size_override("font_size", 32)
-	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		title.add_theme_font_override("font", serif)
 	box.add_child(title)
+	var back := UiWidgets.button(UiStrings.BACK, "BackButton")
+	back.custom_minimum_size = Vector2(160, 48)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	back.pressed.connect(func() -> void: back_pressed.emit())
+	box.add_child(back)
 	_build_voice(_section(box, UiStrings.GROUP_VOICE, "SectionVoice"))
 	_build_input(_section(box, UiStrings.GROUP_INPUT, "SectionInput"))
 	_build_screen(_section(box, UiStrings.GROUP_SCREEN, "SectionScreen"))
 	_build_ai(_section(box, UiStrings.GROUP_AI, "SectionAi"))
 	_build_spend(_section(box, UiStrings.GROUP_SPEND, "SectionSpend"))
 	_build_developer(box)
-	var back := UiWidgets.button(UiStrings.BACK, "BackButton")
-	back.pressed.connect(func() -> void: back_pressed.emit())
-	box.add_child(back)
 	_load_fields()
 
 
@@ -88,7 +90,7 @@ func _input(event: InputEvent) -> void:
 func _section(parent: VBoxContainer, title: String, node_name: String) -> VBoxContainer:
 	var head := UiWidgets.label(title, node_name)
 	head.add_theme_font_size_override("font_size", 22)
-	head.add_theme_color_override("font_color", NoirTheme.GOLD)
+	head.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		head.add_theme_font_override("font", serif)

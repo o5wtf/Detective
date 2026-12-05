@@ -32,7 +32,7 @@ func _ready() -> void:
 	margin.add_child(box)
 	var title := UiWidgets.label(UiStrings.CASE_WONT_OPEN, "TitleLabel")
 	title.add_theme_font_size_override("font_size", 26)
-	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		title.add_theme_font_override("font", serif)
