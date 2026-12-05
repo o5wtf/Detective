@@ -55,6 +55,29 @@ func test_imprecise_time_stays_in_the_phrase() -> void:
 	assert_eq(SpokenTime.read_spoken("около трёх").get("kind"), "none")
 
 
+func test_twelve_hour_clock_lands_inside_the_case_window() -> void:
+	var rules := RulesEngine.load_path(PATH)
+	assert_eq(SpokenTime.place(11 * 60 + 20, 23 * 60 + 20, 21 * 60, 1440 + 90), 23 * 60 + 20)
+	var reply := "Мэлоун-то? Он в одиннадцать двадцать брал свой плащ, номерок первый, и вышел чёрным ходом"
+	var recorded := rules.record_statement(rules.fresh_state(), "agnes", "a_e_mal_coat", reply, "брал свой плащ, номерок первый")
+	assert_true(recorded.get("added"), str(recorded.get("reason")))
+	var entry: Dictionary = ((recorded.get("state") as Dictionary).get("notebook") as Dictionary).get("a_e_mal_coat")
+	assert_true(entry.get("said_from"))
+	assert_eq(int(entry.get("from_at", -1)), 23 * 60 + 20)
+	assert_false(str(entry.get("text")).contains("11:20"), str(entry.get("text")))
+	var rows: Array = rules.notebook(recorded.get("state"))
+	assert_eq(rows.size(), 1)
+	assert_eq(str((rows[0] as Dictionary).get("text")), "В 23:20 Мэлоун взял свой плащ, номерок первый, и вышел чёрным ходом.")
+
+
+func test_morning_clock_stays_in_a_morning_window() -> void:
+	var morning := 9 * 60 + 15
+	assert_eq(SpokenTime.place(morning, morning, 6 * 60, 12 * 60), morning)
+	assert_eq(SpokenTime.place(morning, 9 * 60, 6 * 60, 12 * 60), morning)
+	assert_eq(SpokenTime.place(morning, morning, 0, 1440), morning)
+	assert_eq(SpokenTime.place(23 * 60 + 20, 23 * 60 + 20, 21 * 60, 1440 + 90), 23 * 60 + 20)
+
+
 func test_interval_counts_each_end_and_a_conflict_waits() -> void:
 	var rules := RulesEngine.load_path(PATH)
 	var start_only := "С 21:00 стоял за стойкой бара и наливал гостям"

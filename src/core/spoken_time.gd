@@ -64,21 +64,31 @@ static func day_marked(phrase: String) -> bool:
 
 
 ## Кладёт «ЧЧ:ММ» на те сутки окна, где метка ближе к часу дела.
+## Час до 12:00 мог быть сказан по 12-часовому кругу: «одиннадцать двадцать» — и 11:20, и 23:20.
 static func place(clock_min: int, case_absolute: int, window_start: int, window_end: int) -> int:
 	var clock := posmod(clock_min, 1440)
+	var clocks: Array = [clock]
+	if clock < 720:
+		clocks.append(clock + 720)
 	var best := -1
 	var best_dist := 1 << 30
 	for day in range(0, 4):
-		var absolute := day * 1440 + clock
-		if absolute < window_start - FUZZY_MINUTES or absolute > window_end + FUZZY_MINUTES:
-			continue
-		var dist := absi(absolute - case_absolute)
-		if dist < best_dist:
-			best = absolute
-			best_dist = dist
+		for option in clocks:
+			var absolute := day * 1440 + int(option)
+			if absolute < window_start - FUZZY_MINUTES or absolute > window_end + FUZZY_MINUTES:
+				continue
+			var dist := absi(absolute - case_absolute)
+			if dist < best_dist:
+				best = absolute
+				best_dist = dist
 	if best < 0:
 		var day := int(floor(float(case_absolute) / 1440.0))
-		best = day * 1440 + clock
+		for option in clocks:
+			var absolute := day * 1440 + int(option)
+			var dist := absi(absolute - case_absolute)
+			if dist < best_dist:
+				best = absolute
+				best_dist = dist
 	return best
 
 
