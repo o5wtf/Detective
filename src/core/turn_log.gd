@@ -5,6 +5,7 @@ extends RefCounted
 const ALLOWED: PackedStringArray = [
 	"t", "model", "role", "reply_ready_s", "requests", "retries", "ceiling",
 	"error", "actor_repeat",
+	"judge", "judge_start_ms", "judge_reply_ms", "judge_wait_s", "judge_error", "judge_named", "repeat_reason",
 	"rejected_marks",
 	"character", "tension_before", "tension_after", "step_before", "step_after",
 	"shield_before", "shield_after", "tactic", "impact", "code_hit", "mark_hit",
@@ -44,12 +45,18 @@ static func last_ready_line() -> String:
 		var parsed: Variant = JSON.parse_string(line)
 		if parsed is Dictionary and (parsed as Dictionary).has("reply_ready_s") and str((parsed as Dictionary).get("error", "")) == "":
 			var row := parsed as Dictionary
-			return ready_line(float(row.get("reply_ready_s")), int(row.get("requests", 1)))
+			var waited := -1.0
+			if row.has("judge_wait_s"):
+				waited = float(row.get("judge_wait_s"))
+			return ready_line(float(row.get("reply_ready_s")), int(row.get("requests", 1)), waited)
 	return ""
 
 
-static func ready_line(seconds: float, requests: int = 1) -> String:
+static func ready_line(seconds: float, requests: int = 1, judge_wait: float = -1.0) -> String:
 	var base := "реплика готова через %s с" % str("%.1f" % seconds).replace(".", ",")
+	if judge_wait >= 0.0:
+		var waited := str("%.1f" % judge_wait).replace(".", ",")
+		return "%s (запросов: %d, ждали судью: %s с)" % [base, requests, waited]
 	if requests <= 1:
 		return base
 	return "%s (запросов: %d)" % [base, requests]

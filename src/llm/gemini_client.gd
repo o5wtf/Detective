@@ -58,6 +58,10 @@ func _ready() -> void:
 	_transport = http
 
 
+func busy() -> bool:
+	return _busy
+
+
 func generate(request: Dictionary) -> Dictionary:
 	while _busy:
 		await _released

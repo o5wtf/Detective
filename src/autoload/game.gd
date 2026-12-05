@@ -34,6 +34,7 @@ var _check_mock: MockLLMClient
 var _check_epoch := 0
 var _check_wait: Dictionary = {}
 var _check_client: GeminiClient
+var _judge_node: GeminiClient
 var _check_verdicts: Array = []
 
 
@@ -541,19 +542,36 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		events.append(line)
 		turn["turn_event"] = events
 	var box := {"logged": false}
+	_session.judge_client = _judge_client()
+	_session.prepare = func(oral: Dictionary) -> Dictionary:
+		var merged := action.duplicate(true)
+		_merge_oral(merged, oral)
+		var next := _rules.apply(_party.duplicate(true), id, merged)
+		var next_state: Dictionary = next.get("state", {})
+		TurnSession.note_memory(next_state, id, merged, next, _rules)
+		for line in StatementCheck.denial_lines(next_state, id, trimmed):
+			var events: Array = next.get("turn_event", []) if next.get("turn_event") is Array else []
+			events.append(line)
+			next["turn_event"] = events
+		return {"draft": next_state, "turn": next, "action": merged}
 	_session.on_reply = func(partial: Dictionary) -> void:
-		if box["logged"] or token != _turn_token:
+		if box["logged"] or token != _turn_token or _session == null:
 			return
-		_write_turn(draft, id, trimmed, turn, partial)
+		var live_draft: Dictionary = _session.draft
+		var live_turn: Dictionary = _session.turn
+		_write_turn(live_draft, id, trimmed, live_turn, partial)
 		box["logged"] = true
 		pending["typing"] = false
 		pending["restore"] = ""
-		_carry_accusation(draft)
-		_party = draft
+		_carry_accusation(live_draft)
+		_party = live_draft
 		state = _party
 		turn_settled.emit()
 		_start_check(id, str(partial.get("reply", "")), str(partial.get("remark", "")), trimmed)
 	var result: Dictionary = await _session.play(LLM.client, _rules, data, draft, id, action, trimmed, turn)
+	if _session != null:
+		draft = _session.draft
+		turn = _session.turn
 	if token != _turn_token:
 		if box["logged"]:
 			save_now()
@@ -870,6 +888,42 @@ func _checker_client() -> LLMClient:
 		_check_mock = MockLLMClient.new()
 		add_child(_check_mock)
 	return _check_mock
+
+
+func _judge_client() -> LLMClient:
+	var main := LLM.client
+	if main is GeminiClient:
+		return _judge_gemini()
+	return main
+
+
+func _judge_gemini() -> GeminiClient:
+	if _judge_node != null and is_instance_valid(_judge_node) and _judge_node.busy():
+		var old := _judge_node
+		old.finished.connect(func(_result: Dictionary) -> void:
+			if is_instance_valid(old):
+				old.queue_free()
+		, CONNECT_ONE_SHOT)
+		_judge_node = null
+	if _judge_node == null or not is_instance_valid(_judge_node):
+		_judge_node = GeminiClient.new()
+		_judge_node.apply_config(LLMConfig.load_settings())
+		add_child(_judge_node)
+	else:
+		_judge_node.apply_config(LLMConfig.load_settings())
+	return _judge_node
+
+
+func _merge_oral(action: Dictionary, oral: Dictionary) -> void:
+	for key in ["oral_evidence", "oral_statements"]:
+		var rows: Array = action.get(key, []) if action.get(key) is Array else []
+		var extra: Array = oral.get(key, []) if oral.get(key) is Array else []
+		for item in extra:
+			var id := str(item)
+			if id != "" and not rows.has(id):
+				rows.append(id)
+		if not rows.is_empty():
+			action[key] = rows
 
 
 func _checker_gemini() -> GeminiClient:
