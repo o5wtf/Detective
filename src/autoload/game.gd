@@ -368,6 +368,10 @@ func submit_line(text: String) -> bool:
 	return apply_turn({}, text)
 
 
+func submit_voice(wav: PackedByteArray) -> bool:
+	return apply_turn({}, "", wav)
+
+
 func present_evidence(evidence_id: String, player_text: String = "") -> bool:
 	return apply_turn({"show": [evidence_id]}, player_text)
 
@@ -458,12 +462,13 @@ func character_form(character_id: String, form: String) -> String:
 	return _rules.character_form(character_id, form)
 
 
-func apply_turn(action: Dictionary, player_text: String = "") -> bool:
+func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArray = PackedByteArray()) -> bool:
 	var trimmed := player_text.strip_edges()
+	var voice := wav.size() > 44
 	var empty_action := action.is_empty()
 	if not _playing or is_busy or _rules == null:
 		return false
-	if empty_action and trimmed == "":
+	if empty_action and trimmed == "" and not voice:
 		return false
 	clear_notebook_badges()
 	if uses_stub():
@@ -473,7 +478,7 @@ func apply_turn(action: Dictionary, player_text: String = "") -> bool:
 			"notice": UiStrings.NEED_KEY_SETTINGS,
 			"retry": false,
 			"settings": true,
-			"restore": trimmed,
+			"restore": "" if voice else trimmed,
 			"action": action.duplicate(true),
 			"typing": false,
 		}
@@ -485,16 +490,18 @@ func apply_turn(action: Dictionary, player_text: String = "") -> bool:
 	is_busy = true
 	if FillerBank.allowed() and DisplayServer.get_name() != "headless":
 		Speaker.arm_filler(current_character_id())
+	var shown := UiStrings.mic_line("") if voice else trimmed
 	pending = {
-		"player": trimmed,
+		"player": shown,
 		"typing": true,
 		"action": action.duplicate(true),
-		"restore": trimmed,
+		"restore": "" if voice else trimmed,
 		"notice": "",
 		"retry": false,
 		"settings": false,
+		"wav": wav if voice else PackedByteArray(),
 	}
-	_live(token, action.duplicate(true), trimmed)
+	_live(token, action.duplicate(true), trimmed, wav if voice else PackedByteArray())
 	return true
 
 
@@ -532,8 +539,9 @@ func _apply_stub(action: Dictionary, trimmed: String) -> bool:
 	return save_now()
 
 
-func _live(token: int, action: Dictionary, trimmed: String) -> void:
+func _live(token: int, action: Dictionary, trimmed: String, wav: PackedByteArray = PackedByteArray()) -> void:
 	var id := current_character_id()
+	var voice := wav.size() > 44
 	var turn := _rules.apply(_party, id, action)
 	var draft: Dictionary = turn.get("state")
 	TurnSession.note_memory(draft, id, action, turn, _rules)
@@ -543,7 +551,14 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		var events: Array = turn.get("turn_event", []) if turn.get("turn_event") is Array else []
 		events.append(line)
 		turn["turn_event"] = events
-	var box := {"logged": false}
+	var box := {
+		"logged": false,
+		"voice": voice,
+		"words": "" if voice else trimmed,
+		"shown": UiStrings.mic_line("") if voice else trimmed,
+	}
+	_session.wav = wav if voice else PackedByteArray()
+	_session.wav_seconds = _wav_seconds(_session.wav)
 	_session.judge_client = _judge_client()
 	_session.prepare = func(oral: Dictionary) -> Dictionary:
 		var merged := action.duplicate(true)
@@ -551,17 +566,36 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		var next := _rules.apply(_party.duplicate(true), id, merged)
 		var next_state: Dictionary = next.get("state", {})
 		TurnSession.note_memory(next_state, id, merged, next, _rules)
-		for line in StatementCheck.denial_lines(next_state, id, trimmed):
+		var said := str(box.get("words", "")).strip_edges()
+		if said == "":
+			said = trimmed
+		for denial in StatementCheck.denial_lines(next_state, id, said):
 			var events: Array = next.get("turn_event", []) if next.get("turn_event") is Array else []
-			events.append(line)
+			events.append(denial)
 			next["turn_event"] = events
 		return {"draft": next_state, "turn": next, "action": merged}
+	_session.on_transcript = func(words: String) -> void:
+		if token != _turn_token or _session == null:
+			return
+		var clean := words.strip_edges()
+		if clean == "":
+			return
+		box["words"] = clean
+		box["shown"] = UiStrings.mic_line(clean)
+		if box["logged"]:
+			_patch_player(_session.draft, id, str(box["shown"]), clean)
+			_party = _session.draft
+			state = _party
+		else:
+			pending["player"] = str(box["shown"])
+		turn_settled.emit()
 	_session.on_reply = func(partial: Dictionary) -> void:
 		if box["logged"] or token != _turn_token or _session == null:
 			return
 		var live_draft: Dictionary = _session.draft
 		var live_turn: Dictionary = _session.turn
-		_write_turn(live_draft, id, trimmed, live_turn, partial)
+		var texts := _player_texts(trimmed, partial, box)
+		_write_turn(live_draft, id, str(texts.get("shown", "")), str(texts.get("spoken", "")), live_turn, partial)
 		box["logged"] = true
 		pending["typing"] = false
 		pending["restore"] = ""
@@ -569,7 +603,7 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 		_party = live_draft
 		state = _party
 		turn_settled.emit()
-		_start_check(id, str(partial.get("reply", "")), str(partial.get("remark", "")), trimmed)
+		_start_check(id, str(partial.get("reply", "")), str(partial.get("remark", "")), str(texts.get("spoken", "")))
 	var result: Dictionary = await _session.play(LLM.client, _rules, data, draft, id, action, trimmed, turn)
 	if _session != null:
 		draft = _session.draft
@@ -594,13 +628,15 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 			is_busy = false
 			pending = {}
 			return
+		var retry: bool = result.get("retry", false) == true
 		pending = {
 			"notice": str(result.get("notice", UiStrings.NO_ANSWER)),
-			"retry": result.get("retry", false) == true,
+			"retry": retry,
 			"settings": result.get("settings", false) == true,
-			"restore": trimmed,
+			"restore": "" if voice else trimmed,
 			"action": action,
 			"typing": false,
+			"wav": wav if voice and retry else PackedByteArray(),
 		}
 		is_busy = false
 		_flush_fold()
@@ -610,10 +646,11 @@ func _live(token: int, action: Dictionary, trimmed: String) -> void:
 	if box["logged"]:
 		_patch_reply(draft, id, result)
 	else:
-		_write_turn(draft, id, trimmed, turn, result)
+		var texts := _player_texts(trimmed, result, box)
+		_write_turn(draft, id, str(texts.get("shown", "")), str(texts.get("spoken", "")), turn, result)
 		if bool(result.get("tail_lost", false)):
 			_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
-		_start_check(id, str(result.get("reply", "")), str(result.get("remark", "")), trimmed)
+		_start_check(id, str(result.get("reply", "")), str(result.get("remark", "")), str(texts.get("spoken", "")))
 	_apply_actor_marks(draft, id, result)
 	_carry_accusation(draft)
 	_party = draft
@@ -938,10 +975,70 @@ func _checker_gemini() -> GeminiClient:
 	return _check_client
 
 
-func _write_turn(draft: Dictionary, id: String, trimmed: String, turn: Dictionary, result: Dictionary) -> void:
-	if trimmed != "":
-		_rules.append_log(draft, id, {"kind": "player", "text": trimmed})
-		TurnSession.remember(draft, id, "player", trimmed)
+func _wav_seconds(wav: PackedByteArray) -> float:
+	if wav.size() <= 44:
+		return 0.0
+	return float(wav.size() - 44) / 2.0 / float(VoiceAudio.UPLOAD_RATE)
+
+
+func _player_texts(fallback: String, result: Dictionary, box: Dictionary) -> Dictionary:
+	var voice: bool = bool(box.get("voice", false)) or result.get("voice") == true
+	if not voice:
+		return {"shown": fallback, "spoken": fallback}
+	var words := str(box.get("words", "")).strip_edges()
+	if words == "":
+		words = str(result.get("transcript", "")).strip_edges()
+	if words == "":
+		return {"shown": "", "spoken": ""}
+	box["words"] = words
+	box["shown"] = UiStrings.mic_line(words)
+	return {"shown": str(box["shown"]), "spoken": words}
+
+
+func _patch_player(draft: Dictionary, id: String, shown: String, spoken: String) -> void:
+	if shown == "" or spoken == "" or _rules == null:
+		return
+	var characters: Dictionary = draft.get("characters", {}) if draft.get("characters") is Dictionary else {}
+	var card: Dictionary = characters.get(id, {}) if characters.get(id) is Dictionary else {}
+	var log: Array = card.get("log", []) if card.get("log") is Array else []
+	var found_log := false
+	for index in range(log.size() - 1, -1, -1):
+		var entry: Variant = log[index]
+		if entry is Dictionary and str((entry as Dictionary).get("kind", "")) == "player":
+			(entry as Dictionary)["text"] = shown
+			found_log = true
+			break
+	if found_log:
+		card["log"] = log
+		characters[id] = card
+		draft["characters"] = characters
+	else:
+		_rules.append_log(draft, id, {"kind": "player", "text": shown})
+		characters = draft.get("characters", {}) if draft.get("characters") is Dictionary else {}
+		card = characters.get(id, {}) if characters.get(id) is Dictionary else {}
+	var memory: Dictionary = card.get("memory", {}) if card.get("memory") is Dictionary else {}
+	var recent: Array = memory.get("recent", []) if memory.get("recent") is Array else []
+	var found_line := false
+	for index in range(recent.size() - 1, -1, -1):
+		var row: Variant = recent[index]
+		if row is Dictionary and str((row as Dictionary).get("speaker", "")) == "player":
+			(row as Dictionary)["text"] = spoken
+			found_line = true
+			break
+	if found_line:
+		memory["recent"] = recent
+		card["memory"] = memory
+		characters = draft.get("characters", {}) if draft.get("characters") is Dictionary else {}
+		characters[id] = card
+		draft["characters"] = characters
+	else:
+		TurnSession.remember(draft, id, "player", spoken)
+
+
+func _write_turn(draft: Dictionary, id: String, shown: String, spoken: String, turn: Dictionary, result: Dictionary) -> void:
+	if spoken != "":
+		_rules.append_log(draft, id, {"kind": "player", "text": shown if shown != "" else spoken})
+		TurnSession.remember(draft, id, "player", spoken)
 	for row in turn.get("feed", []):
 		if row is Dictionary:
 			_rules.append_log(draft, id, row)

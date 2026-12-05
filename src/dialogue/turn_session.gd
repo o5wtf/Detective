@@ -9,6 +9,7 @@ var cancelled := false
 var instant := false
 var published := false
 var on_reply: Callable = Callable()
+var on_transcript: Callable = Callable()
 var judge_client: LLMClient = null
 var prepare: Callable = Callable()
 var draft: Dictionary = {}
@@ -54,6 +55,16 @@ var _slow_judge := false
 var _restart := false
 var _repeat_reason := ""
 var _actor_client: LLMClient
+var _voice := false
+var _hearing_open := false
+var _unheard := false
+var _said := ""
+var _transcript := ""
+var _line_sent := false
+var _actor_heard := ""
+var _actor_heard_closed := false
+var _judge_heard := ""
+var _judge_heard_closed := false
 
 
 func _network_retries() -> int:
@@ -105,10 +116,20 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	_slow_judge = false
 	_restart = false
 	_repeat_reason = ""
+	_voice = not wav.is_empty()
+	_hearing_open = _voice
+	_unheard = false
+	_said = player_text
+	_transcript = ""
+	_line_sent = false
+	_actor_heard = ""
+	_actor_heard_closed = false
+	_judge_heard = ""
+	_judge_heard_closed = false
 	var config := LLMConfig.load_settings()
 	_model = config.actor_model
 	_open_phase()
-	var audio := not wav.is_empty()
+	var audio := _voice
 	if player_text.strip_edges() != "" or audio:
 		var candidates: Array = rules.candidates(state, character_id)
 		if not candidates.is_empty():
@@ -118,38 +139,36 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 				_kick_judge(player_text, candidates, config, audio)
 	var outcome: Dictionary = {}
 	for _pass in 2:
+		if _unheard:
+			return _finish(_fail("unheard", UiStrings.MIC_MISSED, false, false))
 		if _restart:
-			# Судья успел снять ложь до запроса актёра: первый запрос не отправляем.
-			_restart = false
-			_held = {}
-			_reply_ready = false
-			published = false
+			# Судья успел снять ложь до запроса актёра: первый запрос уходит текстом.
+			_prepare_retry()
 			audio = false
-			_open_phase()
-		_use_audio = audio and _repeat_reason == ""
+		_use_audio = audio and _repeat_reason == "" and _hearing_open
 		if _judge_failed and not _restart:
 			return _finish(_fail("judge", UiStrings.NO_ANSWER, true, false))
-		outcome = await _drive(client, config, rules, case_data, character_id, player_text)
-		if cancelled or bool(outcome.get("cancelled", false)):
+		outcome = await _drive(client, config, rules, case_data, character_id, _said)
+		if _unheard or str(outcome.get("error", "")) == "unheard":
+			return _finish(_fail("unheard", UiStrings.MIC_MISSED, false, false))
+		if cancelled or (bool(outcome.get("cancelled", false)) and not _restart):
 			return _finish(outcome if str(outcome.get("error", "")) != "" else _fail("cancelled", "", false, false))
-		if _slow_judge and not _judge_called and outcome.get("ok", false):
+		if _slow_judge and not _judge_called and outcome.get("ok", false) and not _restart:
 			var heard := str((outcome.get("data", {}) as Dictionary).get("heard", "")).strip_edges()
 			var candidates_now: Array = rules.candidates(_pristine, character_id)
+			_hearing_open = false
 			_slow_judge = false
-			_kick_judge(heard if heard != "" else player_text, candidates_now, config, false)
+			_kick_judge(heard if heard != "" else _said, candidates_now, config, false)
 		if _judge_running:
 			await _wait_judge()
+		if _unheard or str(outcome.get("error", "")) == "unheard":
+			return _finish(_fail("unheard", UiStrings.MIC_MISSED, false, false))
 		if _judge_failed and not _restart:
 			return _finish(_fail("judge", UiStrings.NO_ANSWER, true, false))
 		_try_publish()
 		if _restart:
-			_restart = false
-			_held = {}
-			_reply_ready = false
-			published = false
-			_stop = {"stop": false, "user": false}
+			_prepare_retry()
 			audio = false
-			_open_phase()
 			continue
 		if not outcome.get("ok", false):
 			return _finish(outcome)
@@ -165,6 +184,18 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 			data["remark"] = ""
 		return _accept(rules, draft, character_id, data, verbatim or _repeat_reason.begins_with("judge_"), bool(outcome.get("tail_lost", false)))
 	return _finish(_fail("bad_response", UiStrings.NO_ANSWER, true, false))
+
+
+func _prepare_retry() -> void:
+	_restart = false
+	_held = {}
+	_reply_ready = false
+	published = false
+	_hearing_open = false
+	_stop = {"stop": false, "user": false}
+	if _transcript != "":
+		_said = _transcript
+	_open_phase()
 
 
 func _open_phase() -> void:
@@ -246,6 +277,10 @@ func _apply_verdict(parsed: Dictionary) -> void:
 	_judge_reply_ms = 0 if instant else Time.get_ticks_msec() - _started
 	var named: Array = parsed.get("named", [])
 	_judge_named = named.size()
+	_note_judge_heard(str(parsed.get("heard", "")))
+	if _unheard:
+		_judge_running = false
+		return
 	var oral := Judge.action_of(named)
 	var credited: bool = not (oral.get("oral_evidence") as Array).is_empty() or not (oral.get("oral_statements") as Array).is_empty()
 	if credited:
@@ -326,7 +361,7 @@ func _wait_judge() -> void:
 
 
 func _try_publish() -> void:
-	if published or not _reply_ready or _judge_running or _slow_judge or _restart or _judge_failed or cancelled:
+	if _unheard or published or not _reply_ready or _judge_running or _slow_judge or _restart or _judge_failed or cancelled:
 		return
 	if _held.is_empty():
 		return
@@ -337,7 +372,9 @@ func _drive(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	var language := str(case_data.get("language", "ru"))
 	var base: Array = []
 	var outcome := await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, base)
-	if _restart or _judge_failed or cancelled:
+	if _unheard:
+		return {"ok": false, "error": "unheard", "data": {}}
+	if _restart or _judge_failed or cancelled or str(outcome.get("error", "")) == "restart":
 		return outcome
 	if bool(outcome.get("shown", false)) or published:
 		# Реплика уже на экране: повтор дословности смотрел бы на неё же.
@@ -355,7 +392,9 @@ func _drive(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		var format_note: Array = base.duplicate()
 		format_note.append(PromptCopy.text("format_retry"))
 		outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, format_note)
-		if _restart or _judge_failed or cancelled:
+		if _unheard:
+			return {"ok": false, "error": "unheard", "data": {}}
+		if _restart or _judge_failed or cancelled or str(outcome.get("error", "")) == "restart":
 			return outcome
 		if not outcome.get("ok", false):
 			return outcome
@@ -368,7 +407,9 @@ func _drive(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		var verbatim_note: Array = base.duplicate()
 		verbatim_note.append(PromptCopy.text("verbatim_retry"))
 		outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, verbatim_note)
-		if _restart or _judge_failed or cancelled:
+		if _unheard:
+			return {"ok": false, "error": "unheard", "data": {}}
+		if _restart or _judge_failed or cancelled or str(outcome.get("error", "")) == "restart":
 			return outcome
 		if not outcome.get("ok", false):
 			return outcome
@@ -377,7 +418,9 @@ func _drive(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 			var verbatim_format: Array = verbatim_note.duplicate()
 			verbatim_format.append(PromptCopy.text("format_retry"))
 			outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, verbatim_format)
-			if _restart or _judge_failed or cancelled:
+			if _unheard:
+				return {"ok": false, "error": "unheard", "data": {}}
+			if _restart or _judge_failed or cancelled or str(outcome.get("error", "")) == "restart":
 				return outcome
 			if not outcome.get("ok", false):
 				return outcome
@@ -505,15 +548,19 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	if _use_audio and not wav.is_empty():
 		request["wav"] = wav
 		request["system"] = "%s\n\n%s" % [str(request.get("system", "")), GameLanguage.text("heard_prompt")]
+	if _unheard:
+		return {"ok": false, "error": "unheard", "data": {}}
 	if streaming:
 		_stop = {"stop": false, "user": false}
 		request["stream"] = true
 		request["stop"] = _stop
 		request["on_reset"] = func() -> void:
 			reader.reset()
+			_actor_heard_closed = false
 		request["on_delta"] = func(piece: String) -> void:
 			reader.push_text(piece)
-			if box["shown"] or bool(_stop.get("stop", false)):
+			_take_stream_heard(reader)
+			if _unheard or _restart or box["shown"] or bool(_stop.get("stop", false)):
 				return
 			if not reader.closed("reply"):
 				return
@@ -530,6 +577,12 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	var result := await _with_network(client, request)
 	if cancelled or bool(_stop.get("user", false)):
 		return _fail("cancelled", "", false, false)
+	if _use_audio and not _actor_heard_closed and reader.closed("heard"):
+		_remember_actor_heard(str(reader.fields().get("heard", "")))
+	if _unheard:
+		return {"ok": false, "error": "unheard", "data": {}}
+	if _restart:
+		return {"ok": false, "error": "restart", "data": {}}
 	if reader.closed("reply"):
 		var data := ReplyCheck.soften(reader.fields(), allowed, previous)
 		var lost := not reader.complete() or reader.broken()
@@ -545,6 +598,12 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		if error == "bad_response" or error == "truncated":
 			return {"ok": true, "data": {}}
 		return _fail(error, _notice(error), _can_retry(error), _is_auth(error))
+	if _use_audio and not _actor_heard_closed:
+		_remember_actor_heard(str(ReplyCheck.read(result).get("heard", "")))
+	if _unheard:
+		return {"ok": false, "error": "unheard", "data": {}}
+	if _restart:
+		return {"ok": false, "error": "restart", "data": {}}
 	return {"ok": true, "data": ReplyCheck.read(result), "tail_lost": bool(result.get("tail_lost", false))}
 
 
@@ -555,6 +614,7 @@ func _streams(client: LLMClient) -> bool:
 func _reveal(partial: Dictionary) -> void:
 	published = true
 	partial["strength"] = str(_pressure.get("strength", ""))
+	_stamp(partial)
 	if on_reply.is_valid():
 		on_reply.call(partial)
 
@@ -588,11 +648,13 @@ func _schema_for(schema: Variant) -> Dictionary:
 
 
 func _hold_or_show(partial: Dictionary, box: Dictionary) -> void:
-	if _restart or _judge_failed or cancelled:
+	if _unheard or _restart or _judge_failed or cancelled:
 		_stop["stop"] = true
 		return
 	_held = partial.duplicate(true)
 	_reply_ready = true
+	if _use_audio and not _actor_heard_closed:
+		return
 	if _judge_running or _slow_judge:
 		return
 	box["shown"] = true
@@ -669,7 +731,7 @@ func _accept(rules: RulesEngine, state: Dictionary, character_id: String, data: 
 
 
 func _ready(data: Dictionary, repeated: bool, tail_lost: bool = false) -> Dictionary:
-	return _judge_fields({
+	return _stamp(_judge_fields({
 		"ok": true,
 		"reply": str(data.get("reply", "")),
 		"remark": ReplyCheck.shown_remark(str(data.get("remark", ""))),
@@ -688,7 +750,97 @@ func _ready(data: Dictionary, repeated: bool, tail_lost: bool = false) -> Dictio
 		"reply_ready_s": _seconds(),
 		"tail_lost": tail_lost,
 		"shown": published,
-	})
+	}))
+
+
+func _stamp(row: Dictionary) -> Dictionary:
+	if not _voice:
+		return row
+	row["voice"] = true
+	row["transcript"] = _transcript
+	row["player_line"] = UiStrings.mic_line(_transcript)
+	return row
+
+
+func _take_stream_heard(reader: ReplyStream) -> void:
+	if not _use_audio or _actor_heard_closed or not reader.closed("heard"):
+		return
+	_remember_actor_heard(str(reader.fields().get("heard", "")))
+
+
+func _remember_actor_heard(raw: String) -> void:
+	if not _hearing_open or _actor_heard_closed:
+		return
+	_actor_heard_closed = true
+	_actor_heard = raw.strip_edges()
+	_reconcile_hearing()
+
+
+func _note_judge_heard(raw: String) -> void:
+	_judge_heard_closed = true
+	_judge_heard = raw.strip_edges()
+	if _hearing_open:
+		_reconcile_hearing()
+
+
+func _reconcile_hearing() -> void:
+	if not _hearing_open or _unheard:
+		return
+	var judge_audio := _judge_called and not _slow_judge
+	if judge_audio:
+		if not _judge_heard_closed:
+			return
+		if SpeechJunk.is_junk(_judge_heard):
+			_drop_unheard()
+			return
+		_offer_line(_judge_heard)
+		if _actor_heard_closed and SpeechJunk.is_junk(_actor_heard):
+			_restart_for_heard()
+		else:
+			_try_publish()
+		return
+	if not _actor_heard_closed:
+		return
+	if SpeechJunk.is_junk(_actor_heard):
+		_drop_unheard()
+		return
+	_offer_line(_actor_heard)
+	_try_publish()
+
+
+func _offer_line(words: String) -> void:
+	var clean := words.strip_edges()
+	if clean == "" or _line_sent or SpeechJunk.is_junk(clean):
+		return
+	_line_sent = true
+	_transcript = clean
+	if on_transcript.is_valid():
+		on_transcript.call(clean)
+
+
+func _restart_for_heard() -> void:
+	if _repeat_reason == "":
+		_repeat_reason = "heard"
+	_restart = true
+	_stop["stop"] = true
+	_held = {}
+	_reply_ready = false
+	_hearing_open = false
+
+
+func _drop_unheard() -> void:
+	if _unheard:
+		return
+	_unheard = true
+	_hearing_open = false
+	_restart = false
+	_held = {}
+	_reply_ready = false
+	_stop["stop"] = true
+	if _judge_running and not _judge_failed:
+		_judge_drop["drop"] = true
+		_judge_drop["stop"] = true
+		_judge_running = false
 
 
 func _judge_fields(row: Dictionary) -> Dictionary:
