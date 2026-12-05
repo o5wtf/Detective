@@ -29,12 +29,19 @@ func _ready() -> void:
 	var title := UiWidgets.label("Детектив", "TitleLabel")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 48)
-	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		title.add_theme_font_override("font", serif)
 	box.add_child(title)
-	box.add_child(_spacer(28))
+	var rule := CenterContainer.new()
+	var line := ColorRect.new()
+	line.custom_minimum_size = Vector2(160, 2)
+	line.color = NoirTheme.GOLD
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rule.add_child(line)
+	box.add_child(rule)
+	box.add_child(_spacer(16))
 	_key_hint = UiWidgets.label(UiStrings.NEED_KEY, "KeyHint")
 	_key_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_key_hint.add_theme_color_override("font_color", NoirTheme.GOLD)

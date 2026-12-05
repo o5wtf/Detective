@@ -46,11 +46,16 @@ func _ready() -> void:
 	UiWidgets.follow_width(scroll, box)
 	var title := UiWidgets.label(UiStrings.SERVICE, "TitleLabel")
 	title.add_theme_font_size_override("font_size", 32)
-	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		title.add_theme_font_override("font", serif)
 	box.add_child(title)
+	var back := UiWidgets.button(UiStrings.BACK, "BackButton")
+	back.custom_minimum_size = Vector2(160, 48)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	back.pressed.connect(func() -> void: back_pressed.emit())
+	box.add_child(back)
 	var version := UiWidgets.label(BuildInfo.version_line(), "VersionLabel")
 	box.add_child(version)
 	var last := UiWidgets.label("", "LastTurnLabel")
@@ -98,9 +103,6 @@ func _ready() -> void:
 	box.add_child(_save)
 	_status = UiWidgets.label("", "ReportStatus")
 	box.add_child(_status)
-	var back := UiWidgets.button(UiStrings.BACK, "BackButton")
-	back.pressed.connect(func() -> void: back_pressed.emit())
-	box.add_child(back)
 	_issues = CaseIssues.new()
 	_issues.name = "CaseIssues"
 	UiWidgets.fill(_issues)

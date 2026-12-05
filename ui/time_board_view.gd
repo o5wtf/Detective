@@ -68,6 +68,14 @@ func _ready() -> void:
 	column.add_theme_constant_override("separation", 6)
 	add_child(column)
 	column.add_child(_toolbar())
+	var pause := Label.new()
+	pause.name = "BoardPause"
+	pause.text = UiStrings.MIC_HF_BOARD
+	pause.visible = false
+	pause.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause.add_theme_color_override("font_color", NoirTheme.GOLD)
+	pause.add_theme_font_size_override("font_size", LABEL_SIZE)
+	column.add_child(pause)
 	_canvas = BoardCanvas.new()
 	_canvas.name = "BoardCanvas"
 	(_canvas as BoardCanvas).host = self

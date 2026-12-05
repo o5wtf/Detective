@@ -133,7 +133,7 @@ func _title() -> Label:
 	title.text = UiStrings.ACCUSATION
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 40)
-	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		title.add_theme_font_override("font", serif)
@@ -169,7 +169,7 @@ func _column(heading: String, node_name: String) -> PanelContainer:
 	title.name = node_name
 	title.text = heading
 	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", NoirTheme.GOLD)
+	title.add_theme_color_override("font_color", NoirTheme.PAPER)
 	var serif := NoirTheme.serif()
 	if serif != null:
 		title.add_theme_font_override("font", serif)

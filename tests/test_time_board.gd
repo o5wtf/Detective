@@ -134,6 +134,33 @@ func test_saved_order_keeps_later_rows_at_the_end() -> void:
 	assert_eq(TimeBoard.row_ids(TimeBoard.build(rules, only)), ["ev_program", "ev_scene", "ev_autopsy"])
 
 
+func test_hands_free_pauses_while_the_board_is_open() -> void:
+	_begin()
+	assert_true(Game.start_case(PATH), "старт")
+	SettingsStore.save_value("mic", "enabled", true)
+	SettingsStore.save_value("mic", "mode", "hands_free")
+	SettingsStore.save_value("voice", "enabled", false)
+	var screen := await _open()
+	await _frames(2)
+	var state := screen.find_child("MicState", true, false) as Label
+	assert_eq(state.text, UiStrings.MIC_HF_LISTEN)
+	(screen.find_child("TimeBoardButton", true, false) as Button).pressed.emit()
+	await _frames(2)
+	var pause := screen.find_child("BoardPause", true, false) as Label
+	assert_true(pause != null and pause.visible, "подпись паузы")
+	assert_eq(pause.text, UiStrings.MIC_HF_BOARD)
+	assert_false((screen.find_child("ChatColumn", true, false) as Control).visible)
+	assert_false(screen._hands.screen_active)
+	assert_false(screen._mic_allowed())
+	(screen.find_child("TimeBoardButton", true, false) as Button).pressed.emit()
+	await _frames(2)
+	assert_false(pause.visible)
+	assert_true(screen._hands.screen_active)
+	assert_eq(state.text, UiStrings.MIC_HF_LISTEN)
+	screen.free()
+	_end()
+
+
 func test_screen_toggles_reorders_and_returns_to_the_question() -> void:
 	_begin()
 	_developer()
