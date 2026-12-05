@@ -62,6 +62,21 @@ var _board_button: Button
 var _board_dot: Label
 var _board_open := false
 var _board_snap: Dictionary = {}
+var _mic: Button
+var _mic_level: ProgressBar
+var _mic_hint: Label
+var _talk: PushToTalk
+var _mic_input: MicInput
+var _access: MicAccess
+var _meter := LevelMeter.new()
+var _space_down := false
+var _button_down := false
+var _arm_token := 0
+var _limit_busy := false
+var _hint_left := 0.0
+var _denied_once := false
+var _view_size := Vector2.ZERO
+var _hot_style: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -120,17 +135,38 @@ func _ready() -> void:
 	call_deferred("_apply_layout")
 	call_deferred("_warm_links")
 	_field.call_deferred("grab_focus")
+	if not get_viewport().size_changed.is_connected(_on_view_size):
+		get_viewport().size_changed.connect(_on_view_size)
 
 
 func _warm_links() -> void:
 	await HttpSession.warm_pool(self, HttpSession.WARM_POOL)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	var keyboard := _keyboard_height()
 	if keyboard != _keyboard:
 		_keyboard = keyboard
 		_apply_safe(keyboard)
+	_pump_mic(delta)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		_cancel_mic()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		_cancel_mic()
+
+
+func _on_view_size() -> void:
+	var size := get_viewport().get_visible_rect().size
+	if _view_size == Vector2.ZERO:
+		_view_size = size
+		return
+	if size == _view_size:
+		return
+	_view_size = size
+	_cancel_mic()
 
 
 func consume_back() -> bool:
@@ -195,6 +231,8 @@ func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey) or not is_visible_in_tree():
 		return
 	var key := event as InputEventKey
+	if _take_space(key):
+		return
 	if not key.pressed or key.echo:
 		return
 	if key.ctrl_pressed and not key.alt_pressed and not key.shift_pressed:
@@ -226,19 +264,7 @@ func _input(event: InputEvent) -> void:
 			_board.fit_view()
 			get_viewport().set_input_as_handled()
 		return
-	if _board_open and not _dialog_open():
-		if key.keycode == KEY_SPACE and not key.ctrl_pressed and not key.alt_pressed:
-			get_viewport().set_input_as_handled()
-			return
-		if _board.handle_key(key):
-			get_viewport().set_input_as_handled()
-			return
-	if key.keycode != KEY_SPACE or key.ctrl_pressed or key.alt_pressed:
-		return
-	var focus := get_viewport().gui_get_focus_owner()
-	if focus is Button:
-		get_viewport().set_input_as_handled()
-	elif focus == _field and _field.text.strip_edges() == "":
+	if _board_open and not _dialog_open() and _board.handle_key(key):
 		get_viewport().set_input_as_handled()
 
 
@@ -369,6 +395,41 @@ func _build_chat() -> void:
 	input.add_child(_field)
 	_field.submit_pressed.connect(_submit)
 	_field.text_changed.connect(func() -> void: _sync_send())
+	_mic = UiWidgets.button("🎤", "MicButton")
+	_mic.tooltip_text = UiStrings.MIC_PUSH
+	_mic.focus_mode = Control.FOCUS_NONE
+	_mic.custom_minimum_size = Vector2(64, 48)
+	_mic.button_down.connect(_on_mic_down)
+	_mic.button_up.connect(_on_mic_up)
+	input.add_child(_mic)
+	_mic_level = ProgressBar.new()
+	_mic_level.name = "MicLevel"
+	_mic_level.min_value = 0.0
+	_mic_level.max_value = 1.0
+	_mic_level.step = 0.01
+	_mic_level.value = 0.0
+	_mic_level.show_percentage = false
+	_mic_level.visible = false
+	_mic_level.custom_minimum_size = Vector2(72, 18)
+	_mic_level.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	input.add_child(_mic_level)
+	_talk = PushToTalk.new()
+	_talk.name = "PushToTalk"
+	_talk.submit = _on_mic_submit
+	_talk.hint_changed.connect(_show_mic_hint)
+	_talk.level_changed.connect(func(unit: float) -> void: _meter.push(unit))
+	_talk.state_changed.connect(func(_state: String) -> void: _paint_mic())
+	add_child(_talk)
+	_mic_input = MicInput.new()
+	_mic_input.name = "MicCapture"
+	add_child(_mic_input)
+	_access = MicAccess.new()
+	_access.name = "MicAccess"
+	add_child(_access)
+	_mic_hint = UiWidgets.label("", "MicHint")
+	_mic_hint.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_mic_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_chat.add_child(_mic_hint)
 	_timing = UiWidgets.label("", "TurnTimingLabel")
 	_timing.add_theme_color_override("font_color", NoirTheme.MUTED)
 	_timing.visible = false
@@ -944,8 +1005,12 @@ func _restore_field() -> void:
 func _retry_turn() -> void:
 	var action: Dictionary = Game.pending.get("action", {}) if Game.pending.get("action") is Dictionary else {}
 	var text := str(Game.pending.get("restore", ""))
+	var wav := PackedByteArray()
+	var stored: Variant = Game.pending.get("wav", PackedByteArray())
+	if stored is PackedByteArray:
+		wav = stored
 	Game.pending = {}
-	if not Game.apply_turn(action, text):
+	if not Game.apply_turn(action, text, wav):
 		_refresh(false)
 		return
 	var typing := bool(Game.pending.get("typing", false))
@@ -974,6 +1039,230 @@ func _sync_actions() -> void:
 		inconsistency.disabled = busy
 	if _evidence_present != null:
 		_evidence_present.disabled = busy
+	_paint_mic()
+
+
+func _take_space(key: InputEventKey) -> bool:
+	if key.keycode != KEY_SPACE or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
+		return false
+	if _board_open and not _dialog_open():
+		get_viewport().set_input_as_handled()
+		return true
+	if _dialog_open():
+		var owner := get_viewport().gui_get_focus_owner()
+		if owner is Button or owner == _field:
+			get_viewport().set_input_as_handled()
+			return true
+		return false
+	if key.echo:
+		if _space_down or _button_down or _space_starts_mic():
+			get_viewport().set_input_as_handled()
+			return true
+		return false
+	if not key.pressed:
+		if not _space_down:
+			return false
+		get_viewport().set_input_as_handled()
+		_unwant_hold(true)
+		return true
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is Button:
+		get_viewport().set_input_as_handled()
+		if _space_starts_mic():
+			_want_hold(true)
+		return true
+	if _space_starts_mic():
+		get_viewport().set_input_as_handled()
+		_want_hold(true)
+		return true
+	return false
+
+
+func _space_starts_mic() -> bool:
+	if not _mic_allowed():
+		return false
+	if _field == null or _field.text.strip_edges() != "":
+		return false
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit:
+		return false
+	if focus is TextEdit and focus != _field:
+		return false
+	return true
+
+
+func _mic_allowed() -> bool:
+	if not SettingsStore.load_current().mic_enabled:
+		return false
+	if Game.is_busy:
+		return false
+	if _dialog_open() or _board_open:
+		return false
+	return is_visible_in_tree()
+
+
+func _want_hold(from_space: bool) -> void:
+	if from_space:
+		_space_down = true
+	else:
+		_button_down = true
+	_begin_mic()
+
+
+func _unwant_hold(from_space: bool) -> void:
+	if from_space:
+		_space_down = false
+	else:
+		_button_down = false
+	if _space_down or _button_down:
+		return
+	_release_mic()
+
+
+func _on_mic_down() -> void:
+	_want_hold(false)
+
+
+func _on_mic_up() -> void:
+	_unwant_hold(false)
+
+
+func _begin_mic() -> void:
+	if _talk != null and (_talk._holding or _talk.locked):
+		return
+	_arm_token += 1
+	var token := _arm_token
+	var ok: bool = await _arm_mic()
+	if token != _arm_token:
+		return
+	if not ok or not (_space_down or _button_down):
+		return
+	if _talk == null or not _mic_allowed():
+		_space_down = false
+		_button_down = false
+		return
+	_talk.enabled = true
+	_talk.screen_active = true
+	_talk.character_busy = false
+	if not _talk.press():
+		_space_down = false
+		_button_down = false
+		_paint_mic()
+		return
+	Speaker.stop_and_clear(false)
+	_mic_input.begin_hold()
+	_paint_mic()
+
+
+func _arm_mic() -> bool:
+	if _access == null or _mic_input == null:
+		_show_mic_hint(UiStrings.MIC_UNAVAILABLE)
+		return false
+	var granted: bool = await _access.ensure()
+	if not granted:
+		_show_mic_hint(UiStrings.MIC_ANDROID if _denied_once else UiStrings.MIC_DENIED)
+		_denied_once = true
+		return false
+	if not MicAccess.start_if_allowed(_access, _mic_input):
+		_show_mic_hint(UiStrings.MIC_UNAVAILABLE)
+		return false
+	return true
+
+
+func _release_mic() -> void:
+	if _talk == null:
+		return
+	await _talk.release(false)
+	_paint_mic()
+
+
+func _release_limited() -> void:
+	if _limit_busy or _talk == null:
+		return
+	_limit_busy = true
+	_space_down = false
+	_button_down = false
+	await _talk.release(true)
+	_limit_busy = false
+	_paint_mic()
+
+
+func _cancel_mic() -> void:
+	_arm_token += 1
+	_space_down = false
+	_button_down = false
+	if _talk != null and (_talk._holding or _talk._tailing or _talk.state_name == PushToTalk.STATE_LISTENING):
+		_talk.cancel()
+	_paint_mic()
+
+
+func _on_mic_submit(_text: String) -> void:
+	if _talk == null:
+		return
+	var wav := _talk.pending_wav
+	if wav.size() <= 44:
+		return
+	Game.submit_voice(wav)
+
+
+func _show_mic_hint(text: String) -> void:
+	if _mic_hint == null:
+		return
+	_mic_hint.text = text
+	_hint_left = 2.5 if text.strip_edges() != "" else 0.0
+
+
+func _pump_mic(delta: float) -> void:
+	if _hint_left > 0.0:
+		_hint_left = maxf(_hint_left - delta, 0.0)
+		if _hint_left == 0.0 and _mic_hint != null:
+			_mic_hint.text = ""
+	if _talk == null or _mic_input == null:
+		return
+	var allowed := _mic_allowed()
+	_talk.enabled = SettingsStore.load_current().mic_enabled
+	_talk.screen_active = is_visible_in_tree() and not _dialog_open() and not _board_open
+	_talk.character_busy = Game.is_busy
+	if not allowed and (_talk._holding or _talk._tailing):
+		_cancel_mic()
+		return
+	var pcm := _mic_input.read_pcm()
+	if _talk.state_name == PushToTalk.STATE_LISTENING:
+		_mic_input.observe_hold(pcm, delta * 1000.0)
+	var status := _talk.push_pcm(pcm)
+	if status == "limit":
+		_release_limited()
+	if _meter.advance(delta) and _mic_level != null and _mic_level.visible:
+		_mic_level.value = _meter.shown
+	_paint_mic()
+
+
+func _paint_mic() -> void:
+	if _mic == null:
+		return
+	var hot := _talk != null and _talk.state_name == PushToTalk.STATE_LISTENING
+	if _mic_level != null:
+		_mic_level.visible = hot
+	if hot:
+		_mic.add_theme_color_override("font_color", NoirTheme.GOLD)
+		if _hot_style == null:
+			_hot_style = StyleBoxFlat.new()
+			_hot_style.bg_color = NoirTheme.INK
+			_hot_style.border_color = NoirTheme.GOLD
+			_hot_style.set_border_width_all(2)
+			_hot_style.set_corner_radius_all(6)
+			_hot_style.content_margin_left = 8
+			_hot_style.content_margin_right = 8
+			_hot_style.content_margin_top = 6
+			_hot_style.content_margin_bottom = 6
+		_mic.add_theme_stylebox_override("normal", _hot_style)
+	else:
+		_mic.remove_theme_color_override("font_color")
+		_mic.remove_theme_stylebox_override("normal")
+		if _mic_level != null:
+			_mic_level.value = 0.0
+	var holding := _talk != null and _talk._holding
+	_mic.disabled = not _mic_allowed() and not holding
 
 
 func _shift_person(step: int) -> void:
@@ -1141,6 +1430,7 @@ func _toggle_board() -> void:
 func _open_board() -> void:
 	if _board == null:
 		return
+	_cancel_mic()
 	_board_open = true
 	_board_snap = _feed_snap()
 	if _board_dot != null:

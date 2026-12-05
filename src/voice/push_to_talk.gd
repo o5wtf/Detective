@@ -64,7 +64,7 @@ func push_pcm(pcm: PackedByteArray, force_limit: bool = false) -> String:
 		if heard != "":
 			partial_changed.emit(heard)
 	if reached or clip.hold_ms() >= float(MicClip.MAX_MS):
-		hint_changed.emit("Запись длинная, отправляю её.")
+		hint_changed.emit(UiStrings.MIC_LONG)
 		return "limit"
 	return "hold"
 
@@ -132,7 +132,7 @@ func _finish_clip(force_send: bool) -> Dictionary:
 		_set_state(STATE_IDLE)
 		locked = false
 		var reason := str(decision.get("reason", ""))
-		hint_changed.emit("Тишина в записи." if reason == "quiet" else "Слишком коротко, не отправлено.")
+		hint_changed.emit(UiStrings.MIC_QUIET if reason == "quiet" else UiStrings.MIC_TAP)
 		return decision
 	var pcm: PackedByteArray = decision.get("pcm", PackedByteArray())
 	last_wav = VoiceAudio.wav_bytes(pcm, VoiceAudio.UPLOAD_RATE)

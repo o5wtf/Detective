@@ -109,8 +109,11 @@ const MIC_LISTEN := "слушаю"
 const MIC_RECOGNIZE := "распознаю"
 const MIC_ANSWER := "персонаж отвечает"
 const MIC_TAP := "Слишком коротко, не отправлено."
+const MIC_QUIET := "Тишина в записи."
 const MIC_LONG := "Запись длинная, отправляю её."
 const MIC_MISSED := "Не расслышал, повторите"
+const MIC_UNAVAILABLE := "Микрофон недоступен"
+const MIC_ANDROID := "Разрешите микрофон для игры в настройках Android"
 const MIC_RETRY := "Повторить распознавание"
 const MIC_DENIED := "Нет доступа к микрофону. Разрешите запись и нажмите снова."
 const MIC_NO_PERMISSION := "Нет разрешения на микрофон"
@@ -486,3 +489,10 @@ static func evidence_kind(type_name: String) -> String:
 			return "сцена"
 		_:
 			return type_name
+
+
+static func mic_line(words: String) -> String:
+	var clean := words.strip_edges()
+	if clean == "":
+		return "🎤 …"
+	return "🎤 %s" % clean

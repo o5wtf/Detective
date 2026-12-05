@@ -54,6 +54,7 @@ func _ready() -> void:
 	box.add_child(stream)
 	var store := SettingsStore.load_current()
 	box.add_child(_option("VoiceEnabledButton", UiStrings.VOICE_ENABLED, store.voice_enabled, _toggle_voice))
+	box.add_child(_option("MicEnabledButton", UiStrings.MIC_ENABLED, store.mic_enabled, _toggle_mic))
 	box.add_child(_option("FillersButton", GameLanguage.text("fillers_label"), store.fillers, _toggle_fillers))
 	box.add_child(_option("OnTapButton", UiStrings.VOICE_ON_TAP, store.on_tap, _toggle_on_tap))
 	box.add_child(_option("ForceQuotaButton", UiStrings.VOICE_FORCE, store.force_exhausted, _toggle_force))
@@ -225,6 +226,10 @@ func _option(node_name: String, text: String, pressed: bool, handler: Callable) 
 func _toggle_voice(on: bool) -> void:
 	SettingsStore.save_value("voice", "enabled", on)
 	Speaker.apply_settings()
+
+
+func _toggle_mic(on: bool) -> void:
+	SettingsStore.save_value("mic", "enabled", on)
 
 
 func _toggle_fillers(on: bool) -> void:
