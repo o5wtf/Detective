@@ -26,6 +26,8 @@ var last_wav: PackedByteArray = PackedByteArray()
 var pending_wav: PackedByteArray = PackedByteArray()
 var submit: Callable = Callable()
 var hint_source: Callable = Callable()
+## Правка имён по открытым данным дела. Пустая — текст уходит как распознан.
+var correct_names: Callable = Callable()
 var _holding: bool = false
 var _tailing: bool = false
 var _queued_tail: PackedByteArray = PackedByteArray()
@@ -138,7 +140,7 @@ func _finish_clip(force_send: bool) -> Dictionary:
 	last_wav = VoiceAudio.wav_bytes(pcm, VoiceAudio.UPLOAD_RATE)
 	_save_last(last_wav)
 	TurnTiming.mark("audio_ready")
-	if SettingsStore.wants_merged_stt():
+	if SettingsStore.wants_fast_voice():
 		pending_wav = last_wav
 		locked = true
 		_set_state(STATE_ANSWERING)
@@ -205,7 +207,7 @@ func _apply(result: Dictionary) -> void:
 		hint_changed.emit(message)
 		retry_visible.emit(true)
 		return
-	var text := str(result.get("text", "")).strip_edges()
+	var text := _polish(str(result.get("text", "")))
 	if _reject_transcript(text):
 		_finish_idle()
 		hint_changed.emit(GameLanguage.text("stt_repeat"))
@@ -231,9 +233,24 @@ func _reject_transcript(text: String) -> bool:
 	return SpeechJunk.reject_transcript(text, hint)
 
 
+func _polish(text: String) -> String:
+	var clean := text.strip_edges()
+	if not correct_names.is_valid():
+		return clean
+	return str(correct_names.call(clean)).strip_edges()
+
+
 func _apply_hint() -> void:
-	if stt != null and stt.has_method("set_hint") and hint_source.is_valid():
-		stt.set_hint(str(hint_source.call()))
+	var hint := ""
+	if hint_source.is_valid():
+		hint = str(hint_source.call())
+	GeminiStt.arm(stt, hint, _case_language())
+
+
+func _case_language() -> String:
+	if Game.case_data is Dictionary:
+		return str((Game.case_data as Dictionary).get("language", "ru"))
+	return "ru"
 
 
 func _backend_name() -> String:

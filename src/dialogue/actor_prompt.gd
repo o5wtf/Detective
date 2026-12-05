@@ -33,7 +33,7 @@ static func label_map(rules: RulesEngine, state: Dictionary, character_id: Strin
 	return (labels as Dictionary).duplicate() if labels is Dictionary else {}
 
 
-static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String, player_text: String, turn_lines: Array, extra_lines: Array = []) -> Dictionary:
+static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String, player_text: String, turn_lines: Array, extra_lines: Array = [], hearing_hint: String = "") -> Dictionary:
 	var character := _character(case_data, character_id)
 	var stable := _stable(case_data, rules, character)
 	var picture := _picture(rules, state, character_id)
@@ -45,6 +45,9 @@ static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, 
 	var remarks := _remarks_block(state, character_id)
 	if remarks != "":
 		blocks.append(remarks)
+	var hint := hearing_hint.strip_edges()
+	if hint != "":
+		blocks.append(hint)
 	blocks.append(_turn(case_data, rules, state, character, player_text, turn_lines, extra_lines))
 	return {
 		"stable": stable,

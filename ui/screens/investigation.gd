@@ -64,8 +64,11 @@ var _board_open := false
 var _board_snap: Dictionary = {}
 var _mic: Button
 var _mic_level: ProgressBar
+var _mic_state: Label
 var _mic_hint: Label
 var _talk: PushToTalk
+var _hands: HandsFreeListen
+var _stt: GeminiStt
 var _mic_input: MicInput
 var _access: MicAccess
 var _meter := LevelMeter.new()
@@ -402,6 +405,10 @@ func _build_chat() -> void:
 	_mic.button_down.connect(_on_mic_down)
 	_mic.button_up.connect(_on_mic_up)
 	input.add_child(_mic)
+	_mic_state = UiWidgets.label("", "MicState")
+	_mic_state.add_theme_color_override("font_color", NoirTheme.MUTED)
+	_mic_state.visible = false
+	input.add_child(_mic_state)
 	_mic_level = ProgressBar.new()
 	_mic_level.name = "MicLevel"
 	_mic_level.min_value = 0.0
@@ -413,13 +420,29 @@ func _build_chat() -> void:
 	_mic_level.custom_minimum_size = Vector2(72, 18)
 	_mic_level.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	input.add_child(_mic_level)
+	_stt = GeminiStt.new()
+	_stt.name = "GeminiStt"
+	add_child(_stt)
 	_talk = PushToTalk.new()
 	_talk.name = "PushToTalk"
+	_talk.stt = _stt
 	_talk.submit = _on_mic_submit
+	_talk.hint_source = _stt_hint
+	_talk.correct_names = _correct_names
 	_talk.hint_changed.connect(_show_mic_hint)
 	_talk.level_changed.connect(func(unit: float) -> void: _meter.push(unit))
 	_talk.state_changed.connect(func(_state: String) -> void: _paint_mic())
 	add_child(_talk)
+	_hands = HandsFreeListen.new()
+	_hands.name = "HandsFreeListen"
+	_hands.stt = _stt
+	_hands.submit = _on_mic_submit
+	_hands.hint_source = _stt_hint
+	_hands.correct_names = _correct_names
+	_hands.hint_changed.connect(_show_mic_hint)
+	_hands.level_changed.connect(func(unit: float) -> void: _meter.push(unit))
+	_hands.state_changed.connect(func(_state: String) -> void: _paint_mic())
+	add_child(_hands)
 	_mic_input = MicInput.new()
 	_mic_input.name = "MicCapture"
 	add_child(_mic_input)
@@ -1009,8 +1032,9 @@ func _retry_turn() -> void:
 	var stored: Variant = Game.pending.get("wav", PackedByteArray())
 	if stored is PackedByteArray:
 		wav = stored
+	var spoken := bool(Game.pending.get("spoken", false))
 	Game.pending = {}
-	if not Game.apply_turn(action, text, wav):
+	if not Game.apply_turn(action, text, wav, spoken):
 		_refresh(false)
 		return
 	var typing := bool(Game.pending.get("typing", false))
@@ -1079,6 +1103,8 @@ func _take_space(key: InputEventKey) -> bool:
 
 
 func _space_starts_mic() -> bool:
+	if _hands_free():
+		return false
 	if not _mic_allowed():
 		return false
 	if _field == null or _field.text.strip_edges() != "":
@@ -1120,11 +1146,29 @@ func _unwant_hold(from_space: bool) -> void:
 
 
 func _on_mic_down() -> void:
+	if _hands_free():
+		_on_hands_button()
+		return
 	_want_hold(false)
 
 
 func _on_mic_up() -> void:
+	if _hands_free():
+		return
 	_unwant_hold(false)
+
+
+func _on_hands_button() -> void:
+	if _hands == null or not _mic_allowed():
+		return
+	if _access != null and not _access.allowed():
+		var ok: bool = await _arm_mic()
+		if not ok:
+			return
+		_paint_mic()
+		return
+	_hands.toggle_pause()
+	_paint_mic()
 
 
 func _begin_mic() -> void:
@@ -1193,16 +1237,46 @@ func _cancel_mic() -> void:
 	_button_down = false
 	if _talk != null and (_talk._holding or _talk._tailing or _talk.state_name == PushToTalk.STATE_LISTENING):
 		_talk.cancel()
+	if _hands != null and _hands_free():
+		_hands.stop()
 	_paint_mic()
 
 
-func _on_mic_submit(_text: String) -> void:
-	if _talk == null:
+func _on_mic_submit(text: String) -> void:
+	var wav := _take_wav()
+	if wav.size() > 44:
+		Game.submit_voice(wav)
 		return
-	var wav := _talk.pending_wav
-	if wav.size() <= 44:
+	var said := text.strip_edges()
+	if said == "":
 		return
-	Game.submit_voice(wav)
+	Game.submit_spoken(said)
+
+
+func _take_wav() -> PackedByteArray:
+	if _talk != null and _talk.pending_wav.size() > 44:
+		return _talk.pending_wav
+	if _hands != null and _hands.pending_wav.size() > 44:
+		return _hands.pending_wav
+	return PackedByteArray()
+
+
+func _hands_free() -> bool:
+	return SettingsStore.load_current().mic_mode == "hands_free"
+
+
+func _stt_hint() -> String:
+	var state: Dictionary = Game.state if Game.state is Dictionary else {}
+	var who := Game.current_character_id()
+	var last := ""
+	var lines := ActorPrompt.own_lines(state, who, 1)
+	if not lines.is_empty():
+		last = str(lines[lines.size() - 1])
+	return SttHint.build(Game.case_data, state, who, last)
+
+
+func _correct_names(text: String) -> String:
+	return SttNameCorrect.correct_current(text)
 
 
 func _show_mic_hint(text: String) -> void:
@@ -1217,13 +1291,37 @@ func _pump_mic(delta: float) -> void:
 		_hint_left = maxf(_hint_left - delta, 0.0)
 		if _hint_left == 0.0 and _mic_hint != null:
 			_mic_hint.text = ""
-	if _talk == null or _mic_input == null:
+	var hands := _hands_free()
+	var live := is_visible_in_tree() and not _dialog_open() and not _board_open
+	var store := SettingsStore.load_current()
+	if _talk != null:
+		_talk.enabled = store.mic_enabled and not hands
+		_talk.screen_active = live and not hands
+		_talk.character_busy = Game.is_busy or Speaker.speaking
+	if _hands != null:
+		var was_on := _hands.enabled and _hands.screen_active
+		_hands.enabled = store.mic_enabled and hands
+		_hands.screen_active = live and hands
+		_hands.set_pause_ms(store.mic_pause_ms)
+		var playing := Speaker.speaking
+		_hands.set_echo(playing)
+		_hands.set_output_lock(hands and (Game.is_busy or playing))
+		if was_on and not (_hands.enabled and _hands.screen_active):
+			_hands.stop()
+	if _mic_input == null:
+		_paint_mic()
 		return
-	var allowed := _mic_allowed()
-	_talk.enabled = SettingsStore.load_current().mic_enabled
-	_talk.screen_active = is_visible_in_tree() and not _dialog_open() and not _board_open
-	_talk.character_busy = Game.is_busy
-	if not allowed and (_talk._holding or _talk._tailing):
+	if hands:
+		_pump_hands(delta)
+	else:
+		_pump_talk(delta)
+	_paint_mic()
+
+
+func _pump_talk(delta: float) -> void:
+	if _talk == null:
+		return
+	if not _mic_allowed() and (_talk._holding or _talk._tailing):
 		_cancel_mic()
 		return
 	var pcm := _mic_input.read_pcm()
@@ -1234,13 +1332,29 @@ func _pump_mic(delta: float) -> void:
 		_release_limited()
 	if _meter.advance(delta) and _mic_level != null and _mic_level.visible:
 		_mic_level.value = _meter.shown
-	_paint_mic()
+
+
+func _pump_hands(delta: float) -> void:
+	if _hands == null or not _hands.enabled:
+		return
+	var quiet := _hands.paused or _hands.echo or _hands.output_lock or _hands.locked
+	if _hands.screen_active and not quiet and _access != null and _access.allowed():
+		MicAccess.start_if_allowed(_access, _mic_input)
+	_hands.push_pcm(_mic_input.read_pcm())
+	if _meter.advance(delta) and _mic_level != null and _mic_level.visible:
+		_mic_level.value = _meter.shown
 
 
 func _paint_mic() -> void:
 	if _mic == null:
 		return
-	var hot := _talk != null and _talk.state_name == PushToTalk.STATE_LISTENING
+	var hands := _hands_free()
+	var listening := hands and _hands != null and _hands.enabled and not _hands.paused and not _hands.echo and not _hands.output_lock and not _hands.locked
+	var hot := listening or (not hands and _talk != null and _talk.state_name == PushToTalk.STATE_LISTENING)
+	if _mic_state != null:
+		_mic_state.visible = hands
+		_mic_state.text = _hands.label() if hands and _hands != null else ""
+	_mic.tooltip_text = UiStrings.MIC_HANDS_BUTTON if hands else UiStrings.MIC_PUSH
 	if _mic_level != null:
 		_mic_level.visible = hot
 	if hot:
@@ -1261,7 +1375,7 @@ func _paint_mic() -> void:
 		_mic.remove_theme_stylebox_override("normal")
 		if _mic_level != null:
 			_mic_level.value = 0.0
-	var holding := _talk != null and _talk._holding
+	var holding := not hands and _talk != null and _talk._holding
 	_mic.disabled = not _mic_allowed() and not holding
 
 

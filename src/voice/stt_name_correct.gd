@@ -42,15 +42,27 @@ static func correct(text: String, case_data, state) -> String:
 	return " ".join(out)
 
 
+static func correct_current(text: String) -> String:
+	var case_data = Game.case_data if Game.case_data is Dictionary else null
+	var state = Game.state if Game.state is Dictionary else {}
+	return correct(text, case_data, state)
+
+
 static func _entries(case_data, state) -> Array:
 	var seen := {}
 	var entries: Array = []
-	for agent in case_data.agents:
-		_add_phrase(entries, seen, agent.name)
-	if state != null:
-		for evidence in case_data.evidence:
-			if state.unlocked_evidence.has(evidence.id):
-				_add_phrase(entries, seen, evidence.title)
+	for person in SttHint.people(case_data):
+		_add_phrase(entries, seen, SttHint.item_text(person, "name"))
+	for evidence in SttHint.evidence_rows(case_data):
+		if SttHint.evidence_open(state, SttHint.item_text(evidence, "id")):
+			_add_phrase(entries, seen, SttHint.item_text(evidence, "title"))
+	# Имена из брифинга игрок уже видел: «Вэйл», а не только форма из названия улики.
+	for part in SttHint.field(case_data, "briefing").split(" ", false):
+		var core := str(_peel(str(part)).get("core", ""))
+		# Однобуквенные «В», «И» из брифинга — не имена: иначе «в» в расшифровке становится «В».
+		if core.length() < 3 or core.to_lower() == core:
+			continue
+		_add_word(entries, seen, core)
 	return entries
 
 

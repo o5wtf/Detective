@@ -127,6 +127,16 @@ static func wants_merged_stt() -> bool:
 	return load_current().mic_merged
 
 
+## Быстрый режим: запись сразу актёру. Иначе сначала отдельное распознавание.
+## Выключен в настройках или модель актёра не принимает звук (ARCHITECTURE §4.3).
+static func wants_fast_voice() -> bool:
+	return fast_voice_on(load_current().mic_merged, LLMConfig.load_settings().actor_model)
+
+
+static func fast_voice_on(merged: bool, actor_model: String) -> bool:
+	return merged and ModelCatalog.supports(actor_model, "audio_in")
+
+
 static func canonical_stt(_backend: String) -> String:
 	return "gemini"
 
