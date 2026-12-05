@@ -52,6 +52,13 @@ func _ready() -> void:
 	var stream := UiWidgets.button(UiStrings.stream_mode(SettingsStore.actor_streams()), "StreamModeButton")
 	stream.pressed.connect(_toggle_stream)
 	box.add_child(stream)
+	var store := SettingsStore.load_current()
+	box.add_child(_option("VoiceEnabledButton", UiStrings.VOICE_ENABLED, store.voice_enabled, _toggle_voice))
+	box.add_child(_option("FillersButton", GameLanguage.text("fillers_label"), store.fillers, _toggle_fillers))
+	box.add_child(_option("OnTapButton", UiStrings.VOICE_ON_TAP, store.on_tap, _toggle_on_tap))
+	box.add_child(_option("ForceQuotaButton", UiStrings.VOICE_FORCE, store.force_exhausted, _toggle_force))
+	var left := UiWidgets.label("", "VoiceLeftLabel")
+	box.add_child(left)
 	_requests = UiWidgets.label("", "RequestsLabel")
 	box.add_child(_requests)
 	_spend = UiWidgets.label("", "SpendLabel")
@@ -102,6 +109,7 @@ func _ready() -> void:
 	add_child(_confirm)
 	_confirm.decided.connect(_on_snapshot)
 	_refresh_spend()
+	_refresh_voice()
 
 
 func consume_back() -> bool:
@@ -203,6 +211,40 @@ func _check_broken() -> void:
 		for err in loaded.get("errors", []):
 			rows.append(err)
 	_issues.open(rows, UiStrings.BROKEN_SAMPLES)
+
+
+func _option(node_name: String, text: String, pressed: bool, handler: Callable) -> CheckButton:
+	var button := CheckButton.new()
+	button.name = node_name
+	button.text = text
+	button.button_pressed = pressed
+	button.toggled.connect(handler)
+	return button
+
+
+func _toggle_voice(on: bool) -> void:
+	SettingsStore.save_value("voice", "enabled", on)
+	Speaker.apply_settings()
+
+
+func _toggle_fillers(on: bool) -> void:
+	SettingsStore.save_value("voice", "fillers", on)
+	Speaker.apply_settings()
+
+
+func _toggle_on_tap(on: bool) -> void:
+	SettingsStore.save_value("voice", "on_tap", on)
+
+
+func _toggle_force(on: bool) -> void:
+	SettingsStore.save_value("voice", "force_exhausted", on)
+	_refresh_voice()
+
+
+func _refresh_voice() -> void:
+	var label := find_child("VoiceLeftLabel", true, false) as Label
+	if label != null:
+		label.text = UiStrings.voice_left(VoiceBudget.remaining())
 
 
 func _toggle_stream() -> void:

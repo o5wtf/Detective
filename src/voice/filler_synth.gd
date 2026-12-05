@@ -15,11 +15,17 @@ static func ensure(voice: String, text: String, busy: bool, fetch: Callable) -> 
 	var empty := PackedByteArray()
 	if busy or not fetch.is_valid():
 		return {"ok": false, "pcm": empty, "tried": tried, "model": ""}
-	var model := str(TtsQuota.choose(TtsQuota.now_unix()).get("model", ""))
+	var early := TtsCache.read(TtsCache.key_for("", voice, "", text))
+	if not early.is_empty():
+		return {"ok": true, "pcm": early, "tried": tried, "model": ""}
+	var lineup := VoiceBudget.plan()
+	if lineup.is_empty():
+		return {"ok": false, "pcm": empty, "tried": tried, "model": ""}
+	var model := str(lineup[0])
 	var hops := 0
-	while hops < 4 and model != "":
+	while hops < lineup.size() and model != "":
 		hops += 1
-		var key := TtsCache.key_for(model, voice, "", text)
+		var key := TtsCache.key_for("", voice, "", text)
 		var cached := TtsCache.read(key)
 		if not cached.is_empty():
 			return {"ok": true, "pcm": cached, "tried": tried, "model": model}
@@ -39,10 +45,12 @@ static func ensure(voice: String, text: String, busy: bool, fetch: Callable) -> 
 				if pcm.is_empty():
 					return {"ok": false, "pcm": empty, "tried": tried, "model": model}
 				TtsCache.write(key, pcm)
+				VoiceBudget.mark_success(model)
 				return {"ok": true, "pcm": pcm, "tried": tried, "model": model}
 			var err := str(result.get("error", ""))
 			if err == "quota_daily":
 				TtsQuota.mark_exhausted(model, TtsQuota.now_unix())
+				VoiceBudget.mark_exhausted(model)
 				daily = true
 				break
 			if err != "rate_limited" and err != "quota_minute":
@@ -58,7 +66,15 @@ static func ensure(voice: String, text: String, busy: bool, fetch: Callable) -> 
 			await (Engine.get_main_loop() as SceneTree).create_timer(pause).timeout
 		if not daily:
 			return {"ok": false, "pcm": empty, "tried": tried, "model": model}
-		var nxt := TtsQuota.next_open(model, TtsQuota.now_unix())
+		var nxt := ""
+		var seen := false
+		for item in lineup:
+			if not seen:
+				if item == model:
+					seen = true
+				continue
+			nxt = item
+			break
 		if nxt == "":
 			return {"ok": false, "pcm": empty, "tried": tried, "model": model}
 		model = nxt

@@ -30,6 +30,10 @@ var developer: bool = false
 var stt_backend: String = "gemini"
 var mic_merged: bool = true
 var fillers: bool = true
+## Реплики сами не звучат: только кнопка ▶. Приветствия и междометия тоже молчат.
+var on_tap: bool = false
+## Временный переключатель «Служебного»: не звонить в озвучку, будто дневные лимиты кончились.
+var force_exhausted: bool = false
 
 static var _cached: SettingsStore
 static var _cached_hash: String = ""
@@ -76,6 +80,10 @@ static func load_current() -> SettingsStore:
 	if loaded and file.has_section_key("voice", "fillers"):
 		var raw_fillers: Variant = file.get_value("voice", "fillers")
 		store.fillers = typeof(raw_fillers) != TYPE_BOOL or raw_fillers
+	if loaded and file.has_section_key("voice", "on_tap"):
+		store.on_tap = bool(file.get_value("voice", "on_tap"))
+	if loaded and file.has_section_key("voice", "force_exhausted"):
+		store.force_exhausted = bool(file.get_value("voice", "force_exhausted"))
 	_cached = store
 	_cached_hash = _file_hash()
 	_cached_env = env
@@ -100,6 +108,8 @@ func detached() -> SettingsStore:
 	copy.stt_backend = stt_backend
 	copy.mic_merged = mic_merged
 	copy.fillers = fillers
+	copy.on_tap = on_tap
+	copy.force_exhausted = force_exhausted
 	return copy
 
 

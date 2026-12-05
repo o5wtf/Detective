@@ -554,6 +554,7 @@ func _streams(client: LLMClient) -> bool:
 
 func _reveal(partial: Dictionary) -> void:
 	published = true
+	partial["strength"] = str(_pressure.get("strength", ""))
 	if on_reply.is_valid():
 		on_reply.call(partial)
 
@@ -673,6 +674,7 @@ func _ready(data: Dictionary, repeated: bool, tail_lost: bool = false) -> Dictio
 		"reply": str(data.get("reply", "")),
 		"remark": ReplyCheck.shown_remark(str(data.get("remark", ""))),
 		"emotion": str(data.get("emotion", "")),
+		"strength": str(_pressure.get("strength", "")),
 		"notice": "",
 		"retry": false,
 		"settings": false,

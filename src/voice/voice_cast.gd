@@ -47,12 +47,36 @@ const VOICES: Array[Dictionary] = [
 static func voice_for(agent) -> String:
 	if agent == null:
 		return FEMALE
+	if agent is Dictionary:
+		return voice_of(agent)
 	var named := str(agent.tts_voice).strip_edges()
 	if _name_ok(named):
 		return named
 	if str(agent.gender) == "male":
 		return MALE
 	return FEMALE
+
+
+static func voice_of(character: Dictionary) -> String:
+	var voice: Dictionary = character.get("voice", {}) if character.get("voice") is Dictionary else {}
+	var named := str(voice.get("tts_voice", "")).strip_edges()
+	if _name_ok(named):
+		return named
+	if str(character.get("gender", "")) == "male":
+		return MALE
+	return FEMALE
+
+
+static func manner_of(character: Dictionary) -> String:
+	var voice: Dictionary = character.get("voice", {}) if character.get("voice") is Dictionary else {}
+	return str(voice.get("voice_style", "")).strip_edges()
+
+
+static func greeting_style(character: Dictionary) -> String:
+	var temper: Dictionary = character.get("temperament", {}) if character.get("temperament") is Dictionary else {}
+	var step := str(temper.get("start", "relaxed"))
+	var tension := int(Tension.START.get(step, 10))
+	return SpeechStyle.compose(manner_of(character), str(character.get("starting_emotion", "neutral")), Tension.strength_of(tension))
 
 
 static func style_for(emotion: String) -> String:
