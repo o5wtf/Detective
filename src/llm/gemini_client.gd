@@ -58,6 +58,10 @@ func _ready() -> void:
 	_transport = http
 
 
+func busy() -> bool:
+	return _busy
+
+
 func generate(request: Dictionary) -> Dictionary:
 	while _busy:
 		await _released
@@ -221,7 +225,7 @@ func _thinking_for(model: String, request: Dictionary) -> String:
 
 
 func _minimal_role(role: String) -> bool:
-	return role == "dialogue" or role == "actor" or role == "judge" or role == "summary" or role == "fact_check" or role == "check"
+	return role == "dialogue" or role == "actor" or role == "judge" or role == "summary" or role == "check"
 
 
 func _downgrade_thinking(model: String, role: String, sent: String) -> String:

@@ -1,5 +1,5 @@
 extends TestCase
-## Шаг 6а: промпт, сессия на заглушке клиента, фильтр фактов, журнал. Без сети.
+## Шаг 6а: промпт, сессия на заглушке клиента, журнал. Без сети.
 
 const PATH := "res://cases/blue_siren.json"
 
@@ -45,7 +45,7 @@ func test_prompt_stable_prefix_and_no_hidden_truth() -> void:
 	opened["characters"] = characters
 	var third := ActorPrompt.build(case_data, rules, opened, "malone", "Что ты делал вечером?", [], [])
 	assert_eq(first.get("stable"), third.get("stable"))
-	var ids := _forbidden_ids(case_data)
+	var ids := _hidden_ids(case_data)
 	for character in case_data.get("characters", []):
 		if not (character is Dictionary):
 			continue
@@ -62,7 +62,7 @@ func test_prompt_stable_prefix_and_no_hidden_truth() -> void:
 				return
 
 
-func test_reply_checks_and_fact_words() -> void:
+func test_reply_checks() -> void:
 	assert_true(ReplyCheck.wrong_language("Hello there, how are you doing today?", "ru"))
 	assert_false(ReplyCheck.wrong_language("Ну чё, коп, я был в баре.", "ru"))
 	assert_true(ReplyCheck.service_marks("Это ТВОЯ ВЕРСИЯ, понял?"))
@@ -77,15 +77,6 @@ func test_reply_checks_and_fact_words() -> void:
 	assert_eq(ReplyCheck.without_service_labels("событие: дверь выбил плечом"), "дверь выбил плечом")
 	assert_eq(ReplyCheck.without_service_labels("Я где был в баре и наливал."), "Я где был в баре и наливал.")
 	assert_eq(ReplyCheck.without_service_labels("Не говори «без десяти»."), "Не говори «без десяти».")
-	var seen := "Ковальски Порт-Мерси Вивиан 21:00"
-	assert_eq(FactFilter.scan("Хозяин был жмот, а Ковальски это помнит.", "", seen).size(), 0)
-	assert_true(FactFilter.scan("Я видел Зорбана у причала.", "", seen).has("Зорбана"))
-	assert_true(FactFilter.scan("Я ушёл в 04:44 и всё.", "", seen).has("04:44"))
-	assert_eq(FactFilter.scan("Зорбан пришёл утром.", "", seen).size(), 0)
-	assert_eq(FactFilter.scan("Он пришёл в тридцать пять минут.", "", seen).size(), 0)
-	assert_eq(FactFilter.scan("Он пришёл в тринадцать.", "", seen).size(), 0)
-	assert_true(FactFilter.scan("Он ушёл в два часа ночи.", "", seen).has("в два"))
-	assert_true(FactFilter.scan("Это было в три часа.", "", seen).has("в три"))
 
 
 func test_failure_returns_the_line_and_blocked_has_no_retry() -> void:
@@ -150,7 +141,7 @@ func test_missing_key_offers_settings_and_sends_nothing() -> void:
 	_end()
 
 
-func test_session_retries_ceiling_and_fact_check() -> void:
+func test_session_retries_ceiling_and_repeats() -> void:
 	_begin()
 	var rules := RulesEngine.load_path(PATH)
 	var case_data := _case()
@@ -179,39 +170,22 @@ func test_session_retries_ceiling_and_fact_check() -> void:
 	assert_true(capped.get("ceiling"))
 	assert_eq(storm.calls.size(), TurnSession.CEILING)
 	storm.free()
-	var facts := MockLLMClient.new()
-	facts.enqueue(_reply("Я видел Зорбана у причала."))
-	facts.enqueue({"ok": true, "json": {"new_facts": ["Зорбан"]}, "raw_text": "", "error": ""})
-	facts.enqueue(_reply("Не помню точно, ничего такого."))
-	var memory_state := rules.fresh_state()
-	var people: Dictionary = memory_state.get("characters")
-	var card: Dictionary = people.get("malone")
-	var memory: Dictionary = card.get("memory")
-	memory["summary"] = "СЕКРЕТНАЯВЫЖИМКА"
-	card["memory"] = memory
-	people["malone"] = card
-	memory_state["characters"] = people
-	var checked := TurnSession.new()
-	checked.instant = true
-	var filtered: Dictionary = await checked.play(facts, rules, case_data, memory_state, "malone", {}, "Кого видел?", turn)
-	assert_true(filtered.get("ok"))
-	assert_eq(facts.calls.size(), 3)
-	assert_true(str(filtered.get("reply", "")).contains("Не помню"))
-	assert_true(filtered.get("fact_check"))
-	assert_eq(TurnLog.last_ready_line(), "реплика готова через 0,0 с (запросов: 3, проверка фактов)")
-	assert_false(str(facts.calls[1].get("user", "")).contains("СЕКРЕТНАЯВЫЖИМКА"))
-	assert_true(str(facts.calls[0].get("system", "")).contains("СЕКРЕТНАЯВЫЖИМКА"))
-	assert_true(str(facts.calls[2].get("system", "")).contains("Не называй"))
-	facts.free()
-	var known := MockLLMClient.new()
-	known.enqueue(_reply("Хозяин был жмот, а Ковальски это помнит."))
-	var plain := TurnSession.new()
-	plain.instant = true
-	var clean: Dictionary = await plain.play(known, rules, case_data, state, "malone", {}, "Расскажи про бокс", turn)
-	assert_true(clean.get("ok"))
-	assert_eq(known.calls.size(), 1)
-	assert_false(clean.get("fact_check"))
-	known.free()
+	var unknown := MockLLMClient.new()
+	unknown.enqueue(_reply("Я видел Зорбана у причала в 04:44."))
+	var single := TurnSession.new()
+	single.instant = true
+	var direct: Dictionary = await single.play(unknown, rules, case_data, state, "malone", {}, "Кого видел?", turn)
+	assert_true(direct.get("ok"))
+	assert_eq(unknown.calls.size(), 1)
+	assert_true(str(direct.get("reply", "")).contains("Зорбана"))
+	assert_eq(TurnLog.last_ready_line(), "реплика готова через 0,0 с")
+	var row := _last_log_row()
+	assert_false(row.has("invented"))
+	for key in row.keys():
+		assert_false(str(key).begins_with("fact"), str(key))
+	for key in direct.keys():
+		assert_false(str(key).begins_with("fact"), str(key))
+	unknown.free()
 	var echo := MockLLMClient.new()
 	var greeting := "Ну чё, коп. Я его и нашёл. Дверь вынес плечом — и вот."
 	rules.append_log(state, "malone", {"kind": "reply", "text": greeting})
@@ -253,20 +227,9 @@ func test_turn_log_has_no_key_and_no_text() -> void:
 		"role": "actor",
 		"error": "",
 		"requests": 3,
-		"fact_check": false,
 		"reply_ready_s": 11.9,
 	})
 	assert_eq(TurnLog.last_ready_line(), "реплика готова через 11,9 с (запросов: 3)")
-	TurnLog.write({
-		"t": 3,
-		"model": "gemini-3.5-flash-lite",
-		"role": "actor",
-		"error": "",
-		"requests": 3,
-		"fact_check": true,
-		"reply_ready_s": 11.9,
-	})
-	assert_eq(TurnLog.last_ready_line(), "реплика готова через 11,9 с (запросов: 3, проверка фактов)")
 	_end()
 
 
@@ -350,7 +313,7 @@ func _collect_strings(node: Variant, found: PackedStringArray) -> void:
 			_collect_strings(item, found)
 
 
-func _forbidden_ids(case_data: Dictionary) -> PackedStringArray:
+func _hidden_ids(case_data: Dictionary) -> PackedStringArray:
 	var ids := PackedStringArray()
 	for evidence in _array(case_data.get("evidence")):
 		if evidence is Dictionary:
@@ -577,6 +540,14 @@ func test_remarks_and_life_talk_stay_outside_the_stable_prefix() -> void:
 	assert_eq(ReplyCheck.shown_remark("медленно выпускает дым"), "медленно выпускает дым")
 	assert_true(ReplyCheck.remark_repeats("Трёт шрамы.", PackedStringArray(["трёт шрамы"])))
 	assert_false(ReplyCheck.remark_repeats("", PackedStringArray(["трёт шрамы"])))
+
+
+func _last_log_row() -> Dictionary:
+	var lines := FileAccess.get_file_as_string(TurnLog.path).split("\n", false)
+	if lines.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(str(lines[lines.size() - 1]))
+	return parsed if parsed is Dictionary else {}
 
 
 func _reply(text: String) -> Dictionary:
