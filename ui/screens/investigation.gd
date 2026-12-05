@@ -668,7 +668,7 @@ func _refresh(pin: bool) -> void:
 func _fill_timing() -> void:
 	if _timing == null:
 		return
-	var line := Game.last_turn_line()
+	var line := Game.developer_timing_line()
 	_timing.text = line
 	_timing.visible = line != "" and SettingsStore.load_current().developer
 

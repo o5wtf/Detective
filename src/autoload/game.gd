@@ -265,6 +265,10 @@ func last_turn_line() -> String:
 	return TurnLog.last_ready_line()
 
 
+func developer_timing_line() -> String:
+	return TurnLog.developer_line()
+
+
 func tension_line() -> String:
 	if not _playing or _rules == null:
 		return ""

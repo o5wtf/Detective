@@ -218,6 +218,15 @@ const TAIL_LOST := "Часть ответа не дошла — спросите
 const SERVICE := "Служебное"
 const COPY_REPORT := "Скопировать отчёт"
 const REPORT_COPIED := "Отчёт скопирован"
+const MEASURE_TITLE := "Сводка замеров"
+const COPY_SUMMARY := "Скопировать сводку"
+const COPY_JOURNAL := "Скопировать журнал"
+const SUMMARY_COPIED := "Сводка скопирована"
+const JOURNAL_COPIED := "Журнал скопирован"
+const SERIES_START := "Начать серию замеров"
+const SERIES_STOP := "Закончить серию замеров"
+const SERIES_VPN := "VPN включён"
+const SERIES_NONE := "Серия не идёт"
 const REQUESTS_TODAY := "Запросов сегодня: %d"
 const SPEND_TODAY := "Расходы сегодня: %s"
 const SPEND_FOLD := "Сжатие: %d, %s"
@@ -307,6 +316,14 @@ static func stream_mode(streaming: bool) -> String:
 	if streaming:
 		return "Поток / целиком: сейчас поток"
 	return "Поток / целиком: сейчас целиком"
+
+
+static func series_pause(ms: int) -> String:
+	return "Пауза %d мс" % ms
+
+
+static func series_running(label: String) -> String:
+	return "Серия: %s" % label
 
 
 static func mic_mode_label(mode: String) -> String:
