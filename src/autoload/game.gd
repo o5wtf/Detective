@@ -483,6 +483,8 @@ func apply_turn(action: Dictionary, player_text: String = "") -> bool:
 	var token := _turn_token
 	_session = TurnSession.new()
 	is_busy = true
+	if FillerBank.allowed() and DisplayServer.get_name() != "headless":
+		Speaker.arm_filler(current_character_id())
 	pending = {
 		"player": trimmed,
 		"typing": true,
@@ -946,8 +948,12 @@ func _write_turn(draft: Dictionary, id: String, trimmed: String, turn: Dictionar
 	var reply := str(result.get("reply", "")).strip_edges()
 	var remark := ReplyCheck.shown_remark(str(result.get("remark", "")))
 	if reply != "":
-		_rules.append_log(draft, id, {"kind": "reply", "text": reply, "remark": remark})
+		var style := _line_style(id, str(result.get("emotion", "")), str(result.get("strength", "")))
+		var vid := "line:%s:%d" % [id, Time.get_ticks_usec()]
+		_rules.append_log(draft, id, {"kind": "reply", "text": reply, "remark": remark, "speech": style, "vid": vid})
 		TurnSession.remember(draft, id, "character", reply)
+		Speaker.stop_filler()
+		_offer_voice(id, reply, style, vid, false, draft)
 	var step := str(result.get("prompt_step", ""))
 	if step == "" and _session != null:
 		step = _session.prompt_step
@@ -1199,8 +1205,12 @@ func _greeted(character_id: String) -> bool:
 func _greet(character_id: String) -> void:
 	var text := _field(character_id, "greeting").strip_edges()
 	if text != "":
-		_rules.append_log(_party, character_id, {"kind": "reply", "text": text, "remark": ""})
+		var body := _character_dict(character_id)
+		var style := VoiceCast.greeting_style(body)
+		var vid := "greet:%s:%s" % [case_id, character_id]
+		_rules.append_log(_party, character_id, {"kind": "reply", "text": text, "remark": "", "speech": style, "vid": vid})
 		TurnSession.remember(_party, character_id, "character", text)
+		_offer_voice(character_id, text, style, vid, true, _party)
 	var characters: Dictionary = _party.get("characters", {})
 	if not characters.has(character_id):
 		return
@@ -1214,6 +1224,70 @@ func _emotion_of(character_id: String) -> String:
 	var characters: Dictionary = _party.get("characters", {}) if _party.get("characters") is Dictionary else {}
 	var card: Dictionary = characters.get(character_id, {}) if characters.get(character_id) is Dictionary else {}
 	return str(card.get("emotion", ""))
+
+
+func note_voice_limit(character_id: String, host: Variant = null) -> void:
+	if not _playing or _rules == null or character_id.strip_edges() == "":
+		return
+	var target: Dictionary = _party
+	var inline := false
+	if host is Dictionary:
+		target = host
+		inline = true
+	if not _append_voice_limit(character_id, target):
+		return
+	if inline:
+		return
+	state = _party
+	save_now()
+	turn_settled.emit()
+
+
+func _append_voice_limit(character_id: String, target: Dictionary) -> bool:
+	var day := PacificTime.local_day(VoiceBudget.now())
+	var file := ConfigFile.new()
+	var marked := ""
+	if file.load(SettingsStore.PATH) == OK:
+		marked = str(file.get_value("voice", "limit_note_day", ""))
+	if marked == day:
+		return false
+	SettingsStore.save_value("voice", "limit_note_day", day)
+	_rules.append_log(target, character_id, {"kind": "voice_limit", "text": UiStrings.VOICE_LIMIT})
+	return true
+
+
+func _offer_voice(character_id: String, text: String, style: String, line_id: String, pin: bool, host: Variant = null) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var store := SettingsStore.load_current()
+	if not store.voice_enabled or store.on_tap:
+		return
+	var voice := VoiceCast.voice_of(_character_dict(character_id))
+	var spoken := SpeechText.clean(text)
+	if spoken == "":
+		return
+	if pin:
+		TtsCache.pin(TtsCache.key_for("", voice, style, spoken))
+	if Speaker.has_cache(text, voice, style):
+		Speaker.speak_line(line_id, text, voice, style)
+		return
+	if VoiceBudget.blocked():
+		note_voice_limit(character_id, host if host is Dictionary else _party)
+		return
+	Speaker.speak_line(line_id, text, voice, style)
+
+
+func _line_style(character_id: String, emotion: String, strength: String) -> String:
+	return SpeechStyle.compose(VoiceCast.manner_of(_character_dict(character_id)), emotion, strength)
+
+
+func _character_dict(character_id: String) -> Dictionary:
+	if not (case_data is Dictionary):
+		return {}
+	for raw in (case_data as Dictionary).get("characters", []):
+		if raw is Dictionary and str((raw as Dictionary).get("id", "")) == character_id:
+			return raw
+	return {}
 
 
 func _field(character_id: String, key: String) -> String:

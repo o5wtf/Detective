@@ -33,6 +33,20 @@ static func standard_lines() -> PackedStringArray:
 
 
 static func lines_for(agent) -> PackedStringArray:
+	if agent is Dictionary:
+		var voice: Dictionary = (agent as Dictionary).get("voice", {}) if (agent as Dictionary).get("voice") is Dictionary else {}
+		var listed: Array = voice.get("filler_lines", []) if voice.get("filler_lines") is Array else []
+		var from_case := PackedStringArray()
+		for line in listed:
+			var text := str(line).strip_edges()
+			if text == "":
+				continue
+			from_case.append(text)
+			if from_case.size() == 3:
+				break
+		if not from_case.is_empty():
+			return from_case
+		return standard_lines()
 	var custom := PackedStringArray()
 	if agent != null:
 		for line in agent.filler_lines:
@@ -81,7 +95,7 @@ static func builtin_path(voice: String, text: String) -> String:
 
 static func allowed() -> bool:
 	var store := SettingsStore.load_current()
-	return store.voice_enabled and store.fillers
+	return store.voice_enabled and store.fillers and not store.on_tap
 
 
 static func controls_enabled() -> bool:

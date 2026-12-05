@@ -1,6 +1,6 @@
 class_name TtsCache
 extends RefCounted
-## Готовый PCM на устройстве. Ключ — хеш модели, голоса, тона и текста.
+## Готовый PCM на устройстве. Ключ — хеш голоса, стиля и текста, без модели.
 ## Ключ API и сам текст в каталог не пишутся.
 
 
@@ -9,14 +9,48 @@ const MAX_BYTES_DEFAULT := 50 * 1024 * 1024
 static var root_path: String = "user://tts-cache"
 static var max_bytes: int = MAX_BYTES_DEFAULT
 static var _use_counter: int = 0
+## Ключи приветствий и междометий текущего дела. Вытеснение их не трогает.
+static var _pins: Dictionary = {}
 
 
-static func key_for(model: String, voice: String, tone: String, text: String) -> String:
+## Модель в ключ не входит: одна и та же реплика находится после смены модели.
+static func key_for(_model: String, voice: String, tone: String, text: String) -> String:
 	var ctx := HashingContext.new()
 	ctx.start(HashingContext.HASH_SHA256)
-	var payload := "%s\n%s\n%s\n%s" % [model, voice, tone, text]
+	var payload := "%s\n%s\n%s" % [voice, tone, text]
 	ctx.update(payload.to_utf8_buffer())
 	return ctx.finish().hex_encode()
+
+
+static func set_pins(keys: PackedStringArray) -> void:
+	_pins.clear()
+	for key in keys:
+		if _safe_key(key):
+			_pins[key] = true
+	var index := _index()
+	if index.has_section("keep"):
+		index.erase_section("keep")
+	for key in _pins.keys():
+		index.set_value("keep", str(key), true)
+	_ensure_dir()
+	index.save(_index_path())
+
+
+static func pin(key: String) -> void:
+	if not _safe_key(key):
+		return
+	_pins[key] = true
+	var index := _index()
+	index.set_value("keep", key, true)
+	_ensure_dir()
+	index.save(_index_path())
+
+
+static func pinned(key: String) -> bool:
+	if _pins.has(key):
+		return true
+	var index := _index()
+	return index.has_section_key("keep", key)
 
 
 static func read(key: String) -> PackedByteArray:
@@ -49,6 +83,7 @@ static func write(key: String, bytes: PackedByteArray) -> void:
 
 
 static func erase_all() -> void:
+	_pins.clear()
 	var absolute := ProjectSettings.globalize_path(root_path)
 	var dir := DirAccess.open(absolute)
 	if dir == null:
@@ -83,14 +118,20 @@ static func _evict_for(incoming: int, key: String) -> void:
 	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["used"]) < int(b["used"]))
 	var keep: Array = []
 	for row in rows:
-		if total + incoming > max_bytes:
+		var stuck := pinned(str(row["key"]))
+		if not stuck and total + incoming > max_bytes:
 			total -= int(row["size"])
 			_remove_file(str(row["key"]))
+			if index.has_section_key("keep", str(row["key"])):
+				index.erase_section_key("keep", str(row["key"]))
 			continue
 		keep.append(row)
 	var fresh := ConfigFile.new()
 	for row in keep:
 		fresh.set_value("items", str(row["key"]), "%d|%d" % [int(row["size"]), int(row["used"])])
+	if index.has_section("keep"):
+		for item in index.get_section_keys("keep"):
+			fresh.set_value("keep", str(item), true)
 	fresh.save(_index_path())
 
 

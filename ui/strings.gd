@@ -124,6 +124,12 @@ const SPEND_STT := "Распознавание"
 const VOICE_RETRY := "Повторить озвучку"
 const VOICE_SKIP := "Пропустить"
 const STOP_SPEECH := "Стоп"
+const VOICE_LIMIT := "Озвучка на сегодня закончилась: новые реплики — без звука"
+const VOICE_ON_TAP := "Озвучка только по ▶"
+const VOICE_FORCE := "Считать лимиты исчерпанными"
+const VOICE_PLAY := "▶"
+const VOICE_STOP_MARK := "🔊"
+const VOICE_MUTE := "🔇"
 const SPEND_LABEL := "Расход"
 const SCALE_LABEL := "Масштаб текста"
 const MOCK_LABEL := "Офлайн-отладка (без модели)"
@@ -276,6 +282,10 @@ static func stream_mode(streaming: bool) -> String:
 	if streaming:
 		return "Поток / целиком: сейчас поток"
 	return "Поток / целиком: сейчас целиком"
+
+
+static func voice_left(count: int) -> String:
+	return "Озвучек осталось примерно: %d" % count
 
 
 static func snapshot_save(slot: int) -> String:

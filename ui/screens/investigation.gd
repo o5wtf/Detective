@@ -23,6 +23,7 @@ var _field: ChatInput
 var _send: Button
 var _news: Button
 var _header: Label
+var _mute: Label
 var _drawer: Control
 var _drawer_bar: HBoxContainer
 var _drawer_host: Control
@@ -108,6 +109,8 @@ func _ready() -> void:
 	_body.add_child(_board)
 	if not Game.turn_settled.is_connected(_on_turn):
 		Game.turn_settled.connect(_on_turn)
+	if not Speaker.voice_line_changed.is_connected(_on_voice):
+		Speaker.voice_line_changed.connect(_on_voice)
 	if Game.case_id != "":
 		Game.ensure_greeting()
 		_restore_field()
@@ -315,6 +318,13 @@ func _build_chat() -> void:
 	_header.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_header.gui_input.connect(_on_header_click)
 	head.add_child(_header)
+	_mute = Label.new()
+	_mute.name = "VoiceMute"
+	_mute.text = UiStrings.VOICE_MUTE
+	_mute.tooltip_text = UiStrings.VOICE_LIMIT
+	_mute.visible = false
+	_mute.mouse_filter = Control.MOUSE_FILTER_STOP
+	head.add_child(_mute)
 	var info := UiWidgets.button("ⓘ", "InfoButton")
 	info.tooltip_text = "Карточка"
 	info.pressed.connect(func() -> void: _open_card(Game.current_character_id()))
@@ -640,6 +650,8 @@ func _fill_header() -> void:
 		return
 	var emotion := UiStrings.emotion_word(str(current.get("emotion", "")), str(current.get("gender", "male")))
 	_header.text = "%s · %s · %s" % [str(current.get("name", "")), str(current.get("role", "")), emotion]
+	if _mute != null:
+		_mute.visible = SettingsStore.load_current().voice_enabled and VoiceBudget.blocked()
 
 
 func _current_person() -> Dictionary:
@@ -715,7 +727,7 @@ func _add_entry(entry: Dictionary) -> void:
 	if kind == "player":
 		_bubble(text, true, "")
 	elif kind == "reply":
-		_bubble(text, false, ReplyCheck.shown_remark(str(entry.get("remark", ""))))
+		_bubble(text, false, ReplyCheck.shown_remark(str(entry.get("remark", ""))), entry)
 	else:
 		var note := _wrap(text)
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -727,7 +739,7 @@ func _add_entry(entry: Dictionary) -> void:
 		_feed.add_child(note)
 
 
-func _bubble(text: String, player: bool, remark: String) -> void:
+func _bubble(text: String, player: bool, remark: String, entry: Dictionary = {}) -> void:
 	var row := HBoxContainer.new()
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -758,6 +770,8 @@ func _bubble(text: String, player: bool, remark: String) -> void:
 		var note := UiWidgets.button(UiStrings.RECORD_NOTE, "RecordNoteButton")
 		note.pressed.connect(_ask_note.bind(text))
 		box.add_child(note)
+	if not player and SettingsStore.load_current().voice_enabled:
+		box.add_child(_voice_button(text, entry))
 	bubble.add_child(box)
 	if player:
 		row.add_child(gap)
@@ -789,10 +803,38 @@ func _bubble_style(player: bool) -> StyleBoxFlat:
 	return box
 
 
+func _on_voice() -> void:
+	_fill_header()
+	if is_inside_tree():
+		_refresh(false)
+
+
+func _voice_button(text: String, entry: Dictionary) -> Button:
+	var style := str(entry.get("speech", ""))
+	var voice := VoiceCast.voice_of(Game._character_dict(Game.current_character_id()))
+	var line_id := str(entry.get("vid", ""))
+	if line_id == "":
+		line_id = "replay:%d" % text.hash()
+	var playing := line_id != "" and Speaker.playing_id() == line_id
+	var button := UiWidgets.button(UiStrings.VOICE_STOP_MARK if playing else UiStrings.VOICE_PLAY, "VoiceButton")
+	button.tooltip_text = UiStrings.VOICE_RETRY
+	if playing:
+		button.pressed.connect(func() -> void: Speaker.stop_and_clear(false))
+	else:
+		button.disabled = not Speaker.can_play(text, voice, style)
+		button.pressed.connect(func() -> void:
+			Speaker.stop_and_clear(false)
+			Speaker.speak_line(line_id if line_id != "" else "replay", text, voice, style)
+		)
+	return button
+
+
 func _on_person(character_id: String) -> void:
 	if Game.is_busy:
 		return
 	var changed := character_id != Game.current_character_id()
+	if changed:
+		Speaker.stop_and_clear(false)
 	if not Game.select_character(character_id):
 		return
 	if changed and _board_open:

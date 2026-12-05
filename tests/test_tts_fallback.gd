@@ -181,7 +181,7 @@ func test_cache_hit_does_not_clear_exhaustion_or_spend_the_probe() -> void:
 	var lite := TtsQuota.chain()[0]
 	var flash := TtsQuota.chain()[1]
 	var same := "Привет."
-	assert_false(TtsCache.key_for(lite, "Kore", "", same) == TtsCache.key_for(flash, "Kore", "", same))
+	assert_eq(TtsCache.key_for(lite, "Kore", "", same), TtsCache.key_for(flash, "Kore", "", same))
 	TtsQuota.mark_exhausted(lite, TtsQuota.now_unix())
 	TtsCache.write(TtsCache.key_for(lite, "Kore", "", same), PackedByteArray([0, 64, 0, 64]))
 	var pair := _backend([])

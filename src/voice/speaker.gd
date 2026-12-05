@@ -37,7 +37,7 @@ func _ready() -> void:
 	var store := SettingsStore.load_current()
 	enabled = store.voice_enabled
 	if backend == null:
-		backend = GeminiTtsBackend.new()
+		backend = VoiceOut.new()
 	if backend.get_parent() == null:
 		add_child(backend)
 	_bind_backend()
@@ -51,7 +51,7 @@ func apply_settings() -> void:
 	var store := SettingsStore.load_current()
 	enabled = store.voice_enabled
 	if backend == null:
-		use_backend(GeminiTtsBackend.new())
+		use_backend(VoiceOut.new())
 	if not enabled:
 		stop_and_clear()
 
@@ -99,6 +99,37 @@ func voice_status_line() -> String:
 		voice,
 		err,
 	]
+
+
+func speak_line(line_id: String, text: String, voice: String, style: String) -> void:
+	if not enabled:
+		return
+	var spoken := SpeechText.clean(text)
+	if spoken == "" or line_id.strip_edges() == "":
+		return
+	queue.allow_again(line_id)
+	if not queue.enqueue(line_id, spoken, voice, style):
+		_note("skipped id=%s reason=duplicate" % line_id)
+		return
+	_lengths[line_id] = spoken.length()
+	_pump()
+
+
+func playing_id() -> String:
+	return queue.current_id
+
+
+func has_cache(text: String, voice: String, style: String) -> bool:
+	var spoken := SpeechText.clean(text)
+	if spoken == "":
+		return false
+	return not TtsCache.read(TtsCache.key_for("", voice, style, spoken)).is_empty()
+
+
+func can_play(text: String, voice: String, style: String) -> bool:
+	if has_cache(text, voice, style):
+		return true
+	return enabled and not VoiceBudget.blocked()
 
 
 func speak_greeting(agent_id: String, text: String) -> void:
@@ -213,11 +244,8 @@ func _wait_frame() -> void:
 func _play_filler(agent_id: String, token: int) -> void:
 	if token != _filler_token:
 		return
-	var person = null
-	var lines := FillerBank.standard_lines()
-	if Game.case_data != null:
-		person = Game.case_data.agent_by_id.get(agent_id)
-		lines = FillerBank.lines_for(person)
+	var person = _person(agent_id)
+	var lines := FillerBank.lines_for(person) if person != null else FillerBank.standard_lines()
 	var text := FillerBank.pick(lines)
 	if text == "":
 		return
@@ -230,7 +258,7 @@ func _play_filler(agent_id: String, token: int) -> void:
 		return
 	if speaking or filler_playing:
 		return
-	if not backend is GeminiTtsBackend:
+	if _tts() == null:
 		return
 	var synth: Dictionary = await FillerSynth.ensure(voice, text, false, Callable(self, "_fetch_filler"))
 	if token != _filler_token or queue.current_id != "":
@@ -245,9 +273,37 @@ func _play_filler(agent_id: String, token: int) -> void:
 
 
 func _fetch_filler(model: String, voice: String, text: String) -> Dictionary:
-	if not backend is GeminiTtsBackend:
+	var synth := _tts()
+	if synth == null:
 		return {"ok": false, "error": "system", "pcm": PackedByteArray()}
-	return await (backend as GeminiTtsBackend).capture_filler(text, voice, model)
+	return await synth.capture_filler(text, voice, model)
+
+
+func _tts() -> GeminiTtsBackend:
+	if backend is GeminiTtsBackend:
+		return backend
+	if backend is VoiceOut:
+		return (backend as VoiceOut).gemini
+	return null
+
+
+func _person(agent_id: String):
+	if Game.case_data is Dictionary:
+		var rows: Array = (Game.case_data as Dictionary).get("characters", []) if (Game.case_data as Dictionary).get("characters") is Array else []
+		for raw in rows:
+			if raw is Dictionary and str((raw as Dictionary).get("id", "")) == agent_id:
+				return raw
+		return null
+	if Game.case_data != null:
+		return Game.case_data.agent_by_id.get(agent_id)
+	return null
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		suspend_playback()
+	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		resume_playback()
 
 
 func _start_filler_stream(stream: AudioStream, text: String) -> void:
@@ -432,6 +488,8 @@ func _on_error(line_id: String, kind: String) -> void:
 		return
 	last_error = kind
 	voice_error.emit(kind)
+	if (kind == "quota_daily" or kind.begins_with("Озвучка на сегодня")) and DisplayServer.get_name() != "headless":
+		Game.note_voice_limit(_agent_from_line(line_id))
 	if current == line_id:
 		_remember_retry(line_id, str(_inflight.get("text", "")), str(_inflight.get("voice_hint", "")), str(_inflight.get("style", "")))
 		queue.finish(line_id)
@@ -446,7 +504,7 @@ func _on_error(line_id: String, kind: String) -> void:
 func _voice_for(agent_id: String) -> String:
 	if Game.case_data == null:
 		return ""
-	return VoiceCast.voice_for(Game.case_data.agent_by_id.get(agent_id))
+	return VoiceCast.voice_for(_person(agent_id))
 
 
 func _style_for(_agent_id: String) -> String:
@@ -528,8 +586,10 @@ func _preview(text: String) -> String:
 func _on_case_opened() -> void:
 	_prefetch_token += 1
 	_prefetch_jobs.clear()
+	if Game.case_data != null:
+		TtsCache.set_pins(GreetingPlan.pin_keys(Game.case_data))
 	var store := SettingsStore.load_current()
-	if not enabled or store.voice_engine != "gemini":
+	if not enabled or store.on_tap or store.voice_engine != "gemini":
 		return
 	var token := _prefetch_token
 	for job in GreetingPlan.jobs(Game.case_data, true, true):
