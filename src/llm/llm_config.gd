@@ -1,11 +1,15 @@
 class_name LLMConfig
 extends RefCounted
-## Ключ и модели. Ключ не пишется в логи.
-## Порядок ключа: user://config.cfg, затем GEMINI_API_KEY, затем res://config/dev.cfg только в отладочной сборке.
+## Ключи и модели. Ключи не пишутся в логи.
+## Порядок каждого ключа: user://config.cfg, затем переменная окружения, затем res://config/dev.cfg только в отладочной сборке.
 
-const SETTINGS_VERSION := 14
-const DEFAULT_DIALOGUE_MODEL := "gemini-3.5-flash-lite"
+const SETTINGS_VERSION := 15
+const DEFAULT_DIALOGUE_MODEL := "deepseek-flash"
 const DIALOGUE_MODELS: PackedStringArray = [
+	"deepseek-flash",
+]
+const DEFAULT_STT_MODEL := "gemini-3.5-flash-lite"
+const STT_MODELS: PackedStringArray = [
 	"gemini-3.5-flash-lite",
 ]
 const DEFAULT_EDITOR_MODEL := "gemini-4-hydrogen"
@@ -17,14 +21,20 @@ const DEFAULT_THINKING := "MINIMAL"
 ## Выход с запасом: при 800 токенах ответ обрывался, когда рассуждения занимали 639.
 const REPLY_MAX_OUTPUT_TOKENS := 16384
 
-var provider: String = "gemini"
+var provider: String = "deepseek"
 var api_key: String = ""
 var key_source: String = "none"
+var deepseek_key: String = ""
+var deepseek_key_source: String = "none"
+var groq_key: String = ""
+var groq_key_source: String = "none"
+var inworld_key: String = ""
+var inworld_key_source: String = "none"
 var dialogue_model: String = DEFAULT_DIALOGUE_MODEL
 var actor_model: String = DEFAULT_DIALOGUE_MODEL
 var judge_model: String = DEFAULT_DIALOGUE_MODEL
 var summary_model: String = DEFAULT_DIALOGUE_MODEL
-var stt_model: String = DEFAULT_DIALOGUE_MODEL
+var stt_model: String = DEFAULT_STT_MODEL
 var editor_model: String = DEFAULT_EDITOR_MODEL
 var thinking_level: String = DEFAULT_THINKING
 var timeout_s: float = 45.0
@@ -44,9 +54,16 @@ static func is_dialogue_model(model: String) -> bool:
 
 static func canonical_model(model: String) -> String:
 	var name := model.strip_edges()
-	if is_dialogue_model(name):
+	if is_dialogue_model(name) or ModelCatalog.roles_of(name).has("actor"):
 		return name
 	return DEFAULT_DIALOGUE_MODEL
+
+
+static func canonical_stt(model: String) -> String:
+	var name := model.strip_edges()
+	if STT_MODELS.has(name):
+		return name
+	return DEFAULT_STT_MODEL
 
 
 static var _cached: LLMConfig
@@ -61,7 +78,7 @@ static func invalidate_cache() -> void:
 
 
 static func load_settings() -> LLMConfig:
-	var env := OS.get_environment("GEMINI_API_KEY")
+	var env := _env_signature()
 	var digest := _file_hash()
 	if _cached != null and digest == _cached_hash and env == _cached_env:
 		return _cached.detached()
@@ -69,12 +86,12 @@ static func load_settings() -> LLMConfig:
 	var user_text := _read_text("user://config.cfg")
 	var debug := OS.is_debug_build()
 	var dev_text := _read_text("res://config/dev.cfg") if debug else ""
-	var config := from_sources(user_text, env, dev_text, debug)
+	var config := from_sources(user_text, OS.get_environment("GEMINI_API_KEY"), dev_text, debug)
 	config.dialogue_model = canonical_model(config.actor_model if config.actor_model != "" else config.dialogue_model)
 	config.actor_model = config.dialogue_model
 	config.judge_model = canonical_model(config.judge_model)
 	config.summary_model = canonical_model(config.summary_model)
-	config.stt_model = canonical_model(config.stt_model)
+	config.stt_model = canonical_stt(config.stt_model)
 	if not EDITOR_MODELS.has(config.editor_model.strip_edges()):
 		config.editor_model = DEFAULT_EDITOR_MODEL
 	_cached = config
@@ -88,6 +105,12 @@ func detached() -> LLMConfig:
 	copy.provider = provider
 	copy.api_key = api_key
 	copy.key_source = key_source
+	copy.deepseek_key = deepseek_key
+	copy.deepseek_key_source = deepseek_key_source
+	copy.groq_key = groq_key
+	copy.groq_key_source = groq_key_source
+	copy.inworld_key = inworld_key
+	copy.inworld_key_source = inworld_key_source
 	copy.dialogue_model = dialogue_model
 	copy.actor_model = actor_model
 	copy.judge_model = judge_model
@@ -103,11 +126,14 @@ func detached() -> LLMConfig:
 	return copy
 
 
-static func from_sources(user_text: String, env_key: String, dev_text: String, debug: bool) -> LLMConfig:
+static func from_sources(user_text: String, env_key: String, dev_text: String, debug: bool, extra_env: Dictionary = {}) -> LLMConfig:
 	var config := LLMConfig.new()
 	var user := _section(user_text)
 	var dev := _section(dev_text) if debug else {}
-	config.provider = _first_string(user, dev, "provider", "gemini")
+	config.provider = _first_string(user, dev, "provider", "deepseek")
+	var env := _env_map(extra_env)
+	if not extra_env.has("GEMINI_API_KEY"):
+		env["GEMINI_API_KEY"] = env_key
 	var legacy_model := _first_string(user, dev, "dialogue_model", "")
 	var actor := _first_string(user, dev, "actor_model", "")
 	if actor == "":
@@ -116,7 +142,7 @@ static func from_sources(user_text: String, env_key: String, dev_text: String, d
 	config.actor_model = actor
 	config.judge_model = _first_string(user, dev, "judge_model", actor)
 	config.summary_model = _first_string(user, dev, "summary_model", actor)
-	config.stt_model = _first_string(user, dev, "stt_model", actor)
+	config.stt_model = _first_string(user, dev, "stt_model", DEFAULT_STT_MODEL)
 	config.editor_model = _first_string(user, dev, "editor_model", DEFAULT_EDITOR_MODEL)
 	config.thinking_level = _thinking_level(_first_string(user, dev, "thinking_level", DEFAULT_THINKING))
 	config.timeout_s = _first_number(user, dev, "timeout_s", 45.0)
@@ -124,25 +150,21 @@ static func from_sources(user_text: String, env_key: String, dev_text: String, d
 	config.min_interval_s = 0.0
 	config.summary_after_reply = _first_bool(user, dev, "summary_after_reply", true)
 	config.local_fixes = _first_bool(user, dev, "local_fixes", true)
-	var user_key := str(user.get("api_key", "")).strip_edges()
-	var env := env_key.strip_edges()
-	var dev_key := str(dev.get("api_key", "")).strip_edges()
-	if user_key != "":
-		config.api_key = user_key
-		config.key_source = "user"
-	elif env != "":
-		config.api_key = env
-		config.key_source = "env"
-	elif debug and dev_key != "":
-		config.api_key = dev_key
-		config.key_source = "dev"
+	_assign_key(config, "api_key", "key_source", user, dev, debug, str(env.get("GEMINI_API_KEY", "")), "api_key")
+	_assign_key(config, "deepseek_key", "deepseek_key_source", user, dev, debug, str(env.get("DEEPSEEK_API_KEY", "")), "deepseek_api_key")
+	_assign_key(config, "groq_key", "groq_key_source", user, dev, debug, str(env.get("GROQ_API_KEY", "")), "groq_api_key")
+	_assign_key(config, "inworld_key", "inworld_key_source", user, dev, debug, str(env.get("INWORLD_API_KEY", "")), "inworld_api_key")
 	return config
 
 
 static func create_client(config: LLMConfig) -> LLMClient:
 	if config.provider == "mock":
 		return MockLLMClient.new()
-	var client := GeminiClient.new()
+	if config.provider == "gemini":
+		var gemini := GeminiClient.new()
+		gemini.apply_config(config)
+		return gemini
+	var client := DeepSeekClient.new()
 	client.apply_config(config)
 	return client
 
@@ -156,11 +178,16 @@ static func _migrate_saved_settings() -> void:
 		return
 	var changed := false
 	var version := int(file.get_value("llm", "settings_version", 0))
-	if version < SETTINGS_VERSION:
+	if version < 14:
 		_transfer_from_v1(file)
+		changed = true
+	if version < SETTINGS_VERSION:
+		_migrate_v15(file)
 		file.set_value("llm", "settings_version", SETTINGS_VERSION)
 		changed = true
 	if _canon_role_models(file):
+		changed = true
+	if _canon_stt_model(file):
 		changed = true
 	if changed:
 		invalidate_cache()
@@ -211,11 +238,23 @@ static func _transfer_from_v1(file: ConfigFile) -> void:
 			file.erase_section_key(pair[0], pair[1])
 
 
+static func _migrate_v15(file: ConfigFile) -> void:
+	file.set_value("llm", "provider", "deepseek")
+	for key in ["actor_model", "judge_model", "summary_model"]:
+		file.set_value("llm", key, DEFAULT_DIALOGUE_MODEL)
+	if file.has_section_key("llm", "dialogue_model"):
+		file.erase_section_key("llm", "dialogue_model")
+	file.set_value("mic", "merged", false)
+	var stt := str(file.get_value("llm", "stt_model", "")).strip_edges()
+	if not STT_MODELS.has(stt):
+		file.set_value("llm", "stt_model", DEFAULT_STT_MODEL)
+
+
 static func _canon_role_models(file: ConfigFile) -> bool:
 	var changed := false
-	for key in ["actor_model", "judge_model", "summary_model", "stt_model"]:
+	for key in ["actor_model", "judge_model", "summary_model"]:
 		var name := str(file.get_value("llm", key, "")).strip_edges()
-		if is_dialogue_model(name):
+		if is_dialogue_model(name) or ModelCatalog.roles_of(name).has("actor"):
 			continue
 		var fallback := DEFAULT_DIALOGUE_MODEL
 		if key == "actor_model":
@@ -233,6 +272,48 @@ static func _canon_role_models(file: ConfigFile) -> bool:
 		file.erase_section_key("llm", "dialogue_model")
 		changed = true
 	return changed
+
+
+static func _canon_stt_model(file: ConfigFile) -> bool:
+	var name := str(file.get_value("llm", "stt_model", "")).strip_edges()
+	if name == "" or STT_MODELS.has(name):
+		return false
+	file.set_value("llm", "stt_model", DEFAULT_STT_MODEL)
+	return true
+
+
+static func _assign_key(config: LLMConfig, field: String, source_field: String, user: Dictionary, dev: Dictionary, debug: bool, env_value: String, cfg_name: String) -> void:
+	var user_key := str(user.get(cfg_name, "")).strip_edges()
+	var env := env_value.strip_edges()
+	var dev_key := str(dev.get(cfg_name, "")).strip_edges()
+	if user_key != "":
+		config.set(field, user_key)
+		config.set(source_field, "user")
+	elif env != "":
+		config.set(field, env)
+		config.set(source_field, "env")
+	elif debug and dev_key != "":
+		config.set(field, dev_key)
+		config.set(source_field, "dev")
+
+
+static func _env_map(extra: Dictionary) -> Dictionary:
+	var found := {}
+	for name in ["GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY", "INWORLD_API_KEY"]:
+		if extra.has(name):
+			found[name] = str(extra[name])
+		else:
+			found[name] = OS.get_environment(name)
+	return found
+
+
+static func _env_signature() -> String:
+	return "%s|%s|%s|%s" % [
+		OS.get_environment("GEMINI_API_KEY"),
+		OS.get_environment("DEEPSEEK_API_KEY"),
+		OS.get_environment("GROQ_API_KEY"),
+		OS.get_environment("INWORLD_API_KEY"),
+	]
 
 
 static func _file_hash() -> String:

@@ -36,23 +36,29 @@ static func label_map(rules: RulesEngine, state: Dictionary, character_id: Strin
 static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String, player_text: String, turn_lines: Array, extra_lines: Array = [], hearing_hint: String = "") -> Dictionary:
 	var character := _character(case_data, character_id)
 	var stable := _stable(case_data, rules, character)
+	var contract := PromptCopy.text("contract")
 	var picture := _picture(rules, state, character_id)
-	var blocks: PackedStringArray = [stable, picture["text"]]
-	blocks.append(_memory(case_data, rules, state, character_id))
-	var own := _own_block(state, character_id)
-	if own != "":
-		blocks.append(own)
-	var remarks := _remarks_block(state, character_id)
-	if remarks != "":
-		blocks.append(remarks)
+	var prefix_blocks: PackedStringArray = [stable, contract, picture["text"], _memory(case_data, rules, state, character_id, false)]
+	var prefix := "\n\n".join(prefix_blocks)
+	var blocks: PackedStringArray = [stable, contract, picture["text"], _memory(case_data, rules, state, character_id, true)]
 	var hint := hearing_hint.strip_edges()
+	# dormant: audio-in is off for DeepSeek. Подсказка слышимости остаётся для запасного Gemini.
 	if hint != "":
 		blocks.append(hint)
-	blocks.append(_turn(case_data, rules, state, character, player_text, turn_lines, extra_lines))
+	var turn := _turn(case_data, rules, state, character, player_text, turn_lines, extra_lines)
+	blocks.append(turn)
+	var history := _history(state, character_id)
+	var last := turn if hint == "" else "%s\n\n%s" % [hint, turn]
+	var messages: Array = [{"role": "system", "content": prefix}]
+	for row in history:
+		messages.append(row)
+	messages.append({"role": "user", "content": last})
 	return {
 		"stable": stable,
+		"prefix": prefix,
 		"system": "\n\n".join(blocks),
 		"user": PromptCopy.text("user"),
+		"messages": messages,
 		"labels": picture["labels"],
 		"judge_seen": _judge_seen(case_data, rules, character, picture["text"]),
 		"schema": _schema(character, state, picture["labels"], picture["unremovable"]),
@@ -257,7 +263,7 @@ static func _short_fact(rules: RulesEngine, item: Dictionary) -> String:
 	return "\n".join(lines)
 
 
-static func _memory(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String) -> String:
+static func _memory(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String, include_speech: bool = true) -> String:
 	var lines: PackedStringArray = [PromptCopy.text("memory_title")]
 	var card := _card_state(state, character_id)
 	var memory: Dictionary = card.get("memory", {}) if card.get("memory") is Dictionary else {}
@@ -278,7 +284,7 @@ static func _memory(case_data: Dictionary, rules: RulesEngine, state: Dictionary
 		lines.append(PromptCopy.format("shown", [str(info.get("title", "")), str(info.get("full_text", ""))]))
 	for statement_id in _as_array(memory.get("retold_statements")):
 		var owner := _statement_owner(case_data, str(statement_id))
-		lines.append(PromptCopy.format("retold", [str(_character(case_data, owner).get("name", owner)), rules.statement_quote(str(statement_id))]))
+		lines.append(PromptCopy.format("retold", [str(_character(case_data, owner).get("name", owner)), rules.statement_quote_timed(str(statement_id))]))
 	for conflict_id in _as_array(memory.get("presented_conflicts")):
 		var description := rules.conflict_text(str(conflict_id))
 		if description != "":
@@ -286,11 +292,43 @@ static func _memory(case_data: Dictionary, rules: RulesEngine, state: Dictionary
 	var summary := str(memory.get("summary", "")).strip_edges()
 	if summary != "":
 		lines.append(PromptCopy.format("summary", [summary]))
-	for row in _as_array(memory.get("unsummarized")):
-		lines.append(_speech(row))
-	for row in _as_array(memory.get("recent")):
-		lines.append(_speech(row))
+	if include_speech:
+		for row in _as_array(memory.get("unsummarized")):
+			lines.append(_speech(row))
+		for row in _as_array(memory.get("recent")):
+			lines.append(_speech(row))
 	return "\n".join(lines)
+
+
+static func _history(state: Dictionary, character_id: String) -> Array:
+	var card := _card_state(state, character_id)
+	var memory: Dictionary = card.get("memory", {}) if card.get("memory") is Dictionary else {}
+	var rows: Array = []
+	for key in ["unsummarized", "recent"]:
+		for row in _as_array(memory.get(key)):
+			if row is Dictionary:
+				rows.append(row)
+	var messages: Array = []
+	for row in rows:
+		var text := str((row as Dictionary).get("text", "")).strip_edges()
+		if text == "":
+			continue
+		if str((row as Dictionary).get("speaker", "")) == "character":
+			var raw := str((row as Dictionary).get("raw", "")).strip_edges()
+			if raw == "":
+				raw = JSON.stringify({
+					"tactic": "question",
+					"impact": 0,
+					"emotion": "neutral",
+					"nuance": "",
+					"sound": "",
+					"reply": text,
+					"remark": "",
+				})
+			messages.append({"role": "assistant", "content": raw})
+		else:
+			messages.append({"role": "user", "content": "Следователь: %s" % text})
+	return messages
 
 
 static func _speech(row: Variant) -> String:
@@ -405,11 +443,13 @@ static func _schema(character: Dictionary, _state: Dictionary, _labels: Dictiona
 			"tactic": {"type": "string", "enum": tactics},
 			"impact": {"type": "integer", "minimum": -3, "maximum": 5},
 			"emotion": {"type": "string", "enum": allowed_emotions(step_of(int(_card_state(_state, str(character.get("id", ""))).get("tension", 10))))},
+			"nuance": {"type": "string", "enum": ReplyCheck.NUANCES},
+			"sound": {"type": "string", "enum": ReplyCheck.SOUNDS},
 			"reply": {"type": "string"},
 			"remark": {"type": "string"},
 		},
-		"required": ["tactic", "impact", "emotion", "reply", "remark"],
-		"propertyOrdering": ["tactic", "impact", "emotion", "reply", "remark"],
+		"required": ["tactic", "impact", "emotion", "nuance", "sound", "reply", "remark"],
+		"propertyOrdering": ["tactic", "impact", "emotion", "nuance", "sound", "reply", "remark"],
 	}
 
 
@@ -429,7 +469,7 @@ static func _caught(rules: RulesEngine, keys: Array) -> String:
 			var info := rules.evidence_info(text.trim_prefix("evidence:"))
 			parts.append(str(info.get("title", "")))
 		elif text.begins_with("statement:"):
-			parts.append(rules.statement_quote(text.trim_prefix("statement:")))
+			parts.append(rules.statement_quote_timed(text.trim_prefix("statement:")))
 	return ", ".join(parts)
 
 

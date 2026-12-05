@@ -144,7 +144,7 @@ static func span_phrase(start: int, finish: int) -> String:
 
 
 ## Что сказано в куске реплики: момент, промежуток или ничего.
-## «Полвторого», «около» и «в половине» часом не считаются. «Без десяти» — момент.
+## «Полвторого», «в половине» и «около» — момент. «Без десяти» — момент. «Ближе» и «где-то» часом не считаются.
 static func read_spoken(text: String) -> Dictionary:
 	var words := _tokens(text)
 	if words.is_empty():
@@ -354,7 +354,7 @@ static func _read_interval(words: PackedStringArray) -> Dictionary:
 
 
 ## Часы, названные вслух: цифры и точные слова.
-## «Около», «примерно» и «в половине» часом не считаются и остаются словами.
+## «Около» и «примерно» не прячут час за собой. «Ближе» и «где-то» часом не считаются.
 static func named_clocks(text: String) -> Array:
 	var words := _tokens(text)
 	var found: Array = []
@@ -377,12 +377,7 @@ static func _skip_loose_time(words: PackedStringArray, index: int) -> int:
 	if index < 0 or index >= words.size():
 		return index
 	var word := str(words[index])
-	if _is_half_word(word):
-		var next := index + 1
-		if next < words.size() and _ordinal_hour(str(words[next])) > 0:
-			next += 1
-		return next
-	var loose := word == "около" or word == "примерно" or word == "ближе" or word == "где-то"
+	var loose := word == "ближе" or word == "где-то"
 	if word == "где" and index + 1 < words.size() and str(words[index + 1]) == "то":
 		loose = true
 		index += 1
@@ -415,8 +410,11 @@ static func _read_exact(words: PackedStringArray) -> Dictionary:
 		var taken := _take_clock(words, index)
 		if not taken.get("ok"):
 			continue
-		if int(taken.get("minute", 0)) == 0 and not bool(taken.get("marked", false)) and int(taken.get("next", index + 1)) == index + 1:
-			continue
+		var bare := int(taken.get("minute", 0)) == 0 and not bool(taken.get("marked", false)) and int(taken.get("next", index + 1)) == index + 1
+		if bare:
+			var prev := "" if index == 0 else str(words[index - 1])
+			if prev != "около" and prev != "примерно":
+				continue
 		if index < best_at:
 			best_at = index
 			var phrase := " ".join(_slice(words, index, int(taken.get("next", index + 1))))
@@ -440,7 +438,7 @@ static func _take_clock(words: PackedStringArray, index: int) -> Dictionary:
 	if digital >= 0:
 		return _clock_hit(int(digital / 60), digital % 60, true, cursor + 1)
 	if _is_half_word(word):
-		return {"ok": false}
+		return _half_clock(words, cursor)
 	var without := _without_minutes(words, cursor)
 	if without.get("ok"):
 		return without
@@ -451,6 +449,21 @@ static func _take_clock(words: PackedStringArray, index: int) -> Dictionary:
 	if ordinal_minutes.get("ok"):
 		return ordinal_minutes
 	return _cardinal_clock(words, cursor)
+
+
+static func _half_clock(words: PackedStringArray, index: int) -> Dictionary:
+	var word := str(words[index])
+	if word.begins_with("пол") and word != "половина" and word != "половине" and word != "половину":
+		var glued := _ordinal_hour(word.substr(3))
+		if glued < 1:
+			return {"ok": false}
+		return _clock_hit(11 if glued == 12 else glued - 1, 30, glued == 12, index + 1)
+	if index + 1 >= words.size():
+		return {"ok": false}
+	var hour := _ordinal_hour(str(words[index + 1]))
+	if hour < 1:
+		return {"ok": false}
+	return _clock_hit(11 if hour == 12 else hour - 1, 30, hour == 12, index + 2)
 
 
 static func _clock_hit(hour: int, minute: int, marked: bool, next: int) -> Dictionary:

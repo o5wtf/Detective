@@ -8,6 +8,8 @@ extends RefCounted
 var finish_reason := ""
 var blocked := false
 var usage: Dictionary = {}
+## gemini — candidates[].content.parts[].text. openai — choices[0].delta.content.
+var wire := "gemini"
 
 var _pending := PackedByteArray()
 var _sse := ""
@@ -27,6 +29,7 @@ func reset() -> void:
 	finish_reason = ""
 	blocked = false
 	usage = {}
+	wire = "gemini"
 
 
 func push_bytes(chunk: PackedByteArray) -> String:
@@ -78,12 +81,60 @@ func complete() -> bool:
 
 
 func _take_sse(flush: bool) -> String:
+	if wire == "openai":
+		return _take_openai(flush)
 	var added := ""
 	for event in _events(flush):
 		added += _event_text(event)
 	if added != "":
 		push_text(added)
 	return added
+
+
+func _take_openai(flush: bool) -> String:
+	var normalized := _sse.replace("\r\n", "\n").replace("\r", "\n")
+	var lines := normalized.split("\n", true)
+	var keep := ""
+	if not flush and not lines.is_empty():
+		keep = str(lines[lines.size() - 1])
+		lines = lines.slice(0, lines.size() - 1)
+	var added := ""
+	for line in lines:
+		added += _openai_line(str(line))
+	_sse = keep
+	if added != "":
+		push_text(added)
+	return added
+
+
+func _openai_line(line: String) -> String:
+	var text := line.strip_edges()
+	if text == "" or text.begins_with(":"):
+		return ""
+	if not text.begins_with("data:"):
+		return ""
+	var data := text.substr(5).strip_edges()
+	if data == "" or data == "[DONE]":
+		return ""
+	var parsed: Variant = JSON.parse_string(data)
+	if parsed is not Dictionary:
+		return ""
+	var root := parsed as Dictionary
+	if root.get("usage") is Dictionary:
+		usage = (root.get("usage") as Dictionary).duplicate(true)
+	var choices: Array = root.get("choices", []) if root.get("choices") is Array else []
+	if choices.is_empty() or not (choices[0] is Dictionary):
+		return ""
+	var choice := choices[0] as Dictionary
+	var finish := str(choice.get("finish_reason", ""))
+	if finish != "" and finish != "null":
+		finish_reason = finish
+		if finish == "content_filter":
+			blocked = true
+	var delta: Dictionary = choice.get("delta", {}) if choice.get("delta") is Dictionary else {}
+	if str(delta.get("reasoning_content", "")) != "":
+		return ""
+	return str(delta.get("content", ""))
 
 
 func _events(flush: bool) -> PackedStringArray:

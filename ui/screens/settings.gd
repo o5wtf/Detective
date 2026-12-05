@@ -5,6 +5,8 @@ signal saved
 
 var _key: LineEdit
 var _show: Button
+var _deepseek: LineEdit
+var _deepseek_show: Button
 var _status: Label
 var _developer: CheckBox
 var _developer_body: VBoxContainer
@@ -133,7 +135,7 @@ func _build_input(body: VBoxContainer) -> void:
 	var pause := _slider(400, 2000, 50, store.mic_pause_ms, "PauseSlider")
 	pause.value_changed.connect(_on_pause)
 	body.add_child(pause)
-	body.add_child(_check("FastVoiceButton", UiStrings.MIC_FAST, store.mic_merged, _on_fast))
+	# Быстрый голос выключен: актёр DeepSeek не принимает звук.
 
 
 func _build_screen(body: VBoxContainer) -> void:
@@ -171,6 +173,20 @@ func _build_ai(body: VBoxContainer) -> void:
 	actions.add_child(check)
 	_status = UiWidgets.label("", "StatusLabel")
 	body.add_child(_status)
+	body.add_child(UiWidgets.label(UiStrings.DEEPSEEK_KEY_LABEL, "DeepSeekKeyCaption"))
+	var deep_row := HBoxContainer.new()
+	deep_row.add_theme_constant_override("separation", 8)
+	body.add_child(deep_row)
+	_deepseek = LineEdit.new()
+	_deepseek.name = "DeepSeekKeyField"
+	_deepseek.secret = true
+	_deepseek.custom_minimum_size = Vector2(360, 48)
+	_deepseek.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_deepseek.focus_exited.connect(_save_deepseek_quietly)
+	deep_row.add_child(_deepseek)
+	_deepseek_show = UiWidgets.button(UiStrings.SHOW_KEY, "ShowDeepSeekKeyButton")
+	_deepseek_show.pressed.connect(_toggle_deepseek)
+	deep_row.add_child(_deepseek_show)
 	body.add_child(UiWidgets.label(UiStrings.GAME_MODEL % LLMConfig.DEFAULT_DIALOGUE_MODEL, "GameModelLabel"))
 
 
@@ -218,9 +234,15 @@ func _load_fields() -> void:
 	_key.secret = true
 	_key.placeholder_text = "сохранён" if store.api_key.strip_edges() != "" else ""
 	_show.text = UiStrings.SHOW_KEY
+	_deepseek.text = ""
+	_deepseek.secret = true
+	_deepseek.placeholder_text = "сохранён" if store.deepseek_key.strip_edges() != "" else ""
+	_deepseek_show.text = UiStrings.SHOW_KEY
 	_developer.set_pressed_no_signal(store.developer)
 	_developer_body.visible = store.developer
-	if store.provider != "mock" and store.api_key.strip_edges() == "":
+	if store.provider == "deepseek" and store.deepseek_key.strip_edges() == "":
+		_status.text = UiStrings.NEED_DEEPSEEK
+	elif store.provider == "gemini" and store.api_key.strip_edges() == "":
 		_status.text = UiStrings.NEED_KEY
 	_paint_key()
 	_paint_pause(store.mic_pause_ms)
@@ -430,6 +452,27 @@ func _toggle_secret() -> void:
 		_show.text = UiStrings.SHOW_KEY
 
 
+func _toggle_deepseek() -> void:
+	if _deepseek.secret:
+		if _deepseek.text.strip_edges() == "":
+			_deepseek.text = SettingsStore.load_current().deepseek_key
+		_deepseek.secret = false
+		_deepseek_show.text = UiStrings.HIDE_KEY
+	else:
+		_deepseek.secret = true
+		_deepseek_show.text = UiStrings.SHOW_KEY
+
+
+func _save_deepseek_quietly() -> void:
+	var typed := _deepseek.text.strip_edges()
+	if typed == "":
+		return
+	if typed == SettingsStore.load_current().deepseek_key.strip_edges():
+		return
+	SettingsStore.save_value("llm", "deepseek_api_key", typed)
+	saved.emit()
+
+
 func _save_key_quietly() -> void:
 	var typed := _key.text.strip_edges()
 	if typed == "":
@@ -467,13 +510,14 @@ func _test_connection() -> void:
 	_testing = true
 	_status.text = UiStrings.CHECKING
 	var store := SettingsStore.load_current()
-	var typed := _key.text.strip_edges()
-	var key := typed if typed != "" else store.api_key.strip_edges()
+	var deepseek := store.provider == "deepseek"
+	var typed := (_deepseek.text if deepseek else _key.text).strip_edges()
+	var key := typed if typed != "" else (store.deepseek_key if deepseek else store.api_key).strip_edges()
 	if store.provider != "mock" and key == "":
-		_status.text = UiStrings.NEED_KEY_SETTINGS
+		_status.text = UiStrings.NEED_DEEPSEEK if deepseek else UiStrings.NEED_KEY_SETTINGS
 		_testing = false
 		return
-	SettingsStore.save_value("llm", "api_key", key)
+	SettingsStore.save_value("llm", "deepseek_api_key" if deepseek else "api_key", key)
 	LLM.reload_client()
 	var message := UiStrings.LINK_MOCK
 	if store.provider != "mock":

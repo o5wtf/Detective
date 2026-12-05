@@ -34,7 +34,7 @@
   ```
 - `tools/dialogue_probe.py` — проверка живости диалогов «Синей сирены» живой моделью. В тесты и CI не входит, нужен ключ:
   ```
-  GEMINI_API_KEY=ключ python3 tools/dialogue_probe.py
+  DEEPSEEK_API_KEY=ключ python3 tools/dialogue_probe.py
   ```
 
 Дело первой версии, `tools/validate_case.py` и каталог `src/v1_legacy/` удалены. Они остаются в истории git.

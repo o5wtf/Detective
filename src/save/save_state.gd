@@ -228,7 +228,7 @@ static func without_secrets(value: Variant) -> Variant:
 
 
 static func _secret_key(name: String) -> bool:
-	return name == "api_key" or name == "gemini_api_key" or name == "chirp_key" or name == "private_key" or name == "key" or name == "token" or name == "secret"
+	return name == "api_key" or name == "gemini_api_key" or name == "deepseek_api_key" or name == "groq_api_key" or name == "inworld_api_key" or name == "chirp_key" or name == "private_key" or name == "key" or name == "token" or name == "secret"
 
 
 static func _without_secrets(value: Variant) -> Variant:
@@ -251,7 +251,11 @@ static func _without_secrets(value: Variant) -> Variant:
 
 
 static func _scrub_secret_text(text: String) -> String:
-	var secret := SettingsStore.load_current().api_key.strip_edges()
-	if secret.length() >= 8 and text.contains(secret):
-		return text.replace(secret, "")
-	return text
+	var store := SettingsStore.load_current()
+	var cleaned := text
+	var secrets := PackedStringArray([store.api_key, store.deepseek_key, store.groq_key, store.inworld_key])
+	for secret in secrets:
+		var value := str(secret).strip_edges()
+		if value.length() >= 8 and cleaned.contains(value):
+			cleaned = cleaned.replace(value, "")
+	return cleaned

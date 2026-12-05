@@ -86,6 +86,7 @@ const SHOW_KEY := "Показать"
 const HIDE_KEY := "Скрыть"
 const TEST_LINK := "Проверить связь"
 const KEY_LABEL := "Ключ Gemini API"
+const DEEPSEEK_KEY_LABEL := "Ключ DeepSeek"
 const MODEL_LABEL := "Модель диалога"
 const TIMING_DEBUG := "Показывать время хода"
 const DEVELOPER := "Для разработчика"
@@ -209,6 +210,8 @@ const NEWS := "есть новое"
 const NEW_MARK := "новое"
 const LINK_OK := "Связь есть"
 const NEED_KEY := "Для игры нужен ключ Gemini API"
+const NEED_DEEPSEEK := "Для игры нужен ключ DeepSeek"
+const DEEPSEEK_BALANCE := "На счёте DeepSeek нет средств"
 const NEED_KEY_SETTINGS := "Нужен ключ Gemini API. Проверьте его в настройках"
 const NO_SERVICE := "Нет связи с сервисом. Проверьте интернет"
 const NO_ANSWER := "Не удалось получить ответ"
@@ -468,8 +471,10 @@ static func connection_message(provider: String, result: Dictionary) -> String:
 	if result.get("ok", false):
 		return LINK_OK
 	var kind := str(result.get("error", ""))
+	if kind == "balance":
+		return DEEPSEEK_BALANCE
 	if kind == "auth":
-		return NEED_KEY_SETTINGS
+		return NEED_DEEPSEEK if provider == "deepseek" else NEED_KEY_SETTINGS
 	if kind == "offline" or kind == "timeout":
 		return NO_SERVICE
 	return NO_ANSWER

@@ -11,6 +11,8 @@ static var store_path: String = "user://config.cfg"
 ## Озвучка берёт числа из GeminiTtsBackend: они же идут в запрос, оценка не расходится.
 const PRICE_TABLE := {
 	"gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
+	## Пик DeepSeek flash, USD за 1 млн. Попадание в кэш ≈ в 50 раз дешевле промаха. Вне пика цены ниже.
+	"deepseek-flash": {"input": 0.30, "cache_hit": 0.006, "output": 1.20},
 }
 
 
@@ -25,6 +27,29 @@ static func cost_usd(model: String, prompt_tokens: int, thought_tokens: int, out
 	var prompt := maxi(prompt_tokens, 0)
 	var output := maxi(thought_tokens, 0) + maxi(output_tokens, 0)
 	return (float(prompt) * float(prices["input"]) + float(output) * float(prices["output"])) / 1000000.0
+
+
+## miss — токены без кэша, hit — prompt_cache_hit_tokens. Если сервер прислал только prompt_tokens, это промах.
+static func note_deepseek(model: String, miss_tokens: int, hit_tokens: int, output_tokens: int, role: String = "") -> void:
+	var prices := _prices(model)
+	var miss := maxi(miss_tokens, 0)
+	var hit := maxi(hit_tokens, 0)
+	var output := maxi(output_tokens, 0)
+	var cost := 0.0
+	if not prices.is_empty():
+		var hit_price := float(prices.get("cache_hit", prices.get("input", 0.0)))
+		cost = (float(miss) * float(prices.get("input", 0.0)) + float(hit) * hit_price + float(output) * float(prices.get("output", 0.0))) / 1000000.0
+	var prompt := miss + hit
+	var counted := 1 if cost > 0.0 or prompt > 0 or output > 0 else 0
+	var billed := cost if cost > 0.0 else 0.0
+	_add_today(counted, billed, prompt, output)
+	if role.strip_edges() != "":
+		_add_role(role, counted, billed, prompt, output)
+		_add_int("role_%s_requests" % role, 1)
+	if cost <= 0.0:
+		return
+	session_usd += cost
+	_add_total(cost)
 
 
 static func note(model: String, prompt_tokens: int, thought_tokens: int, output_tokens: int, role: String = "") -> void:

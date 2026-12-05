@@ -503,7 +503,7 @@ func test_repeated_remark_is_asked_once() -> void:
 	assert_true(result.get("ok"))
 	assert_eq(client.calls.size(), 1)
 	assert_eq(str(result.get("remark", "")), "")
-	assert_true(str(client.calls[0].get("system", "")).contains("Трёт затылок"))
+	assert_false(str(client.calls[0].get("system", "")).contains("Трёт затылок"))
 	client.free()
 	_end()
 
@@ -521,7 +521,7 @@ func test_remarks_and_life_talk_stay_outside_the_stable_prefix() -> void:
 	assert_true(stable.contains("по существу"))
 	assert_true(stable.contains("свои дети"))
 	assert_false(stable.contains("Похоже, вопрос не о вечере"))
-	assert_true(str(about.get("system", "")).contains("Перебирает спицы"))
+	assert_false(str(about.get("system", "")).contains("Перебирает спицы"))
 	assert_false(str(about.get("system", "")).contains("Похоже, вопрос не о вечере"))
 	assert_false(str(life.get("system", "")).contains("Похоже, вопрос не о вечере"))
 	assert_eq(about.get("stable"), life.get("stable"))

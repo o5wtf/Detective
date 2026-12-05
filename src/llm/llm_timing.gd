@@ -4,7 +4,7 @@ extends RefCounted
 
 
 static func request_line(fields: Dictionary) -> String:
-	return "llm request model=%s thinking=%s http=%d response_ms=%d total_ms=%d prompt_tokens=%d thought_tokens=%d output_tokens=%d finish=%s retry=%s" % [
+	return "llm request model=%s thinking=%s http=%d response_ms=%d total_ms=%d prompt_tokens=%d thought_tokens=%d output_tokens=%d cache_hit=%d cache_miss=%d finish=%s retry=%s" % [
 		str(fields.get("model", "")),
 		str(fields.get("thinking", "off")),
 		int(fields.get("http", 0)),
@@ -13,6 +13,8 @@ static func request_line(fields: Dictionary) -> String:
 		int(fields.get("prompt_tokens", 0)),
 		int(fields.get("thought_tokens", 0)),
 		int(fields.get("output_tokens", 0)),
+		int(fields.get("cache_hit", fields.get("prompt_cache_hit_tokens", 0))),
+		int(fields.get("cache_miss", fields.get("prompt_cache_miss_tokens", 0))),
 		str(fields.get("finish", "")),
 		str(fields.get("retry", "none")),
 	]
@@ -89,4 +91,33 @@ static func usage_from_body(body: String) -> Dictionary:
 	var candidates: Variant = root.get("candidates", [])
 	if candidates is Array and not (candidates as Array).is_empty() and (candidates as Array)[0] is Dictionary:
 		usage["finish"] = str(((candidates as Array)[0] as Dictionary).get("finishReason", ""))
+	return usage
+
+
+static func usage_from_openai(body: String) -> Dictionary:
+	var usage := {
+		"prompt_tokens": 0,
+		"thought_tokens": 0,
+		"output_tokens": 0,
+		"prompt_cache_hit_tokens": 0,
+		"prompt_cache_miss_tokens": 0,
+		"finish": "",
+	}
+	var trimmed := body.strip_edges()
+	if not trimmed.begins_with("{"):
+		return usage
+	var parsed: Variant = JSON.parse_string(trimmed)
+	if parsed is not Dictionary:
+		return usage
+	var root := parsed as Dictionary
+	var counts: Variant = root.get("usage", {})
+	if counts is Dictionary:
+		var row := counts as Dictionary
+		usage["prompt_tokens"] = int(row.get("prompt_tokens", 0))
+		usage["output_tokens"] = int(row.get("completion_tokens", 0))
+		usage["prompt_cache_hit_tokens"] = int(row.get("prompt_cache_hit_tokens", 0))
+		usage["prompt_cache_miss_tokens"] = int(row.get("prompt_cache_miss_tokens", 0))
+	var choices: Variant = root.get("choices", [])
+	if choices is Array and not (choices as Array).is_empty() and (choices as Array)[0] is Dictionary:
+		usage["finish"] = str(((choices as Array)[0] as Dictionary).get("finish_reason", ""))
 	return usage

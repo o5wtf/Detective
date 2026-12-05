@@ -41,6 +41,9 @@ func test_open_names_are_corrected_and_closed_titles_stay_out() -> void:
 func test_fast_voice_corrects_heard_before_the_feed() -> void:
 	_begin()
 	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "actor_model", "gemini-3.5-flash-lite")
+	SettingsStore.save_value("llm", "judge_model", "gemini-3.5-flash-lite")
+	SettingsStore.save_value("mic", "merged", true)
 	LLMConfig.invalidate_cache()
 	LLM.reload_client()
 	var client := LLM.client as MockLLMClient
@@ -189,20 +192,17 @@ func test_service_toggles_mode_fast_voice_and_pause() -> void:
 	tree.root.add_child(service)
 	await tree.process_frame
 	var mode := service.find_child("MicModeButton", true, false) as Button
-	var fast := service.find_child("FastVoiceButton", true, false) as CheckButton
+	var fast := service.find_child("FastVoiceButton", true, false)
 	var pause := service.find_child("PauseSlider", true, false) as HSlider
 	var pause_label := service.find_child("PauseValue", true, false) as Label
 	assert_true(mode != null)
-	assert_true(fast != null)
+	assert_true(fast == null)
 	assert_true(pause != null)
 	assert_eq(mode.text, UiStrings.mic_mode_label("push_to_talk"))
 	mode.pressed.emit()
 	assert_eq(SettingsStore.load_current().mic_mode, "hands_free")
 	assert_eq(mode.text, UiStrings.mic_mode_label("hands_free"))
-	fast.button_pressed = false
-	assert_false(SettingsStore.load_current().mic_merged)
-	fast.button_pressed = true
-	assert_true(SettingsStore.load_current().mic_merged)
+	assert_false(SettingsStore.wants_fast_voice())
 	pause.value = 900
 	assert_eq(SettingsStore.load_current().mic_pause_ms, 900)
 	assert_eq(pause_label.text, UiStrings.mic_pause_label(900))

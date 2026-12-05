@@ -180,6 +180,7 @@ def check_structure(data, file_id):
 		ctx.add("bad_type", "Дело", "Поле «конфликты» другого типа")
 	_finale(ctx, data.get("finale"))
 	_short_names(ctx, characters)
+	_statement_clocks(ctx)
 	if "starting_character_id" not in data:
 		ctx.add("missing", "Дело", "Не заполнено обязательное поле «с кем начать»")
 	elif data["starting_character_id"] not in ctx.chars:
@@ -1031,6 +1032,14 @@ def _short_names(ctx, characters):
 			shorts.append(ch["name"].strip())
 	if len(shorts) != len(set(shorts)):
 		ctx.add("short_names", "Дело", "Короткие имена персонажей совпадают")
+
+
+def _statement_clocks(ctx):
+	"""Час показания живёт в поле time. В тексте фразы цифр часов нет."""
+	for sid, row in ctx.statements.items():
+		text = str(row[4] or "")
+		if CLOCK_IN_TEXT.search(text):
+			ctx.add("clock_in_text", sid, "в тексте показания есть часы — час только в поле time")
 
 
 def _warnings(ctx, data):

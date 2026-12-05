@@ -147,6 +147,7 @@ func _ready() -> void:
 
 func _warm_links() -> void:
 	await HttpSession.warm_pool(self, HttpSession.WARM_POOL)
+	await HttpSession.warm_pool(self, 1, "api.deepseek.com")
 
 
 func _process(delta: float) -> void:

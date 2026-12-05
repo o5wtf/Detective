@@ -1036,6 +1036,30 @@ func statement_quote(statement_id: String) -> String:
 	return str(row.get("text", ""))
 
 
+func statement_quote_timed(statement_id: String) -> String:
+	var body := statement_quote(statement_id)
+	var hint := _quote_time_hint(statement_id)
+	if body == "" or hint == "":
+		return body
+	return "%s (%s)" % [body, hint]
+
+
+func _quote_time_hint(statement_id: String) -> String:
+	var kind := _time_kind(statement_id)
+	if kind == "moment":
+		var start := _case_absolute(statement_id)
+		if start < 0:
+			return ""
+		return "в %s" % _hm(start)
+	if kind == "interval":
+		var start := _case_absolute(statement_id)
+		var finish := _case_end(statement_id)
+		if start < 0 or finish < 0:
+			return ""
+		return "с %s до %s" % [_hm(start), _hm(finish)]
+	return ""
+
+
 func _cascade(state: Dictionary, character_id: String) -> Dictionary:
 	var caught := {}
 	var removed_now: Array = []
@@ -1378,19 +1402,18 @@ func _clock_hits(_statement_id: String, clock_minute: int, case_absolute: int) -
 func _notebook_line(statement_id: String, said_from: bool, said_to: bool, from_at, to_at) -> String:
 	var phrase := _statement_note_text(statement_id)
 	var kind := _time_kind(statement_id)
-	var show := ""
 	if kind == "moment" and said_from and from_at != null:
-		show = format_minute(from_at)
-	elif kind == "interval":
-		var start := format_minute(from_at) if said_from and from_at != null else ""
-		var finish := format_minute(to_at) if said_to and to_at != null else ""
+		return "%s — %s" % [_hm(int(from_at)), phrase]
+	if kind == "interval":
+		var start := _hm(int(from_at)) if said_from and from_at != null else ""
+		var finish := _hm(int(to_at)) if said_to and to_at != null else ""
 		if start != "" and finish != "":
-			show = "%s–%s" % [start, finish]
-		else:
-			show = start if start != "" else finish
-	if show == "" or _phrase_has_clock(phrase, show):
-		return phrase
-	return "%s · %s" % [phrase, show]
+			return "%s–%s — %s" % [start, finish, phrase]
+		if start != "":
+			return "С %s — %s" % [start, phrase]
+		if finish != "":
+			return "До %s — %s" % [finish, phrase]
+	return phrase
 
 
 func _phrase_has_clock(phrase: String, show: String) -> bool:
@@ -1741,7 +1764,7 @@ func _feed_lines(state: Dictionary, character_id: String, shown: Array, retold: 
 		var owner := _statement_owner(str(statement_id))
 		lines.append({
 			"kind": "retold",
-			"text": "Вы пересказали слова %s: „%s“" % [_form(owner, "gen"), statement_quote(str(statement_id))],
+			"text": "Вы пересказали слова %s: „%s“" % [_form(owner, "gen"), statement_quote_timed(str(statement_id))],
 			"layer_id": "",
 		})
 	for conflict_id in confronted:
@@ -1770,7 +1793,7 @@ func _turn_lines(shown: Array, retold: Array, demand: Array, refuted: Array, con
 		lines.append("Следователь показывает тебе улику „%s“: %s" % [_evidence_title(str(evidence_id)), _evidence_full(str(evidence_id))])
 	for statement_id in retold:
 		var owner := _statement_owner(str(statement_id))
-		lines.append("Следователь пересказывает слова %s: „%s“" % [_character_name(owner), statement_quote(str(statement_id))])
+		lines.append("Следователь пересказывает слова %s: „%s“" % [_character_name(owner), statement_quote_timed(str(statement_id))])
 	for conflict_id in confronted:
 		lines.append("Следователь предъявляет несостыковку: %s" % _conflict_text(str(conflict_id)))
 	for evidence_id in demand:
@@ -1804,7 +1827,7 @@ func _caught_phrase(keys: Array) -> String:
 		elif text.begins_with("statement:"):
 			var statement_id := _bare_statement(text.trim_prefix("statement:"))
 			var owner := _statement_owner(statement_id)
-			parts.append("словах %s: „%s“" % [_character_name(owner), statement_quote(statement_id)])
+			parts.append("словах %s: „%s“" % [_character_name(owner), statement_quote_timed(statement_id)])
 	var packed := PackedStringArray()
 	for part in parts:
 		packed.append(str(part))
@@ -2194,7 +2217,7 @@ func _push_candidate(found: Array, index: Dictionary, kind: String, id: String, 
 		item["title"] = _evidence_title(id)
 		item["text"] = _evidence_short(id)
 	else:
-		item["text"] = statement_quote(id)
+		item["text"] = statement_quote_timed(id)
 		item["speaker"] = _character_name(_statement_owner(id))
 	index[id] = item
 	found.append(item)

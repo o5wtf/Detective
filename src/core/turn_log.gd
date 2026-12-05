@@ -11,7 +11,8 @@ const ALLOWED: PackedStringArray = [
 	"rejected_marks",
 	"character", "tension_before", "tension_after", "step_before", "step_after",
 	"shield_before", "shield_after", "tactic", "impact", "code_hit", "mark_hit",
-	"repeat", "cap", "decay", "emotion", "strength",
+	"repeat", "cap", "decay", 	"emotion", "strength",
+	"prompt_cache_hit_tokens", "prompt_cache_miss_tokens",
 ]
 
 const LIMIT := 1024 * 1024
@@ -491,10 +492,13 @@ static func _redact(text: String) -> String:
 	var cleaned := text
 	var secrets: PackedStringArray = PackedStringArray()
 	if SettingsStore != null:
-		var key := SettingsStore.load_current().api_key.strip_edges()
-		if key != "":
-			secrets.append(key)
-	for env_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_PAID"]:
+		var store := SettingsStore.load_current()
+		var keys := PackedStringArray([store.api_key, store.deepseek_key, store.groq_key, store.inworld_key])
+		for key in keys:
+			var secret := str(key).strip_edges()
+			if secret != "":
+				secrets.append(secret)
+	for env_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_PAID", "DEEPSEEK_API_KEY", "GROQ_API_KEY", "INWORLD_API_KEY"]:
 		var env := OS.get_environment(env_name).strip_edges()
 		if env != "":
 			secrets.append(env)

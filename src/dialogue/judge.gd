@@ -60,7 +60,7 @@ static func request(candidates: Array, player_text: String, model: String, wav: 
 		"model_role": "judge",
 		"temperature": 0.0,
 		"timeout_s": timeout_s,
-		"max_output_tokens": 1024,
+		"max_output_tokens": 128,
 		"no_transport_retry": true,
 		"labels": labels,
 	}

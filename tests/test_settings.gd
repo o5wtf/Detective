@@ -84,8 +84,9 @@ func test_all_config_keys_roundtrip() -> void:
 	assert_eq(SettingsStore.last_case_id(), "blue_siren")
 	var again := ConfigFile.new()
 	assert_eq(again.load(SettingsStore.PATH), OK)
-	for key in ["actor_model", "judge_model", "summary_model", "stt_model"]:
+	for key in ["actor_model", "judge_model", "summary_model"]:
 		assert_eq(str(again.get_value("llm", key)), LLMConfig.DEFAULT_DIALOGUE_MODEL)
+	assert_eq(str(again.get_value("llm", "stt_model")), LLMConfig.DEFAULT_STT_MODEL)
 	assert_eq(str(again.get_value("llm", "editor_model")), LLMConfig.DEFAULT_EDITOR_MODEL)
 	assert_eq(int(again.get_value("llm", "settings_version")), LLMConfig.SETTINGS_VERSION)
 	assert_true(str(again.get_value("llm", "api_key")) == marker, "ключ не записался")
@@ -160,7 +161,7 @@ func test_empty_or_unknown_falls_back_to_default() -> void:
 	assert_eq(loaded.mic_mode, "push_to_talk")
 	assert_eq(loaded.mic_key, KEY_SPACE)
 	assert_eq(loaded.mic_pause_ms, 700)
-	assert_true(loaded.mic_merged)
+	assert_false(loaded.mic_merged)
 	assert_false(loaded.developer)
 	assert_true(loaded.timing_debug)
 	assert_true(absf(loaded.text_scale - 1.0) < 0.001)
@@ -278,7 +279,7 @@ func test_spend_counts_requests_tokens_and_dollars_by_role() -> void:
 	SpendMeter.store_path = "user://spend_roles_test.cfg"
 	if FileAccess.file_exists(SpendMeter.store_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SpendMeter.store_path))
-	SpendMeter.note(LLMConfig.DEFAULT_DIALOGUE_MODEL, 1000000, 100, 50, "actor")
+	SpendMeter.note("gemini-3.5-flash-lite", 1000000, 100, 50, "actor")
 	SpendMeter.note("gemini-3.8-flash-lite-tts", 1000, 0, 0, "")
 	var roles := SpendMeter.roles()
 	var actor: Dictionary = roles.get("actor", {})

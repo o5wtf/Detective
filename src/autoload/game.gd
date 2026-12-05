@@ -29,12 +29,12 @@ var _session: TurnSession
 var _fold_epoch := 0
 var _fold_busy := false
 var _fold_pending: Dictionary = {}
-var _summary_client: GeminiClient
+var _summary_client: LLMClient
 var _check_mock: MockLLMClient
 var _check_epoch := 0
 var _check_wait: Dictionary = {}
-var _check_client: GeminiClient
-var _judge_node: GeminiClient
+var _check_client: LLMClient
+var _judge_node: LLMClient
 var _check_verdicts: Array = []
 
 
@@ -521,10 +521,7 @@ func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArr
 
 
 func _has_actor_key() -> bool:
-	var config := LLMConfig.load_settings()
-	if config.provider == "mock":
-		return true
-	return config.api_key.strip_edges() != ""
+	return SettingsStore.has_playable_key()
 
 
 func _apply_stub(action: Dictionary, trimmed: String) -> bool:
@@ -751,23 +748,37 @@ func _retire_fold() -> void:
 
 
 ## Отдельный клиент, чтобы сжатие не занимало очередь хода.
+func _separate_llm() -> bool:
+	var provider := LLMConfig.load_settings().provider
+	return provider == "deepseek" or provider == "gemini"
+
+
+func _ensure_role(current: LLMClient) -> LLMClient:
+	if current != null and is_instance_valid(current) and current.has_method("busy") and bool(current.call("busy")):
+		var old := current
+		if old.has_signal("finished"):
+			old.finished.connect(func(_result: Dictionary) -> void:
+				if is_instance_valid(old):
+					old.queue_free()
+			, CONNECT_ONE_SHOT)
+		current = null
+	var config := LLMConfig.load_settings()
+	if current == null or not is_instance_valid(current):
+		current = LLMConfig.create_client(config)
+		add_child(current)
+	elif current.has_method("apply_config"):
+		current.call("apply_config", config)
+	return current
+
+
 func _fold_client() -> LLMClient:
 	var main := LLM.client
 	if main == null:
 		return null
-	if main is GeminiClient:
-		return _summary_gemini()
+	if _separate_llm():
+		_summary_client = _ensure_role(_summary_client)
+		return _summary_client
 	return main
-
-
-func _summary_gemini() -> GeminiClient:
-	if _summary_client == null or not is_instance_valid(_summary_client):
-		_summary_client = GeminiClient.new()
-		_summary_client.apply_config(LLMConfig.load_settings())
-		add_child(_summary_client)
-	else:
-		_summary_client.apply_config(LLMConfig.load_settings())
-	return _summary_client
 
 
 func _restart_old_save(path: String) -> Dictionary:
@@ -935,8 +946,9 @@ func _checker_client() -> LLMClient:
 	var main := LLM.client
 	if main == null:
 		return null
-	if main is GeminiClient:
-		return _checker_gemini()
+	if _separate_llm():
+		_check_client = _ensure_role(_check_client)
+		return _check_client
 	# Заглушка и тестовый клиент не делят очередь с актёром и сжатием.
 	if _check_mock == null or not is_instance_valid(_check_mock):
 		_check_mock = MockLLMClient.new()
@@ -946,26 +958,10 @@ func _checker_client() -> LLMClient:
 
 func _judge_client() -> LLMClient:
 	var main := LLM.client
-	if main is GeminiClient:
-		return _judge_gemini()
+	if _separate_llm():
+		_judge_node = _ensure_role(_judge_node)
+		return _judge_node
 	return main
-
-
-func _judge_gemini() -> GeminiClient:
-	if _judge_node != null and is_instance_valid(_judge_node) and _judge_node.busy():
-		var old := _judge_node
-		old.finished.connect(func(_result: Dictionary) -> void:
-			if is_instance_valid(old):
-				old.queue_free()
-		, CONNECT_ONE_SHOT)
-		_judge_node = null
-	if _judge_node == null or not is_instance_valid(_judge_node):
-		_judge_node = GeminiClient.new()
-		_judge_node.apply_config(LLMConfig.load_settings())
-		add_child(_judge_node)
-	else:
-		_judge_node.apply_config(LLMConfig.load_settings())
-	return _judge_node
 
 
 func _merge_oral(action: Dictionary, oral: Dictionary) -> void:
@@ -978,16 +974,6 @@ func _merge_oral(action: Dictionary, oral: Dictionary) -> void:
 				rows.append(id)
 		if not rows.is_empty():
 			action[key] = rows
-
-
-func _checker_gemini() -> GeminiClient:
-	if _check_client == null or not is_instance_valid(_check_client):
-		_check_client = GeminiClient.new()
-		_check_client.apply_config(LLMConfig.load_settings())
-		add_child(_check_client)
-	else:
-		_check_client.apply_config(LLMConfig.load_settings())
-	return _check_client
 
 
 func _wav_seconds(wav: PackedByteArray) -> float:
@@ -1063,7 +1049,7 @@ func _write_turn(draft: Dictionary, id: String, shown: String, spoken: String, t
 		var style := _line_style(id, str(result.get("emotion", "")), str(result.get("strength", "")))
 		var vid := "line:%s:%d" % [id, Time.get_ticks_usec()]
 		_rules.append_log(draft, id, {"kind": "reply", "text": reply, "remark": remark, "speech": style, "vid": vid})
-		TurnSession.remember(draft, id, "character", reply)
+		TurnSession.remember(draft, id, "character", reply, str(result.get("raw", "")))
 		Speaker.stop_filler()
 		_offer_voice(id, reply, style, vid, false, draft)
 	var step := str(result.get("prompt_step", ""))
