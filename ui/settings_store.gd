@@ -24,6 +24,7 @@ var tts_model: String = TTS_MODELS[0]
 var tts_auto: bool = true
 var mic_enabled: bool = true
 var mic_mode: String = "push_to_talk"
+var mic_key: int = KEY_SPACE
 var mic_pause_ms: int = 700
 var developer: bool = false
 ## Распознавание одно — Gemini. Старый ключ mic/stt при переносе удаляется.
@@ -60,30 +61,31 @@ static func load_current() -> SettingsStore:
 	var file := ConfigFile.new()
 	var loaded := file.load(PATH) == OK
 	if loaded and file.has_section_key("ui", "text_scale"):
-		store.text_scale = clampf(float(file.get_value("ui", "text_scale")), 0.85, 1.4)
+		store.text_scale = scale_of(file.get_value("ui", "text_scale"))
 	if loaded and file.has_section_key("llm", "timing_debug"):
-		store.timing_debug = bool(file.get_value("llm", "timing_debug"))
+		store.timing_debug = flag_of(file.get_value("llm", "timing_debug"), true)
 	if loaded and file.has_section_key("voice", "enabled"):
-		store.voice_enabled = bool(file.get_value("voice", "enabled"))
+		store.voice_enabled = flag_of(file.get_value("voice", "enabled"), true)
 	var models := _tts_models(file if loaded else null)
 	store.tts_model = models[0]
 	if loaded and file.has_section_key("mic", "enabled"):
-		store.mic_enabled = bool(file.get_value("mic", "enabled"))
+		store.mic_enabled = flag_of(file.get_value("mic", "enabled"), true)
 	if loaded and file.has_section_key("mic", "mode"):
 		store.mic_mode = "hands_free" if str(file.get_value("mic", "mode")) == "hands_free" else "push_to_talk"
+	if loaded and file.has_section_key("mic", "key"):
+		store.mic_key = key_of(file.get_value("mic", "key"))
 	if loaded and file.has_section_key("mic", "pause_ms"):
-		store.mic_pause_ms = clampi(int(file.get_value("mic", "pause_ms")), 400, 2000)
+		store.mic_pause_ms = pause_of(file.get_value("mic", "pause_ms"))
 	if loaded and file.has_section_key("llm", "developer"):
-		store.developer = bool(file.get_value("llm", "developer"))
+		store.developer = flag_of(file.get_value("llm", "developer"), false)
 	if loaded and file.has_section_key("mic", "merged"):
-		store.mic_merged = bool(file.get_value("mic", "merged"))
+		store.mic_merged = flag_of(file.get_value("mic", "merged"), true)
 	if loaded and file.has_section_key("voice", "fillers"):
-		var raw_fillers: Variant = file.get_value("voice", "fillers")
-		store.fillers = typeof(raw_fillers) != TYPE_BOOL or raw_fillers
+		store.fillers = flag_of(file.get_value("voice", "fillers"), true)
 	if loaded and file.has_section_key("voice", "on_tap"):
-		store.on_tap = bool(file.get_value("voice", "on_tap"))
+		store.on_tap = flag_of(file.get_value("voice", "on_tap"), false)
 	if loaded and file.has_section_key("voice", "force_exhausted"):
-		store.force_exhausted = bool(file.get_value("voice", "force_exhausted"))
+		store.force_exhausted = flag_of(file.get_value("voice", "force_exhausted"), false)
 	_cached = store
 	_cached_hash = _file_hash()
 	_cached_env = env
@@ -103,6 +105,7 @@ func detached() -> SettingsStore:
 	copy.tts_auto = tts_auto
 	copy.mic_enabled = mic_enabled
 	copy.mic_mode = mic_mode
+	copy.mic_key = mic_key
 	copy.mic_pause_ms = mic_pause_ms
 	copy.developer = developer
 	copy.stt_backend = stt_backend
@@ -147,7 +150,55 @@ static func actor_streams() -> bool:
 		return true
 	if not file.has_section_key("llm", "actor_stream"):
 		return true
-	return bool(file.get_value("llm", "actor_stream"))
+	return flag_of(file.get_value("llm", "actor_stream"), true)
+
+
+static func mic_key_code() -> int:
+	return load_current().mic_key
+
+
+static func set_mic_key(code: int) -> bool:
+	if not MicKey.allowed_code(code):
+		return false
+	save_value("mic", "key", code)
+	return true
+
+
+static func scale_of(value: Variant) -> float:
+	if typeof(value) == TYPE_FLOAT or typeof(value) == TYPE_INT:
+		return clampf(float(value), 0.85, 1.4)
+	if typeof(value) == TYPE_STRING:
+		var text := str(value).strip_edges().replace(",", ".")
+		if text.is_valid_float():
+			return clampf(float(text), 0.85, 1.4)
+	return 1.0
+
+
+static func pause_of(value: Variant) -> int:
+	if typeof(value) == TYPE_FLOAT or typeof(value) == TYPE_INT:
+		return clampi(int(value), 400, 2000)
+	if typeof(value) == TYPE_STRING and str(value).strip_edges().is_valid_int():
+		return clampi(int(str(value).strip_edges()), 400, 2000)
+	return 700
+
+
+static func key_of(value: Variant) -> int:
+	var code := KEY_SPACE
+	if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
+		code = int(value)
+	elif typeof(value) == TYPE_STRING and str(value).strip_edges().is_valid_int():
+		code = int(str(value).strip_edges())
+	else:
+		return KEY_SPACE
+	if MicKey.allowed_code(code):
+		return code
+	return KEY_SPACE
+
+
+static func flag_of(value: Variant, fallback: bool) -> bool:
+	if typeof(value) == TYPE_BOOL:
+		return bool(value)
+	return fallback
 
 
 static func last_case_id() -> String:
@@ -166,6 +217,19 @@ static func save_value(section: String, key: String, value: Variant) -> void:
 	file.load(PATH)
 	if section == "llm" and key == "api_key":
 		value = str(value).strip_edges()
+	elif section == "ui" and key == "text_scale":
+		value = scale_of(value)
+	elif section == "mic" and key == "pause_ms":
+		value = pause_of(value)
+	elif section == "mic" and key == "key":
+		var code := KEY_NONE
+		if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
+			code = int(value)
+		if not MicKey.allowed_code(code):
+			return
+		value = code
+	elif section == "mic" and key == "mode":
+		value = "hands_free" if str(value) == "hands_free" else "push_to_talk"
 	file.set_value(section, key, value)
 	invalidate_cache()
 	file.save(PATH)
@@ -184,7 +248,7 @@ static func save_values(provider: String, api_key: String, dialogue_model: Strin
 	if not LLMConfig.EDITOR_MODELS.has(str(file.get_value("llm", "editor_model", "")).strip_edges()):
 		file.set_value("llm", "editor_model", LLMConfig.DEFAULT_EDITOR_MODEL)
 	file.set_value("llm", "settings_version", LLMConfig.SETTINGS_VERSION)
-	file.set_value("ui", "text_scale", clampf(text_scale, 0.85, 1.4))
+	file.set_value("ui", "text_scale", scale_of(text_scale))
 	if timing_debug != null:
 		file.set_value("llm", "timing_debug", bool(timing_debug))
 	if voice_enabled != null:
@@ -198,7 +262,7 @@ static func save_values(provider: String, api_key: String, dialogue_model: Strin
 	if mic_mode != null:
 		file.set_value("mic", "mode", "hands_free" if str(mic_mode) == "hands_free" else "push_to_talk")
 	if mic_pause_ms != null:
-		file.set_value("mic", "pause_ms", clampi(int(mic_pause_ms), 400, 2000))
+		file.set_value("mic", "pause_ms", pause_of(mic_pause_ms))
 	if developer != null:
 		file.set_value("llm", "developer", bool(developer))
 	invalidate_cache()

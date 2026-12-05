@@ -175,6 +175,7 @@ func test_microphone_button_space_and_service_toggle() -> void:
 	_begin()
 	var tree := Engine.get_main_loop() as SceneTree
 	SettingsStore.save_value("mic", "enabled", true)
+	SettingsStore.set_mic_key(KEY_SPACE)
 	var screen := (load("res://ui/screens/investigation.tscn") as PackedScene).instantiate()
 	tree.root.add_child(screen)
 	await tree.process_frame
@@ -206,7 +207,7 @@ func test_microphone_button_space_and_service_toggle() -> void:
 	screen._paint_mic()
 	assert_false(level.visible)
 	screen.free()
-	var service := (load("res://ui/screens/service.tscn") as PackedScene).instantiate()
+	var service := (load("res://ui/screens/settings.tscn") as PackedScene).instantiate()
 	tree.root.add_child(service)
 	await tree.process_frame
 	var toggle := service.find_child("MicEnabledButton", true, false) as CheckButton

@@ -28,7 +28,7 @@ func test_scenes_instantiate_and_buttons_exist() -> void:
 			assert_true(pick != null)
 			assert_true(pick.get_index() < settings.get_index())
 			var version := node.find_child("VersionLabel", true, false) as Label
-			assert_true(version.text.contains("шаг 10б"))
+			assert_true(version.text.contains("шаг 14"))
 		node.free()
 
 
@@ -167,6 +167,8 @@ func test_developer_row_keeps_panel_without_hover() -> void:
 	await tree.process_frame
 	var box := main._screen.find_child("DeveloperMode", true, false) as CheckBox
 	assert_true(box != null)
+	box.grab_focus()
+	await tree.process_frame
 	var normal := box.get_theme_stylebox("normal") as StyleBoxFlat
 	var hover := box.get_theme_stylebox("hover") as StyleBoxFlat
 	var focus := box.get_theme_stylebox("focus") as StyleBoxFlat

@@ -53,20 +53,7 @@ func _ready() -> void:
 	stream.pressed.connect(_toggle_stream)
 	box.add_child(stream)
 	var store := SettingsStore.load_current()
-	box.add_child(_option("VoiceEnabledButton", UiStrings.VOICE_ENABLED, store.voice_enabled, _toggle_voice))
-	box.add_child(_option("MicEnabledButton", UiStrings.MIC_ENABLED, store.mic_enabled, _toggle_mic))
-	var mode := UiWidgets.button(UiStrings.mic_mode_label(store.mic_mode), "MicModeButton")
-	mode.pressed.connect(_toggle_mode)
-	box.add_child(mode)
-	box.add_child(_option("FastVoiceButton", UiStrings.MIC_FAST, store.mic_merged, _toggle_fast))
-	var pause := UiWidgets.button(UiStrings.mic_pause_label(store.mic_pause_ms), "MicPauseButton")
-	pause.pressed.connect(_cycle_pause)
-	box.add_child(pause)
-	box.add_child(_option("FillersButton", GameLanguage.text("fillers_label"), store.fillers, _toggle_fillers))
-	box.add_child(_option("OnTapButton", UiStrings.VOICE_ON_TAP, store.on_tap, _toggle_on_tap))
 	box.add_child(_option("ForceQuotaButton", UiStrings.VOICE_FORCE, store.force_exhausted, _toggle_force))
-	var left := UiWidgets.label("", "VoiceLeftLabel")
-	box.add_child(left)
 	_requests = UiWidgets.label("", "RequestsLabel")
 	box.add_child(_requests)
 	_spend = UiWidgets.label("", "SpendLabel")
@@ -117,7 +104,6 @@ func _ready() -> void:
 	add_child(_confirm)
 	_confirm.decided.connect(_on_snapshot)
 	_refresh_spend()
-	_refresh_voice()
 
 
 func consume_back() -> bool:
@@ -230,56 +216,8 @@ func _option(node_name: String, text: String, pressed: bool, handler: Callable) 
 	return button
 
 
-func _toggle_voice(on: bool) -> void:
-	SettingsStore.save_value("voice", "enabled", on)
-	Speaker.apply_settings()
-
-
-func _toggle_mic(on: bool) -> void:
-	SettingsStore.save_value("mic", "enabled", on)
-
-
-func _toggle_mode() -> void:
-	var hands := SettingsStore.load_current().mic_mode != "hands_free"
-	SettingsStore.save_value("mic", "mode", "hands_free" if hands else "push_to_talk")
-	var button := find_child("MicModeButton", true, false) as Button
-	if button != null:
-		button.text = UiStrings.mic_mode_label(SettingsStore.load_current().mic_mode)
-
-
-func _toggle_fast(on: bool) -> void:
-	SettingsStore.save_value("mic", "merged", on)
-
-
-func _cycle_pause() -> void:
-	var current := SettingsStore.load_current().mic_pause_ms
-	var next := current + 100
-	if next > 2000:
-		next = 400
-	SettingsStore.save_value("mic", "pause_ms", next)
-	var button := find_child("MicPauseButton", true, false) as Button
-	if button != null:
-		button.text = UiStrings.mic_pause_label(SettingsStore.load_current().mic_pause_ms)
-
-
-func _toggle_fillers(on: bool) -> void:
-	SettingsStore.save_value("voice", "fillers", on)
-	Speaker.apply_settings()
-
-
-func _toggle_on_tap(on: bool) -> void:
-	SettingsStore.save_value("voice", "on_tap", on)
-
-
 func _toggle_force(on: bool) -> void:
 	SettingsStore.save_value("voice", "force_exhausted", on)
-	_refresh_voice()
-
-
-func _refresh_voice() -> void:
-	var label := find_child("VoiceLeftLabel", true, false) as Label
-	if label != null:
-		label.text = UiStrings.voice_left(VoiceBudget.remaining())
 
 
 func _toggle_stream() -> void:

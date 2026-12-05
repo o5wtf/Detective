@@ -59,10 +59,6 @@ static func _tail(raw: String) -> String:
 
 static func _redact(text: String) -> String:
 	var cleaned := text
-	var key := SettingsStore.load_current().api_key.strip_edges()
-	if key != "":
-		cleaned = cleaned.replace(key, "[redacted]")
-	var env := OS.get_environment("GEMINI_API_KEY").strip_edges()
-	if env != "":
-		cleaned = cleaned.replace(env, "[redacted]")
+	for secret in ErrorLog._secrets():
+		cleaned = cleaned.replace(secret, "[redacted]")
 	return cleaned
