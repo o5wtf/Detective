@@ -71,6 +71,7 @@ var _mic_state: Label
 var _mic_hint: Label
 var _talk: PushToTalk
 var _hands: HandsFreeListen
+var _mic_retry: Button
 var _stt: SttBackend
 var _mic_input: MicInput
 var _access: MicAccess
@@ -148,7 +149,7 @@ func _ready() -> void:
 func _warm_links() -> void:
 	await HttpSession.warm_pool(self, HttpSession.WARM_POOL)
 	await HttpSession.warm_pool(self, 1, "api.deepseek.com")
-	await HttpSession.warm_pool(self, 1, "api.groq.com")
+	await HttpSession.warm_pool(self, 1, InworldStt.HOST)
 	await HttpSession.warm_pool(self, 1, "api.eu.inworld.ai")
 
 
@@ -435,6 +436,7 @@ func _build_chat() -> void:
 	_talk.submit = _on_mic_submit
 	_talk.hint_source = _stt_hint
 	_talk.correct_names = _correct_names
+	_talk.retry_visible.connect(_show_mic_retry)
 	_talk.hint_changed.connect(_show_mic_hint)
 	_talk.level_changed.connect(func(unit: float) -> void: _meter.push(unit))
 	_talk.state_changed.connect(func(_state: String) -> void: _paint_mic())
@@ -445,6 +447,7 @@ func _build_chat() -> void:
 	_hands.submit = _on_mic_submit
 	_hands.hint_source = _stt_hint
 	_hands.correct_names = _correct_names
+	_hands.retry_visible.connect(_show_mic_retry)
 	_hands.hint_changed.connect(_show_mic_hint)
 	_hands.level_changed.connect(func(unit: float) -> void: _meter.push(unit))
 	_hands.state_changed.connect(func(_state: String) -> void: _paint_mic())
@@ -459,6 +462,10 @@ func _build_chat() -> void:
 	_mic_hint.add_theme_color_override("font_color", NoirTheme.MUTED)
 	_mic_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_chat.add_child(_mic_hint)
+	_mic_retry = UiWidgets.button(UiStrings.MIC_RETRY, "RetrySttButton")
+	_mic_retry.hide()
+	_mic_retry.pressed.connect(_retry_stt)
+	_chat.add_child(_mic_retry)
 	_timing = UiWidgets.label("", "TurnTimingLabel")
 	_timing.add_theme_color_override("font_color", NoirTheme.MUTED)
 	_timing.visible = false
@@ -754,7 +761,9 @@ func _current_person() -> Dictionary:
 
 func _refresh_feed(pin: bool) -> void:
 	for child in _feed.get_children():
-		child.free()
+		# ▶ может обновить ленту из собственного сигнала pressed.
+		_feed.remove_child(child)
+		child.queue_free()
 	for entry in Game.log_lines():
 		if entry is Dictionary:
 			_add_entry(entry)
@@ -934,6 +943,7 @@ func _on_person(character_id: String) -> void:
 		return
 	var changed := character_id != Game.current_character_id()
 	if changed:
+		_cancel_mic()
 		Speaker.stop_and_clear(false)
 	if not Game.select_character(character_id):
 		return
@@ -1014,6 +1024,7 @@ func _submit() -> bool:
 	var stick := _stick
 	if not Game.submit_line(text):
 		return false
+	_cancel_mic()
 	var typing := bool(Game.pending.get("typing", false))
 	var restore := str(Game.pending.get("restore", ""))
 	if typing or restore == "":
@@ -1302,7 +1313,8 @@ func _cancel_mic() -> void:
 	_arm_token += 1
 	_space_down = false
 	_button_down = false
-	if _talk != null and (_talk._holding or _talk._tailing or _talk.state_name == PushToTalk.STATE_LISTENING):
+	_show_mic_retry(false)
+	if _talk != null and (_talk._holding or _talk._tailing or _talk.state_name == PushToTalk.STATE_RECOGNIZING):
 		_talk.cancel()
 	if _hands != null and _hands_free():
 		_hands.stop()
@@ -1346,6 +1358,20 @@ func _correct_names(text: String) -> String:
 	return SttNameCorrect.correct_current(text)
 
 
+func _show_mic_retry(show_button: bool) -> void:
+	if _mic_retry != null:
+		_mic_retry.visible = show_button and _stt is InworldStt
+
+
+func _retry_stt() -> void:
+	if not _mic_allowed() or Speaker.speaking:
+		return
+	if _hands_free():
+		await _hands.retry()
+	else:
+		await _talk.retry()
+
+
 func _show_mic_hint(text: String) -> void:
 	if _mic_hint == null:
 		return
@@ -1362,6 +1388,8 @@ func _pump_mic(delta: float) -> void:
 	var live := is_visible_in_tree() and not _dialog_open() and not _board_open
 	var store := SettingsStore.load_current()
 	if _talk != null:
+		if _talk.enabled and (hands or not store.mic_enabled):
+			_talk.cancel()
 		_talk.enabled = store.mic_enabled and not hands
 		_talk.screen_active = live and not hands
 		_talk.character_busy = Game.is_busy or Speaker.speaking
@@ -2293,6 +2321,7 @@ func _send_presentation(accepted: bool) -> void:
 	var from_board := _board_open
 	if not accepted:
 		return
+	_cancel_mic()
 	if not from_board and _field != null:
 		_field.text = ""
 	_evidence_card.visible = false

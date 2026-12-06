@@ -103,7 +103,7 @@ func test_fast_mode_off_uses_separate_recognition() -> void:
 	assert_false(SettingsStore.wants_fast_voice())
 	var cloud := GeminiStt.new()
 	GeminiStt.arm(cloud, "Вивиан Лэйн", "ru")
-	assert_eq(cloud.model, LLMConfig.load_settings().stt_model)
+	assert_eq(cloud.model, GeminiStt.MODEL)
 	assert_eq(cloud.prompt_language, "ru")
 	assert_eq(cloud.hint, "Вивиан Лэйн")
 	var heard := ScriptStt.new()

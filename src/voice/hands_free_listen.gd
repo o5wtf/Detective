@@ -27,6 +27,7 @@ var hint_source: Callable = Callable()
 ## Правка имён по открытым данным дела. Пустая — текст уходит как распознан.
 var correct_names: Callable = Callable()
 var vad: PhraseVad = PhraseVad.new()
+var _retry_wav := PackedByteArray()
 var _generation: int = 0
 
 
@@ -72,6 +73,7 @@ func toggle_pause() -> void:
 
 func stop() -> void:
 	_generation += 1
+	_retry_wav.clear()
 	locked = false
 	vad.reset_utterance()
 	if stt != null:
@@ -104,13 +106,24 @@ func label() -> String:
 	return UiStrings.MIC_HF_LISTEN
 
 
+func retry() -> void:
+	if locked or not enabled or not screen_active or output_lock or echo or _retry_wav.is_empty():
+		return
+	await _recognize_wav(_retry_wav)
+
+
 func _recognize(pcm: PackedByteArray) -> void:
+	await _recognize_wav(VoiceAudio.wav_bytes(VoiceAudio.normalize_speech(pcm), PhraseVad.RATE))
+
+
+func _recognize_wav(wav: PackedByteArray) -> void:
+	_retry_wav = PackedByteArray()
+	retry_visible.emit(false)
 	var token := _generation
 	locked = true
 	_set_state(STATE_RECOGNIZE)
 	TurnTiming.begin(_backend_name())
 	_apply_hint()
-	var wav := VoiceAudio.wav_bytes(VoiceAudio.normalize_speech(pcm), PhraseVad.RATE)
 	if SettingsStore.wants_fast_voice():
 		pending_wav = wav
 		if submit.is_valid():
@@ -122,7 +135,9 @@ func _recognize(pcm: PackedByteArray) -> void:
 		return
 	var result := {"ok": false, "text": "", "error": "offline"}
 	if stt != null:
+		TurnTiming.mark("stt_sent")
 		result = await stt.transcribe(wav)
+		TurnTiming.mark("stt_done")
 	if token != _generation:
 		return
 	locked = false
@@ -131,6 +146,7 @@ func _recognize(pcm: PackedByteArray) -> void:
 		if message == "":
 			message = "Не удалось распознать."
 		hint_changed.emit(message)
+		_retry_wav = wav
 		retry_visible.emit(true)
 		_set_state(_idle_state())
 		return
@@ -159,6 +175,8 @@ func _polish(text: String) -> String:
 
 
 func _apply_hint() -> void:
+	if stt is InworldStt:
+		return
 	var hint := ""
 	if hint_source.is_valid():
 		hint = str(hint_source.call())
@@ -169,7 +187,7 @@ func _apply_hint() -> void:
 
 
 func _backend_name() -> String:
-	return "gemini"
+	return "inworld" if stt is InworldStt and not SettingsStore.wants_fast_voice() else "gemini"
 
 
 func _idle_state() -> String:

@@ -535,3 +535,185 @@ func _find_prefix(node: Node, prefix: String) -> Control:
 
 
 var _config := ""
+
+
+func test_inworld_microphone_paths_retry_and_disclosed_vocabulary() -> void:
+	begin_async()
+	_begin()
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "stt_model", "whisper-large-v3-turbo")
+	SettingsStore.save_value("mic", "merged", false)
+	SettingsStore.save_value("mic", "enabled", true)
+	SettingsStore.save_value("mic", "mode", "push_to_talk")
+	SettingsStore.save_value("voice", "engine", "inworld")
+	SettingsStore.save_value("voice", "on_tap", true)
+	LLM.reload_client()
+	var client := LLM.client as MockLLMClient
+	assert_true(Game.start_case(PATH))
+	var screen := await _open()
+	var stt := screen.find_child("CloudStt", true, false) as InworldStt
+	assert_true(stt != null)
+	assert_eq(LLMConfig.load_settings().stt_model, InworldStt.MODEL)
+	var http := preload("res://tests/test_inworld_stt.gd").Transport.new()
+	stt.transport = http
+	stt.api_key = str(Time.get_ticks_usec())
+	var microphone := FixtureMic.new()
+	var capture := screen.find_child("MicCapture", true, false) as MicInput
+	capture.server = microphone
+	var button := screen.find_child("MicButton", true, false) as Button
+	var retry := screen.find_child("RetrySttButton", true, false) as Button
+	var before := Game.log_lines("malone").size()
+	http.response = {"status": 0, "error": "timeout"}
+	button.button_down.emit()
+	microphone.queue_frames(8000, 0.25)
+	screen._pump_mic(0.02)
+	button.button_up.emit()
+	await (Engine.get_main_loop() as SceneTree).create_timer(0.45).timeout
+	assert_true(retry.visible)
+	assert_eq(client.calls.size(), 0)
+	assert_eq(Game.log_lines("malone").size(), before)
+	var first: Dictionary = JSON.parse_string(http.payload)
+	assert_eq(first.transcribeConfig.language, "ru")
+	var prompts: Array = first.transcribeConfig.prompts
+	assert_eq(prompts, ["Джо Мэлоун", "Вивиан Лэйн", "Сеймур Пратт", "Агнес Макбрайд", "Осмотр кабинета Вэйла", "Заключение врача", "Программа вечера"])
+	client.enqueue(MockLLMClient.stub_result("где Мэлоун"))
+	http.response = {"status": 200, "body": '{"transcription":{"transcript":"где мэлаун"}}'}
+	retry.pressed.emit()
+	await _frames(3)
+	assert_false(retry.visible)
+	assert_eq(http.calls, 2)
+	assert_eq(JSON.parse_string(http.payload).audioData, first.audioData)
+	assert_true(_feed(screen).contains("🎤 где Мэлоун"))
+	var after_spoken := client.calls.size()
+	http.before_response = func() -> void: screen._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	button.button_down.emit()
+	microphone.queue_frames(8000, 0.25)
+	screen._pump_mic(0.02)
+	await screen._release_limited()
+	assert_eq(client.calls.size(), after_spoken)
+	http.before_response = Callable()
+	before = Game.log_lines("malone").size()
+
+	SettingsStore.save_value("mic", "mode", "hands_free")
+	Game._party.opened_evidence.append("ev_ledger")
+	Game.case_data.language = "en"
+	http.response.body = '{"transcription":{"transcript":"[music]"}}'
+	microphone.queue_frames(8000, 0.25)
+	screen._pump_mic(0.02)
+	microphone.queue_frames(32000, 0.0)
+	screen._pump_mic(0.02)
+	var second: Dictionary = JSON.parse_string(http.payload)
+	assert_eq(http.calls, 4)
+	assert_eq(second.transcribeConfig.language, "en")
+	assert_eq(second.transcribeConfig.prompts, prompts + ["Настоящий гроссбух"])
+	assert_eq(client.calls.size(), after_spoken)
+	assert_eq(Game.log_lines("malone").size(), before)
+	http.response = {"status": 500}
+	microphone.queue_frames(8000, 0.25)
+	screen._pump_mic(0.02)
+	microphone.queue_frames(32000, 0.0)
+	screen._pump_mic(0.02)
+	assert_true(retry.visible)
+	assert_eq(client.calls.size(), after_spoken)
+	var failed_audio: Dictionary = JSON.parse_string(http.payload).audioData
+	http.response = {"status": 200, "body": '{"transcription":{"transcript":"Кто здесь?"}}'}
+	client.enqueue(MockLLMClient.stub_result("Кто здесь?"))
+	retry.pressed.emit()
+	await _frames(3)
+	assert_eq(JSON.parse_string(http.payload).audioData, failed_audio)
+	assert_true(_feed(screen).contains("🎤 Кто здесь?"))
+	screen.free()
+	SettingsStore.save_value("voice", "engine", "gemini")
+	var gemini := SttFactory.create()
+	assert_true(gemini is GeminiStt)
+	GeminiStt.arm(gemini, "слова", "ru")
+	assert_eq((gemini as GeminiStt).model, GeminiStt.MODEL)
+	gemini.free()
+	_end()
+	LLM.reload_client()
+	end_async()
+
+
+class FixtureMic:
+	extends RefCounted
+	var frames := PackedVector2Array()
+
+	func activate() -> int:
+		return OK
+
+	func frames_available() -> int:
+		return frames.size()
+
+	func mix_rate() -> int:
+		return VoiceAudio.UPLOAD_RATE
+
+	func pull_frames(_count: int) -> PackedVector2Array:
+		var chunk := frames
+		frames = PackedVector2Array()
+		return chunk
+
+	func queue_frames(count: int, level: float) -> void:
+		frames.resize(count)
+		frames.fill(Vector2(level, level))
+
+
+func test_keyboard_turn_and_npc_voice_after_stt_failure() -> void:
+	begin_async()
+	_begin()
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("voice", "engine", "inworld")
+	SettingsStore.save_value("voice", "enabled", true)
+	SettingsStore.save_value("voice", "on_tap", true)
+	LLM.reload_client()
+	var old_cache := TtsCache.root_path
+	TtsCache.root_path = "user://test-inworld-keyboard-voice"
+	TtsCache.erase_all()
+	var old_voice := Speaker.backend
+	var old_enabled := Speaker.enabled
+	Speaker.stop_and_clear(false)
+	Speaker.remove_child(old_voice)
+	var tts := InworldTtsBackend.new()
+	tts.api_key = str(Time.get_ticks_usec())
+	var audio := preload("res://tests/test_inworld_tts.gd")._Script.new()
+	audio.body = '{"result":{"audioContent":"AwA="}}'
+	tts.transport = audio
+	Speaker.use_backend(tts)
+	Speaker.set_enabled(true)
+	assert_true(Game.start_case(PATH))
+	var screen := await _open()
+	var stt := screen.find_child("CloudStt", true, false) as InworldStt
+	var http := preload("res://tests/test_inworld_stt.gd").Transport.new()
+	http.response = {"status": 403}
+	stt.transport = http
+	stt.api_key = tts.api_key
+	var talk := screen.find_child("PushToTalk", true, false) as PushToTalk
+	talk.screen_active = true
+	talk.enabled = true
+	assert_true(talk.press())
+	talk.push_pcm(VoiceAudio.tone(8000, 5000))
+	await talk.release(true)
+	assert_eq((LLM.client as MockLLMClient).calls.size(), 0)
+	var question := "Когда вы пришли?"
+	(LLM.client as MockLLMClient).enqueue(MockLLMClient.stub_result(question))
+	var field := screen.find_child("QuestionField", true, false) as ChatInput
+	field.text = question
+	field.gui_input.emit(_key(KEY_ENTER, false))
+	await _frames(3)
+	assert_true(_feed(screen).contains("[заглушка] " + question))
+	assert_eq(field.text, "")
+	assert_eq(http.calls, 1)
+	var buttons := screen.find_children("VoiceButton*", "Button", true, false)
+	assert_false(buttons.is_empty())
+	(buttons.back() as Button).pressed.emit()
+	await _frames(2)
+	assert_eq(audio.calls.back(), InworldTtsBackend.URL)
+	assert_true(str(JSON.parse_string(audio.body_sent).text).contains(question))
+	screen.free()
+	Speaker.stop_and_clear(false)
+	Speaker.use_backend(old_voice)
+	Speaker.set_enabled(old_enabled)
+	TtsCache.erase_all()
+	TtsCache.root_path = old_cache
+	_end()
+	LLM.reload_client()
+	end_async()

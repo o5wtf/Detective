@@ -60,8 +60,8 @@ const ROWS: Array[Dictionary] = [
 		"languages": ["ru"],
 	},
 	{
-		"name": "whisper-large-v3-turbo",
-		"provider": "groq",
+		"name": "inworld/inworld-stt-1",
+		"provider": "inworld",
 		"roles": ["stt"],
 		"audio_in": true,
 		"json_schema": false,

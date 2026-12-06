@@ -8,9 +8,9 @@ const DEFAULT_DIALOGUE_MODEL := "deepseek-flash"
 const DIALOGUE_MODELS: PackedStringArray = [
 	"deepseek-flash",
 ]
-const DEFAULT_STT_MODEL := "whisper-large-v3-turbo"
+const DEFAULT_STT_MODEL := "inworld/inworld-stt-1"
 const STT_MODELS: PackedStringArray = [
-	"whisper-large-v3-turbo",
+	DEFAULT_STT_MODEL,
 	"gemini-3.5-flash-lite",
 ]
 const DEFAULT_EDITOR_MODEL := "gemini-4-hydrogen"
@@ -27,10 +27,10 @@ var api_key: String = ""
 var key_source: String = "none"
 var deepseek_key: String = ""
 var deepseek_key_source: String = "none"
-var groq_key: String = ""
-var groq_key_source: String = "none"
 var inworld_key: String = ""
 var inworld_key_source: String = "none"
+var inworld_stt_key: String = ""
+var inworld_stt_key_source: String = "none"
 var dialogue_model: String = DEFAULT_DIALOGUE_MODEL
 var actor_model: String = DEFAULT_DIALOGUE_MODEL
 var judge_model: String = DEFAULT_DIALOGUE_MODEL
@@ -108,10 +108,10 @@ func detached() -> LLMConfig:
 	copy.key_source = key_source
 	copy.deepseek_key = deepseek_key
 	copy.deepseek_key_source = deepseek_key_source
-	copy.groq_key = groq_key
-	copy.groq_key_source = groq_key_source
 	copy.inworld_key = inworld_key
 	copy.inworld_key_source = inworld_key_source
+	copy.inworld_stt_key = inworld_stt_key
+	copy.inworld_stt_key_source = inworld_stt_key_source
 	copy.dialogue_model = dialogue_model
 	copy.actor_model = actor_model
 	copy.judge_model = judge_model
@@ -153,8 +153,8 @@ static func from_sources(user_text: String, env_key: String, dev_text: String, d
 	config.local_fixes = _first_bool(user, dev, "local_fixes", true)
 	_assign_key(config, "api_key", "key_source", user, dev, debug, str(env.get("GEMINI_API_KEY", "")), "api_key")
 	_assign_key(config, "deepseek_key", "deepseek_key_source", user, dev, debug, str(env.get("DEEPSEEK_API_KEY", "")), "deepseek_api_key")
-	_assign_key(config, "groq_key", "groq_key_source", user, dev, debug, str(env.get("GROQ_API_KEY", "")), "groq_api_key")
 	_assign_key(config, "inworld_key", "inworld_key_source", user, dev, debug, str(env.get("INWORLD_API_KEY", "")), "inworld_api_key")
+	_assign_key(config, "inworld_stt_key", "inworld_stt_key_source", user, dev, debug, str(env.get("INWORLD_STT_API_KEY", "")), "inworld_stt_api_key")
 	return config
 
 
@@ -316,7 +316,7 @@ static func _assign_key(config: LLMConfig, field: String, source_field: String, 
 
 static func _env_map(extra: Dictionary) -> Dictionary:
 	var found := {}
-	for name in ["GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY", "INWORLD_API_KEY"]:
+	for name in ["GEMINI_API_KEY", "DEEPSEEK_API_KEY", "INWORLD_API_KEY", "INWORLD_STT_API_KEY"]:
 		if extra.has(name):
 			found[name] = str(extra[name])
 		else:
@@ -328,8 +328,8 @@ static func _env_signature() -> String:
 	return "%s|%s|%s|%s" % [
 		OS.get_environment("GEMINI_API_KEY"),
 		OS.get_environment("DEEPSEEK_API_KEY"),
-		OS.get_environment("GROQ_API_KEY"),
 		OS.get_environment("INWORLD_API_KEY"),
+		OS.get_environment("INWORLD_STT_API_KEY"),
 	]
 
 
