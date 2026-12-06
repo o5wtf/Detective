@@ -71,7 +71,7 @@ static func rate_wait(attempt: int, retry_after: float) -> float:
 static func usage() -> String:
 	return "\n".join(PackedStringArray([
 		"Проверка живости диалогов. В CI не входит.",
-		"GEMINI_API_KEY=ключ python3 tools/dialogue_probe.py",
+		"DEEPSEEK_API_KEY=ключ python3 tools/dialogue_probe.py",
 		"python3 tools/dialogue_probe.py --character malone --pause 2",
 		"--character — один персонаж: malone, vivian, pratt, agnes.",
 		"--pause — пауза в секундах между запросами, по умолчанию 1.",

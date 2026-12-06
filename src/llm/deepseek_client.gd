@@ -88,7 +88,6 @@ func _generate_body(request: Dictionary) -> Dictionary:
 			if reset is Callable and (reset as Callable).is_valid():
 				(reset as Callable).call()
 			var assembler := ReplyStream.new()
-			assembler.wire = "openai"
 			request["assembler"] = assembler
 		var outcome: Dictionary = await _post(model, request, raise_tokens)
 		var response_ms := Time.get_ticks_msec() - call_started

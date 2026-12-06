@@ -154,34 +154,6 @@ func test_retry_resends_the_same_audio() -> void:
 	talk.free()
 
 
-func test_stt_retry_wait_stays_inside_the_deadline() -> void:
-	var long_wait := '{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"40s"}]}}'
-	assert_eq(GeminiStt.retry_pause(long_wait, 20.0), GeminiStt.RETRY_CAP_S)
-	assert_true(GeminiStt.retry_pause(long_wait, 4.0) < 0.0)
-	assert_eq(GeminiStt.retry_pause("{}", 20.0), 1.0)
-	var per_day := '{"error":{"code":429,"message":"per_day mentioned in prose","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel","quotaMetric":"generativelanguage.googleapis.com/generate_requests_per_model_per_day"}]},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"500s"}]}}'
-	assert_eq(GeminiTtsBackend.limit_kind(429, per_day), "quota_daily")
-	var per_minute := '{"error":{"code":429,"message":"see per_day docs","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel","quotaMetric":"generativelanguage.googleapis.com/generate_content_paid_tier_requests"}]},{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"90s"}]}}'
-	assert_eq(GeminiTtsBackend.limit_kind(429, per_minute), "rate_limited")
-	assert_true(GeminiStt._daily_message().begins_with("Распознавание на сегодня исчерпано, обновится в "))
-
-
-func test_stt_body_has_audio_and_no_key() -> void:
-	var wav := FileAccess.get_file_as_bytes(CLIP)
-	var secret := "sk-test-secret-not-in-body"
-	var body := GeminiStt.build_body(wav, "MINIMAL")
-	var encoded := JSON.stringify(body)
-	assert_true(encoded.contains("audio/wav"))
-	assert_true(encoded.contains(GameLanguage.text("stt_prompt")))
-	assert_true(encoded.contains("MINIMAL"))
-	assert_false(encoded.contains(secret))
-	assert_false(encoded.contains("x-goog-api-key"))
-	var recognizer := GeminiStt.new()
-	recognizer.api_key = secret
-	recognizer._log(200, JSON.stringify({"usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1}}))
-	assert_false(recognizer.api_key.is_empty())
-
-
 func test_settings_migration_adds_push_to_talk() -> void:
 	var path := "user://config.cfg"
 	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
@@ -218,7 +190,7 @@ func test_stt_spend_is_a_separate_line() -> void:
 	SpendMeter.store_path = "user://spend-stt-test.cfg"
 	SpendMeter.session_usd = 0.0
 	SpendMeter.session_stt_usd = 0.0
-	SpendMeter.note_stt("gemini-3.5-flash-lite", 1000000, 1000)
+	SpendMeter.note_audio_seconds(InworldStt.MODEL, 3.0)
 	assert_true(SpendMeter.session_stt_usd > 0.0)
 	assert_true(SpendMeter.stt_total_usd() > 0.0)
 	assert_true(SpendMeter.session_usd >= SpendMeter.session_stt_usd)

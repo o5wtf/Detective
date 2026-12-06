@@ -4,7 +4,7 @@ extends TestCase
 func test_request_line_has_counters_and_no_secret() -> void:
 	var secret := "unit-test-key"
 	var line := LlmTiming.request_line({
-		"model": "gemini-3.5-flash-lite",
+		"model": "deepseek-flash",
 		"thinking": "LOW",
 		"http": 200,
 		"response_ms": 900,
@@ -15,7 +15,7 @@ func test_request_line_has_counters_and_no_secret() -> void:
 		"finish": "STOP",
 		"retry": "none",
 	})
-	assert_true(line.contains("model=gemini-3.5-flash-lite"))
+	assert_true(line.contains("model=deepseek-flash"))
 	assert_true(line.contains("thinking=LOW"))
 	assert_true(line.contains("http=200"))
 	assert_true(line.contains("response_ms=900"))
@@ -49,14 +49,14 @@ func test_usage_and_turn_counters() -> void:
 	assert_eq(tally["requests"], 3)
 	assert_eq(tally["summary"], 1)
 	assert_eq(tally["regen"], 1)
-	var turn := LlmTiming.turn_line(1300, "gemini-3.5-flash-lite", tally)
+	var turn := LlmTiming.turn_line(1300, "deepseek-flash", tally)
 	assert_true(turn.begins_with("llm timing ask_to_text_ms=1300"))
-	assert_true(turn.contains("model=gemini-3.5-flash-lite"))
+	assert_true(turn.contains("model=deepseek-flash"))
 	assert_true(turn.contains("requests=3"))
 	assert_true(turn.contains("summary=1"))
 	assert_true(turn.contains("regen=1"))
 	assert_true(turn.contains("reasons=validation"))
-	assert_eq(LlmTiming.screen_line(1300, 1, "gemini-3.5-flash-lite"), "ход 1,3 с · 1 запр. · gemini-3.5-flash-lite")
+	assert_eq(LlmTiming.screen_line(1300, 1, "deepseek-flash"), "ход 1,3 с · 1 запр. · deepseek-flash")
 	assert_eq(LlmTiming.median_int([100, 400, 200]), 200)
 	assert_true(SettingsStore.new().timing_debug)
 	assert_eq(LLMConfig.DEFAULT_DIALOGUE_MODEL, "deepseek-flash")
@@ -66,12 +66,10 @@ func test_usage_and_turn_counters() -> void:
 	assert_eq(blank.thinking_level, "MINIMAL")
 	assert_true(blank.summary_after_reply)
 	assert_true(blank.local_fixes)
-	assert_true(absf(SpendMeter.cost_usd("gemini-3.5-flash-lite", 1000000, 0, 0) - 0.30) < 0.000001)
-	assert_true(absf(SpendMeter.cost_usd("gemini-3.5-flash-lite", 0, 1000000, 0) - 2.50) < 0.000001)
+	assert_true(absf(SpendMeter.cost_usd("deepseek-flash", 1000000, 0, 0) - 0.30) < 0.000001)
+	assert_true(absf(SpendMeter.cost_usd("deepseek-flash", 0, 1000000, 0) - 1.20) < 0.000001)
 	assert_eq(SpendMeter.cost_usd("gemini-3.1-flash-lite", 1000000, 0, 1000000), 0.0)
 	assert_false(LLMConfig.is_dialogue_model("gemini-3.1-flash-lite"))
-	var flash_input := 0.75 if int(Time.get_date_dict_from_system()["year"]) < 2027 else 1.50
-	assert_true(absf(SpendMeter.cost_usd("gemini-3.6-flash", 1000000, 0, 0) - flash_input) < 0.000001)
 	assert_eq(SpendMeter.cost_usd("dialogue-model", 1000000, 0, 0), 0.0)
 	var previous_spend_path := SpendMeter.store_path
 	var spend_path := "user://spend-meter-test.cfg"
@@ -79,7 +77,7 @@ func test_usage_and_turn_counters() -> void:
 		DirAccess.remove_absolute(spend_path)
 	SpendMeter.store_path = spend_path
 	var before_session := SpendMeter.session_usd
-	SpendMeter.note("gemini-3.5-flash-lite", 1000000, 0, 0)
+	SpendMeter.note("deepseek-flash", 1000000, 0, 0)
 	assert_true(absf(SpendMeter.session_usd - before_session - 0.30) < 0.000001)
 	assert_true(absf(SpendMeter.total_usd() - 0.30) < 0.000001)
 	SpendMeter.session_usd = before_session
@@ -95,7 +93,7 @@ func _assert_flash_model_migrates() -> void:
 	var file := ConfigFile.new()
 	file.parse(previous)
 	file.set_value("llm", "dialogue_model", "gemini-3.5-flash")
-	file.set_value("llm", "api_key", "migrate-key")
+	file.set_value("llm", "deepseek_api_key", "migrate-key")
 	file.set_value("llm", "settings_version", 1)
 	for pair in [["voice", "enabled"], ["voice", "engine"], ["voice", "intonation"], ["mic", "enabled"], ["mic", "mode"], ["mic", "stt"], ["mic", "stt_offline"]]:
 		if file.has_section_key(pair[0], pair[1]):
@@ -103,7 +101,7 @@ func _assert_flash_model_migrates() -> void:
 	file.save(path)
 	var loaded := SettingsStore.load_current()
 	assert_eq(loaded.dialogue_model, "deepseek-flash")
-	assert_eq(loaded.api_key, "migrate-key")
+	assert_eq(loaded.deepseek_key, "migrate-key")
 	var check := ConfigFile.new()
 	assert_eq(check.load(path), OK)
 	assert_eq(int(check.get_value("llm", "settings_version", 0)), LLMConfig.SETTINGS_VERSION)
@@ -135,14 +133,14 @@ func _assert_removed_dialogue_model_migrates() -> void:
 	file.parse(previous)
 	file.set_value("llm", "dialogue_model", "gemini-3.6-flash")
 	file.set_value("llm", "summary_model", "gemini-3.6-flash")
-	file.set_value("llm", "api_key", "migrate-36")
+	file.set_value("llm", "deepseek_api_key", "migrate-36")
 	file.set_value("llm", "settings_version", LLMConfig.SETTINGS_VERSION)
 	file.save(path)
 	LLMConfig.invalidate_cache()
 	SettingsStore.invalidate_cache()
 	var loaded := SettingsStore.load_current()
 	assert_eq(loaded.dialogue_model, LLMConfig.DEFAULT_DIALOGUE_MODEL)
-	assert_eq(loaded.api_key, "migrate-36")
+	assert_eq(loaded.deepseek_key, "migrate-36")
 	var check := ConfigFile.new()
 	assert_eq(check.load(path), OK)
 	assert_eq(str(check.get_value("llm", "actor_model", "")), LLMConfig.DEFAULT_DIALOGUE_MODEL)
@@ -158,10 +156,11 @@ func _assert_removed_dialogue_model_migrates() -> void:
 	SettingsStore.invalidate_cache()
 
 
-func test_inworld_stt_uses_a_separate_regional_key() -> void:
-	var old := LLMConfig.from_sources("[llm]\ninworld_api_key=\"existing-eu\"\n", "", "", false, {"INWORLD_STT_API_KEY": ""})
-	assert(old.inworld_key == "existing-eu")
-	assert(old.inworld_stt_key == "")
-	var configured := LLMConfig.from_sources("[llm]\ninworld_api_key=\"existing-eu\"\n", "", "", false, {"INWORLD_STT_API_KEY": "regional-us"})
-	assert(configured.inworld_key == "existing-eu")
-	assert(configured.detached().inworld_stt_key == "regional-us")
+func test_common_us_key_ignores_legacy_eu_and_prefers_explicit_us_env() -> void:
+	var eu := "[llm]\ninworld_api_key=\"old-eu\"\n"
+	var env := {"INWORLD_US_API_KEY": "", "INWORLD_STT_API_KEY": "", "INWORLD_API_KEY": "old-eu"}
+	assert_eq(LLMConfig.from_sources(eu, "", "", false, env).inworld_key, "")
+	env.INWORLD_STT_API_KEY = "previous-us"
+	assert_eq(LLMConfig.from_sources(eu, "", "", false, env).inworld_key, "previous-us")
+	env.INWORLD_US_API_KEY = "current-us"
+	assert_eq(LLMConfig.from_sources(eu, "", "", false, env).inworld_key, "current-us")

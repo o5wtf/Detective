@@ -5,22 +5,20 @@ extends RefCounted
 
 const PATH := "user://config.cfg"
 const TTS_MODELS: PackedStringArray = [
-	"gemini-3.8-flash-lite-tts",
-	"gemini-3.8-flash-tts",
+	"inworld-tts-2",
 ]
 
 var provider: String = "deepseek"
-var api_key: String = ""
+var _legacy_api_key: String = ""
 var deepseek_key: String = ""
 var _legacy_groq_key: String = ""
 var inworld_key: String = ""
-var inworld_stt_key: String = ""
+var _legacy_eu_key: String = ""
 var dialogue_model: String = LLMConfig.DEFAULT_DIALOGUE_MODEL
 var text_scale: float = 1.0
 ## Строка времени хода. Пока экран допроса не собран, флаг просто хранится.
 var timing_debug: bool = true
 var voice_enabled: bool = true
-## inworld по умолчанию. gemini — запасной путь, если в файле явно написано gemini.
 var voice_engine: String = "inworld"
 ## Первая модель цепочки озвучки.
 var tts_model: String = TTS_MODELS[0]
@@ -61,13 +59,13 @@ static func load_current() -> SettingsStore:
 	var store := SettingsStore.new()
 	var config := LLMConfig.load_settings()
 	store.provider = config.provider
-	store.api_key = config.api_key
 	store.deepseek_key = config.deepseek_key
 	store.inworld_key = config.inworld_key
-	store.inworld_stt_key = config.inworld_stt_key
 	store.dialogue_model = config.dialogue_model
 	var file := ConfigFile.new()
 	var loaded := file.load(PATH) == OK
+	store._legacy_api_key = str(file.get_value("llm", "api_key", "")).strip_edges()
+	store._legacy_eu_key = str(file.get_value("llm", "inworld_api_key", "")).strip_edges()
 	store._legacy_groq_key = str(file.get_value("llm", "groq_api_key", "")).strip_edges()
 	if store._legacy_groq_key == "" and OS.is_debug_build() and FileAccess.file_exists("res://config/dev.cfg"):
 		var dev := ConfigFile.new()
@@ -110,10 +108,10 @@ static func load_current() -> SettingsStore:
 func detached() -> SettingsStore:
 	var copy := SettingsStore.new()
 	copy.provider = provider
-	copy.api_key = api_key
+	copy._legacy_api_key = _legacy_api_key
 	copy.deepseek_key = deepseek_key
 	copy.inworld_key = inworld_key
-	copy.inworld_stt_key = inworld_stt_key
+	copy._legacy_eu_key = _legacy_eu_key
 	copy._legacy_groq_key = _legacy_groq_key
 	copy.dialogue_model = dialogue_model
 	copy.text_scale = text_scale
@@ -135,7 +133,7 @@ func detached() -> SettingsStore:
 
 
 func redaction_keys() -> PackedStringArray:
-	return PackedStringArray([api_key, deepseek_key, inworld_key, inworld_stt_key, _legacy_groq_key, OS.get_environment("GROQ_API_KEY")])
+	return PackedStringArray([_legacy_api_key, deepseek_key, inworld_key, _legacy_eu_key, _legacy_groq_key, OS.get_environment("GROQ_API_KEY")])
 
 
 static func _file_hash() -> String:
@@ -144,27 +142,8 @@ static func _file_hash() -> String:
 	return FileAccess.get_sha256(PATH)
 
 
-static func canonical_engine(engine: String) -> String:
-	if engine.strip_edges() == "gemini":
-		return "gemini"
+static func canonical_engine(_engine: String) -> String:
 	return "inworld"
-
-
-static func wants_merged_stt() -> bool:
-	return load_current().mic_merged
-
-
-## Быстрый режим: запись сразу актёру. Иначе сначала отдельное распознавание.
-## Выключен в настройках или модель актёра не принимает звук (ARCHITECTURE §4.3).
-static func wants_fast_voice() -> bool:
-	var config := LLMConfig.load_settings()
-	if config.provider == "deepseek":
-		return false
-	return fast_voice_on(load_current().mic_merged, config.actor_model)
-
-
-static func fast_voice_on(merged: bool, actor_model: String) -> bool:
-	return merged and ModelCatalog.supports(actor_model, "audio_in")
 
 
 static func actor_streams() -> bool:
@@ -262,15 +241,14 @@ static func save_values(provider: String, api_key: String, dialogue_model: Strin
 	var file := ConfigFile.new()
 	file.load(PATH)
 	file.set_value("llm", "provider", provider)
-	file.set_value("llm", "api_key", api_key.strip_edges())
+	if api_key.strip_edges() != "":
+		file.set_value("llm", "deepseek_api_key", api_key.strip_edges())
 	var model := LLMConfig.canonical_model(dialogue_model)
 	for key in ["actor_model", "judge_model", "summary_model"]:
 		file.set_value("llm", key, model)
 	file.set_value("llm", "stt_model", LLMConfig.canonical_stt(str(file.get_value("llm", "stt_model", ""))))
 	if file.has_section_key("llm", "dialogue_model"):
 		file.erase_section_key("llm", "dialogue_model")
-	if not LLMConfig.EDITOR_MODELS.has(str(file.get_value("llm", "editor_model", "")).strip_edges()):
-		file.set_value("llm", "editor_model", LLMConfig.DEFAULT_EDITOR_MODEL)
 	file.set_value("llm", "settings_version", LLMConfig.SETTINGS_VERSION)
 	file.set_value("ui", "text_scale", scale_of(text_scale))
 	if timing_debug != null:
@@ -340,8 +318,6 @@ static func has_playable_key() -> bool:
 	var store := load_current()
 	if store.provider == "mock":
 		return true
-	if store.provider == "gemini":
-		return store.api_key.strip_edges() != ""
 	return store.deepseek_key.strip_edges() != ""
 
 
@@ -350,10 +326,9 @@ static func text_key_missing() -> bool:
 
 
 static func _env_signature() -> String:
-	return "%s|%s|%s|%s" % [
-		OS.get_environment("GEMINI_API_KEY"),
+	return "%s|%s|%s" % [
 		OS.get_environment("DEEPSEEK_API_KEY"),
-		OS.get_environment("INWORLD_API_KEY"),
+		OS.get_environment("INWORLD_US_API_KEY"),
 		OS.get_environment("INWORLD_STT_API_KEY"),
 	]
 

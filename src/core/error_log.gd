@@ -75,7 +75,7 @@ static func _secrets() -> PackedStringArray:
 			var secret := str(key).strip_edges()
 			if secret != "" and not found.has(secret):
 				found.append(secret)
-	for env_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_PAID", "DEEPSEEK_API_KEY", "INWORLD_API_KEY", "INWORLD_STT_API_KEY"]:
+	for env_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_PAID", "DEEPSEEK_API_KEY", "INWORLD_US_API_KEY", "INWORLD_API_KEY", "INWORLD_STT_API_KEY"]:
 		var env := OS.get_environment(env_name).strip_edges()
 		if env != "" and not found.has(env):
 			found.append(env)

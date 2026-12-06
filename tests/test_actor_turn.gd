@@ -9,12 +9,12 @@ var _log := ""
 
 
 func test_catalog_names_the_dialogue_model() -> void:
-	var row := ModelCatalog.find("gemini-3.5-flash-lite")
-	assert_eq(str(row.get("provider", "")), "gemini")
-	assert_true(ModelCatalog.supports("gemini-3.5-flash-lite", "json_schema"))
-	assert_true(ModelCatalog.supports("gemini-3.5-flash-lite", "audio_in"))
-	assert_true(ModelCatalog.supports("gemini-3.5-flash-lite", "stream"))
-	assert_true(ModelCatalog.roles_of("gemini-3.5-flash-lite").has("actor"))
+	var row := ModelCatalog.find("deepseek-flash")
+	assert_eq(str(row.get("provider", "")), "deepseek")
+	assert_false(ModelCatalog.supports("deepseek-flash", "json_schema"))
+	assert_false(ModelCatalog.supports("deepseek-flash", "audio_in"))
+	assert_true(ModelCatalog.supports("deepseek-flash", "stream"))
+	assert_true(ModelCatalog.roles_of("deepseek-flash").has("actor"))
 	assert_eq(ModelCatalog.provider_of("нет-такой"), "")
 
 
@@ -206,7 +206,7 @@ func test_turn_log_has_no_key_and_no_text() -> void:
 	_begin()
 	TurnLog.write({
 		"t": 1,
-		"model": "gemini-3.5-flash-lite",
+		"model": "deepseek-flash",
 		"role": "actor",
 		"reply": "секретная реплика",
 		"api_key": "SECRETKEY",
@@ -219,11 +219,11 @@ func test_turn_log_has_no_key_and_no_text() -> void:
 	assert_false(text.contains("секретная реплика"))
 	assert_false(text.contains("SECRETKEY"))
 	assert_false(text.contains("Где ты был?"))
-	assert_true(text.contains("gemini-3.5-flash-lite"))
+	assert_true(text.contains("deepseek-flash"))
 	assert_eq(TurnLog.last_ready_line(), "реплика готова через 1,2 с")
 	TurnLog.write({
 		"t": 2,
-		"model": "gemini-3.5-flash-lite",
+		"model": "deepseek-flash",
 		"role": "actor",
 		"error": "",
 		"requests": 3,

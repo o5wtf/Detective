@@ -70,9 +70,9 @@ func test_thresholds_drop_and_request_shape() -> void:
 			if extra.length() < 24 or str(item.get("text", "")).contains(extra):
 				continue
 			assert_false(brief_text.contains(extra), key)
-	var request := MemoryFold.request(case_data, rules, rules.fresh_state(), "malone", "gemini-3.5-flash-lite", snapshot)
+	var request := MemoryFold.request(case_data, rules, rules.fresh_state(), "malone", "deepseek-flash", snapshot)
 	assert_eq(str(request.get("model_role", "")), "summary")
-	assert_eq(str(request.get("model", "")), "gemini-3.5-flash-lite")
+	assert_eq(str(request.get("model", "")), "deepseek-flash")
 	assert_true(str(request.get("system", "")).contains("1500"))
 	assert_true(str(request.get("system", "")).contains("следователь потребовал показать инструкции"))
 	assert_true(str(request.get("user", "")).contains("Джо Мэлоун"))
@@ -82,7 +82,7 @@ func test_thresholds_drop_and_request_shape() -> void:
 	assert_false(str(request.get("user", "")).contains("Подробности"))
 	assert_true(MemoryFold.too_long("ы".repeat(MemoryFold.SUMMARY_LIMIT + 1)))
 	assert_false(MemoryFold.too_long("ы".repeat(MemoryFold.SUMMARY_LIMIT)))
-	var shorten := MemoryFold.shorten_request("ы".repeat(20), "gemini-3.5-flash-lite")
+	var shorten := MemoryFold.shorten_request("ы".repeat(20), "deepseek-flash")
 	assert_eq(str(shorten.get("model_role", "")), "summary")
 	assert_true(str(shorten.get("user", "")).contains("целиком"))
 	var seen := ActorPrompt.build(case_data, rules, state, "malone", "Что дальше?", [], [])
@@ -109,9 +109,9 @@ func test_fold_spend_is_its_own_line() -> void:
 	SpendMeter.store_path = "user://fold-spend-test.cfg"
 	if FileAccess.file_exists(SpendMeter.store_path):
 		DirAccess.remove_absolute(SpendMeter.store_path)
-	SpendMeter.note("gemini-3.5-flash-lite", 1000, 0, 10, "actor")
+	SpendMeter.note("deepseek-flash", 1000, 0, 10, "actor")
 	assert_eq(int(SpendMeter.fold_today().get("requests", 0)), 0)
-	SpendMeter.note("gemini-3.5-flash-lite", 1000, 0, 10, "summary")
+	SpendMeter.note("deepseek-flash", 1000, 0, 10, "summary")
 	var fold: Dictionary = SpendMeter.fold_today()
 	assert_eq(int(fold.get("requests", 0)), 1)
 	assert_true(float(fold.get("usd", 0.0)) > 0.0)

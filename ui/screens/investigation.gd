@@ -148,9 +148,7 @@ func _ready() -> void:
 
 func _warm_links() -> void:
 	await HttpSession.warm_pool(self, HttpSession.WARM_POOL)
-	await HttpSession.warm_pool(self, 1, "api.deepseek.com")
 	await HttpSession.warm_pool(self, 1, InworldStt.HOST)
-	await HttpSession.warm_pool(self, 1, "api.eu.inworld.ai")
 
 
 func _process(delta: float) -> void:
@@ -920,7 +918,7 @@ func _on_voice() -> void:
 
 func _voice_button(text: String, entry: Dictionary) -> Button:
 	var style := str(entry.get("speech", ""))
-	var voice := VoiceCast.voice_of(Game._character_dict(Game.current_character_id()))
+	var voice := str(InworldVoices.resolve(Game._character_dict(Game.current_character_id())).id)
 	var line_id := str(entry.get("vid", ""))
 	if line_id == "":
 		line_id = "replay:%d" % text.hash()
@@ -1322,22 +1320,10 @@ func _cancel_mic() -> void:
 
 
 func _on_mic_submit(text: String) -> void:
-	var wav := _take_wav()
-	if wav.size() > 44:
-		Game.submit_voice(wav)
-		return
 	var said := text.strip_edges()
 	if said == "":
 		return
 	Game.submit_spoken(said)
-
-
-func _take_wav() -> PackedByteArray:
-	if _talk != null and _talk.pending_wav.size() > 44:
-		return _talk.pending_wav
-	if _hands != null and _hands.pending_wav.size() > 44:
-		return _hands.pending_wav
-	return PackedByteArray()
 
 
 func _hands_free() -> bool:

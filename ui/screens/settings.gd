@@ -3,8 +3,6 @@ extends Control
 signal back_pressed
 signal saved
 
-var _key: LineEdit
-var _show: Button
 var _deepseek: LineEdit
 var _deepseek_show: Button
 var _status: Label
@@ -148,25 +146,11 @@ func _build_screen(body: VBoxContainer) -> void:
 
 
 func _build_ai(body: VBoxContainer) -> void:
-	body.add_child(UiWidgets.label(UiStrings.KEY_LABEL, "KeyCaption"))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	body.add_child(row)
-	_key = LineEdit.new()
-	_key.name = "KeyField"
-	_key.secret = true
-	_key.custom_minimum_size = Vector2(360, 48)
-	_key.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_key.focus_exited.connect(_save_key_quietly)
-	row.add_child(_key)
-	_show = UiWidgets.button(UiStrings.SHOW_KEY, "ShowKeyButton")
-	_show.pressed.connect(_toggle_secret)
-	row.add_child(_show)
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
 	body.add_child(actions)
 	var save := UiWidgets.button(UiStrings.SAVE, "SaveButton")
-	save.pressed.connect(_save_key)
+	save.pressed.connect(_save_deepseek_quietly)
 	actions.add_child(save)
 	var check := UiWidgets.button(UiStrings.TEST_LINK, "TestConnectionButton")
 	check.pressed.connect(_test_connection)
@@ -187,8 +171,7 @@ func _build_ai(body: VBoxContainer) -> void:
 	_deepseek_show = UiWidgets.button(UiStrings.SHOW_KEY, "ShowDeepSeekKeyButton")
 	_deepseek_show.pressed.connect(_toggle_deepseek)
 	deep_row.add_child(_deepseek_show)
-	_add_secret(body, "Ключ Inworld для озвучки (EU)", "InworldKeyCaption", "InworldKeyField", "ShowInworldKeyButton", "InworldCheckButton", "inworld_api_key")
-	_add_secret(body, "Ключ Inworld для распознавания (US)", "InworldSttKeyCaption", "InworldSttKeyField", "ShowInworldSttKeyButton", "", "inworld_stt_api_key")
+	_add_secret(body, "Ключ Inworld (US) для микрофона и озвучки", "InworldKeyCaption", "InworldKeyField", "ShowInworldKeyButton", "InworldCheckButton", "inworld_us_api_key")
 	body.add_child(UiWidgets.label(UiStrings.GAME_MODEL % LLMConfig.DEFAULT_DIALOGUE_MODEL, "GameModelLabel"))
 
 
@@ -217,14 +200,10 @@ func _build_developer(parent: VBoxContainer) -> void:
 	_developer_body.add_child(UiWidgets.label("%s: %s" % [UiStrings.spend_role("actor"), config.actor_model], "ActorModelLabel"))
 	_developer_body.add_child(UiWidgets.label("%s: %s" % [UiStrings.spend_role("judge"), config.judge_model], "JudgeModelLabel"))
 	_developer_body.add_child(UiWidgets.label("%s: %s" % [UiStrings.spend_role("summary"), config.summary_model], "SummaryModelLabel"))
-	_developer_body.add_child(UiWidgets.label("%s: %s" % [UiStrings.spend_role("stt"), GeminiStt.MODEL if store.voice_engine == "gemini" else InworldStt.MODEL], "SttModelLabel"))
+	_developer_body.add_child(UiWidgets.label("%s: %s" % [UiStrings.spend_role("stt"), InworldStt.MODEL], "SttModelLabel"))
 	_developer_body.add_child(UiWidgets.label("Порядок озвучки", "TtsOrderCaption"))
 	_tts_order = UiWidgets.label("", "TtsOrderLabel")
 	_developer_body.add_child(_tts_order)
-	var swap := UiWidgets.button(UiStrings.TTS_SWAP, "TtsSwapButton")
-	swap.pressed.connect(_swap_tts)
-	swap.visible = store.voice_engine != "inworld"
-	_developer_body.add_child(swap)
 	_role_spend = UiWidgets.label("", "RoleSpendLabel")
 	_developer_body.add_child(_role_spend)
 	_developer.set_pressed_no_signal(store.developer)
@@ -233,10 +212,6 @@ func _build_developer(parent: VBoxContainer) -> void:
 
 func _load_fields() -> void:
 	var store := SettingsStore.load_current()
-	_key.text = ""
-	_key.secret = true
-	_key.placeholder_text = "сохранён" if store.api_key.strip_edges() != "" else ""
-	_show.text = UiStrings.SHOW_KEY
 	_deepseek.text = ""
 	_deepseek.secret = true
 	_deepseek.placeholder_text = "сохранён" if store.deepseek_key.strip_edges() != "" else ""
@@ -245,8 +220,6 @@ func _load_fields() -> void:
 	_developer_body.visible = store.developer
 	if store.provider == "deepseek" and store.deepseek_key.strip_edges() == "":
 		_status.text = UiStrings.NEED_DEEPSEEK
-	elif store.provider == "gemini" and store.api_key.strip_edges() == "":
-		_status.text = UiStrings.NEED_KEY
 	_paint_key()
 	_paint_pause(store.mic_pause_ms)
 	_paint_scale(store.text_scale)
@@ -319,11 +292,6 @@ func _toggle_mode() -> void:
 	saved.emit()
 
 
-func _on_fast(on: bool) -> void:
-	SettingsStore.save_value("mic", "merged", on)
-	saved.emit()
-
-
 func _on_pause(value: float) -> void:
 	var ms := SettingsStore.pause_of(value)
 	SettingsStore.save_value("mic", "pause_ms", ms)
@@ -381,16 +349,7 @@ func _paint_voice() -> void:
 func _paint_tts() -> void:
 	if _tts_order == null:
 		return
-	if SettingsStore.load_current().voice_engine == "inworld":
-		_tts_order.text = InworldTtsBackend.MODEL
-		return
-	var lines: PackedStringArray = PackedStringArray()
-	for model in VoiceBudget.chain():
-		var left := 0
-		if not VoiceBudget.is_exhausted(model):
-			left = maxi(VoiceBudget.PER_MODEL - VoiceBudget.count_of(model), 0)
-		lines.append(UiStrings.TTS_LEFT % [model, left])
-	_tts_order.text = "\n".join(lines)
+	_tts_order.text = InworldTtsBackend.MODEL
 
 
 func _paint_spend() -> void:
@@ -424,38 +383,11 @@ func _span_args(title: String, row: Dictionary) -> Array:
 	]
 
 
-func _swap_tts() -> void:
-	var file := ConfigFile.new()
-	file.load(SettingsStore.PATH)
-	var models := SettingsStore._tts_models(file)
-	if models.size() < 2:
-		return
-	var swapped := PackedStringArray()
-	swapped.append(models[1])
-	swapped.append(models[0])
-	for index in range(2, models.size()):
-		swapped.append(models[index])
-	SettingsStore.save_value("voice", "tts_models", swapped)
-	_paint_voice()
-	saved.emit()
-
-
 func _access_line() -> String:
 	var access := MicAccess.new()
 	var ok := access.allowed()
 	access.free()
 	return UiStrings.MIC_ACCESS_YES if ok else UiStrings.MIC_ACCESS_NO
-
-
-func _toggle_secret() -> void:
-	if _key.secret:
-		if _key.text.strip_edges() == "":
-			_key.text = SettingsStore.load_current().api_key
-		_key.secret = false
-		_show.text = UiStrings.HIDE_KEY
-	else:
-		_key.secret = true
-		_show.text = UiStrings.SHOW_KEY
 
 
 func _toggle_deepseek() -> void:
@@ -476,6 +408,7 @@ func _add_secret(body: VBoxContainer, caption: String, caption_name: String, fie
 	body.add_child(row)
 	var field := LineEdit.new()
 	field.name = field_name
+	field.placeholder_text = "Нужен US-ключ" if _stored_key(config_key).is_empty() else "сохранён"
 	field.secret = true
 	field.custom_minimum_size = Vector2(360, 48)
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -496,6 +429,7 @@ func _save_named_quietly(field: LineEdit, config_key: String) -> void:
 	if typed == "":
 		return
 	SettingsStore.save_value("llm", config_key, typed)
+	Speaker.apply_settings()
 	field.text = ""
 	field.placeholder_text = "сохранён"
 	saved.emit()
@@ -514,10 +448,8 @@ func _toggle_named(field: LineEdit, show: Button, config_key: String) -> void:
 
 func _stored_key(config_key: String) -> String:
 	var store := SettingsStore.load_current()
-	if config_key == "inworld_api_key":
+	if config_key == "inworld_us_api_key":
 		return store.inworld_key
-	if config_key == "inworld_stt_api_key":
-		return store.inworld_stt_key
 	return ""
 
 
@@ -533,9 +465,10 @@ func _ping_vendor(field: LineEdit, config_key: String) -> void:
 		_testing = false
 		return
 	SettingsStore.save_value("llm", config_key, key)
+	Speaker.apply_settings()
 	field.text = ""
 	field.placeholder_text = "сохранён"
-	var url := "https://api.eu.inworld.ai/tts/v1/voices?filter=language%3Dru"
+	var url := "https://api.inworld.ai/tts/v1/voices?filter=language%3Dru"
 	var header := "Authorization: Basic %s" % key
 	var http := HTTPRequest.new()
 	add_child(http)
@@ -570,30 +503,6 @@ func _save_deepseek_quietly() -> void:
 	saved.emit()
 
 
-func _save_key_quietly() -> void:
-	var typed := _key.text.strip_edges()
-	if typed == "":
-		return
-	var store := SettingsStore.load_current()
-	if typed == store.api_key.strip_edges():
-		return
-	SettingsStore.save_value("llm", "api_key", typed)
-	saved.emit()
-
-
-func _save_key() -> void:
-	var store := SettingsStore.load_current()
-	var typed := _key.text.strip_edges()
-	var key := typed if typed != "" else store.api_key.strip_edges()
-	SettingsStore.save_values(store.provider, key, store.dialogue_model, store.text_scale, store.timing_debug, store.voice_enabled, null, null, store.mic_enabled, store.mic_mode, null, null, null, null, null, store.mic_pause_ms, _developer.button_pressed)
-	_key.text = ""
-	_key.secret = true
-	_show.text = UiStrings.SHOW_KEY
-	_load_fields()
-	_status.text = UiStrings.SAVED
-	saved.emit()
-
-
 func _on_developer(pressed: bool) -> void:
 	SettingsStore.save_value("llm", "developer", pressed)
 	_developer_body.visible = pressed
@@ -607,14 +516,13 @@ func _test_connection() -> void:
 	_testing = true
 	_status.text = UiStrings.CHECKING
 	var store := SettingsStore.load_current()
-	var deepseek := store.provider == "deepseek"
-	var typed := (_deepseek.text if deepseek else _key.text).strip_edges()
-	var key := typed if typed != "" else (store.deepseek_key if deepseek else store.api_key).strip_edges()
+	var typed := _deepseek.text.strip_edges()
+	var key := typed if typed != "" else store.deepseek_key.strip_edges()
 	if store.provider != "mock" and key == "":
-		_status.text = UiStrings.NEED_DEEPSEEK if deepseek else UiStrings.NEED_KEY_SETTINGS
+		_status.text = UiStrings.NEED_DEEPSEEK
 		_testing = false
 		return
-	SettingsStore.save_value("llm", "deepseek_api_key" if deepseek else "api_key", key)
+	SettingsStore.save_value("llm", "deepseek_api_key", key)
 	LLM.reload_client()
 	var message := UiStrings.LINK_MOCK
 	if store.provider != "mock":
@@ -629,8 +537,8 @@ func _test_connection() -> void:
 
 func _ping_request() -> Dictionary:
 	var timeout := 32.0
-	if LLM.client is GeminiClient:
-		timeout = (LLM.client as GeminiClient).ping_timeout_s
+	if LLM.client is DeepSeekClient:
+		timeout = (LLM.client as DeepSeekClient).ping_timeout_s
 	return {
 		"system": "Верни короткий JSON.",
 		"user": "ping",

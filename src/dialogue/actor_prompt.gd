@@ -33,7 +33,7 @@ static func label_map(rules: RulesEngine, state: Dictionary, character_id: Strin
 	return (labels as Dictionary).duplicate() if labels is Dictionary else {}
 
 
-static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String, player_text: String, turn_lines: Array, extra_lines: Array = [], hearing_hint: String = "") -> Dictionary:
+static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, character_id: String, player_text: String, turn_lines: Array, extra_lines: Array = []) -> Dictionary:
 	var character := _character(case_data, character_id)
 	var stable := _stable(case_data, rules, character)
 	var contract := PromptCopy.text("contract")
@@ -41,14 +41,10 @@ static func build(case_data: Dictionary, rules: RulesEngine, state: Dictionary, 
 	var prefix_blocks: PackedStringArray = [stable, contract, picture["text"], _memory(case_data, rules, state, character_id, false)]
 	var prefix := "\n\n".join(prefix_blocks)
 	var blocks: PackedStringArray = [stable, contract, picture["text"], _memory(case_data, rules, state, character_id, true)]
-	var hint := hearing_hint.strip_edges()
-	# dormant: audio-in is off for DeepSeek. Подсказка слышимости остаётся для запасного Gemini.
-	if hint != "":
-		blocks.append(hint)
 	var turn := _turn(case_data, rules, state, character, player_text, turn_lines, extra_lines)
 	blocks.append(turn)
 	var history := _history(state, character_id)
-	var last := turn if hint == "" else "%s\n\n%s" % [hint, turn]
+	var last := turn
 	var messages: Array = [{"role": "system", "content": prefix}]
 	for row in history:
 		messages.append(row)

@@ -15,12 +15,12 @@ func test_all_config_keys_roundtrip() -> void:
 	var marker := "cfg-%d" % Time.get_ticks_usec()
 	var file := ConfigFile.new()
 	file.set_value("llm", "provider", "gemini")
-	file.set_value("llm", "api_key", marker)
+	file.set_value("llm", "deepseek_api_key", marker)
 	file.set_value("llm", "actor_model", LLMConfig.DEFAULT_DIALOGUE_MODEL)
 	file.set_value("llm", "judge_model", LLMConfig.DEFAULT_DIALOGUE_MODEL)
 	file.set_value("llm", "summary_model", LLMConfig.DEFAULT_DIALOGUE_MODEL)
 	file.set_value("llm", "stt_model", LLMConfig.DEFAULT_DIALOGUE_MODEL)
-	file.set_value("llm", "editor_model", LLMConfig.DEFAULT_EDITOR_MODEL)
+	file.set_value("llm", "editor_model", "legacy")
 	file.set_value("llm", "developer", true)
 	file.set_value("llm", "actor_stream", false)
 	file.set_value("llm", "settings_version", LLMConfig.SETTINGS_VERSION)
@@ -65,13 +65,13 @@ func test_all_config_keys_roundtrip() -> void:
 	assert_eq(file.save(SettingsStore.PATH), OK)
 	SettingsStore.invalidate_cache()
 	var loaded := SettingsStore.load_current()
-	assert_true(loaded.api_key == marker, "ключ не прочитался")
+	assert_true(loaded.deepseek_key == marker, "ключ не прочитался")
 	assert_eq(loaded.dialogue_model, LLMConfig.DEFAULT_DIALOGUE_MODEL)
 	assert_false(loaded.voice_enabled)
 	assert_false(loaded.fillers)
 	assert_true(loaded.on_tap)
 	assert_true(loaded.force_exhausted)
-	assert_eq(loaded.tts_model, "gemini-3.8-flash-tts")
+	assert_eq(loaded.tts_model, InworldTtsBackend.MODEL)
 	assert_false(loaded.mic_enabled)
 	assert_eq(loaded.mic_mode, "hands_free")
 	assert_eq(loaded.mic_key, KEY_F1)
@@ -87,9 +87,9 @@ func test_all_config_keys_roundtrip() -> void:
 	for key in ["actor_model", "judge_model", "summary_model"]:
 		assert_eq(str(again.get_value("llm", key)), LLMConfig.DEFAULT_DIALOGUE_MODEL)
 	assert_eq(str(again.get_value("llm", "stt_model")), LLMConfig.DEFAULT_STT_MODEL)
-	assert_eq(str(again.get_value("llm", "editor_model")), LLMConfig.DEFAULT_EDITOR_MODEL)
+	assert_false(again.has_section_key("llm", "editor_model"))
 	assert_eq(int(again.get_value("llm", "settings_version")), LLMConfig.SETTINGS_VERSION)
-	assert_true(str(again.get_value("llm", "api_key")) == marker, "ключ не записался")
+	assert_true(str(again.get_value("llm", "deepseek_api_key")) == marker, "ключ не записался")
 	assert_eq(int(again.get_value("mic", "key")), KEY_F1)
 	assert_eq(str(again.get_value("voice", "tts_day")), "2026-12-05")
 	assert_eq(str(again.get_value("voice", "limit_note_day")), "2026-12-04")
@@ -126,7 +126,7 @@ func test_empty_or_unknown_falls_back_to_default() -> void:
 	_begin()
 	var file := ConfigFile.new()
 	file.set_value("llm", "settings_version", LLMConfig.SETTINGS_VERSION)
-	file.set_value("llm", "api_key", "   ")
+	file.set_value("llm", "deepseek_api_key", "   ")
 	file.set_value("llm", "actor_model", "no-such-model")
 	file.set_value("llm", "judge_model", "")
 	file.set_value("llm", "summary_model", "also-unknown")
@@ -150,7 +150,7 @@ func test_empty_or_unknown_falls_back_to_default() -> void:
 	assert_eq(file.save(SettingsStore.PATH), OK)
 	SettingsStore.invalidate_cache()
 	var loaded := SettingsStore.load_current()
-	assert_eq(loaded.api_key, "")
+	assert_eq(loaded.deepseek_key, "")
 	assert_eq(loaded.dialogue_model, LLMConfig.DEFAULT_DIALOGUE_MODEL)
 	assert_true(loaded.voice_enabled)
 	assert_true(loaded.fillers)
@@ -169,7 +169,7 @@ func test_empty_or_unknown_falls_back_to_default() -> void:
 	var again := ConfigFile.new()
 	assert_eq(again.load(SettingsStore.PATH), OK)
 	assert_eq(str(again.get_value("llm", "actor_model")), LLMConfig.DEFAULT_DIALOGUE_MODEL)
-	assert_eq(str(again.get_value("llm", "editor_model")), LLMConfig.DEFAULT_EDITOR_MODEL)
+	assert_false(again.has_section_key("llm", "editor_model"))
 	_end()
 
 
@@ -240,7 +240,7 @@ func test_api_key_stays_out_of_logs() -> void:
 	_begin()
 	var marker := "sk-log-%d" % Time.get_ticks_usec()
 	var paid := "sk-paid-%d" % Time.get_ticks_usec()
-	SettingsStore.save_value("llm", "api_key", marker)
+	SettingsStore.save_value("llm", "deepseek_api_key", marker)
 	OS.set_environment("GEMINI_API_KEY_PAID", paid)
 	ErrorLog.write_line("проверка %s и %s" % [marker, paid])
 	var log := ErrorLog.read_text()
@@ -279,18 +279,18 @@ func test_spend_counts_requests_tokens_and_dollars_by_role() -> void:
 	SpendMeter.store_path = "user://spend_roles_test.cfg"
 	if FileAccess.file_exists(SpendMeter.store_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SpendMeter.store_path))
-	SpendMeter.note("gemini-3.5-flash-lite", 1000000, 100, 50, "actor")
-	SpendMeter.note("gemini-3.8-flash-lite-tts", 1000, 0, 0, "")
+	SpendMeter.note("deepseek-flash", 1000000, 100, 50, "actor")
+	SpendMeter.note_audio_seconds(InworldStt.MODEL, 2.0)
 	var roles := SpendMeter.roles()
 	var actor: Dictionary = roles.get("actor", {})
 	assert_eq(int(actor.get("requests", 0)), 1)
 	assert_eq(int(actor.get("prompt_tokens", 0)), 1000000)
 	assert_eq(int(actor.get("output_tokens", 0)), 150)
-	var expected := (1000000.0 * 0.30 + 150.0 * 2.50) / 1000000.0
+	var expected := (1000000.0 * 0.30 + 150.0 * 1.20) / 1000000.0
 	assert_true(absf(float(actor.get("usd", 0.0)) - expected) < 0.000001, "оценка актёра")
-	var tts: Dictionary = roles.get("tts", {})
-	assert_eq(int(tts.get("requests", 0)), 1)
-	assert_true(int(tts.get("prompt_tokens", 0)) > 0)
+	var stt: Dictionary = roles.get("stt", {})
+	assert_eq(int(stt.get("requests", 0)), 1)
+	assert_true(float(stt.get("usd", 0)) > 0)
 	var today := SpendMeter.today()
 	assert_eq(int(today.get("requests", 0)), 2)
 	assert_true(int(today.get("prompt_tokens", 0)) >= 1000000)
@@ -303,7 +303,7 @@ func test_spend_counts_requests_tokens_and_dollars_by_role() -> void:
 func test_settings_screen_applies_key_scale_and_shows_secret_only_on_demand() -> void:
 	_begin()
 	var marker := "sk-show-%d" % Time.get_ticks_usec()
-	SettingsStore.save_value("llm", "api_key", marker)
+	SettingsStore.save_value("llm", "deepseek_api_key", marker)
 	SettingsStore.save_value("llm", "developer", false)
 	var tree := Engine.get_main_loop() as SceneTree
 	var screen: Node = load("res://ui/screens/settings.tscn").instantiate()
@@ -318,10 +318,10 @@ func test_settings_screen_applies_key_scale_and_shows_secret_only_on_demand() ->
 	for node in screen.find_children("*", "OptionButton", true, false):
 		pickers += 1
 	assert_eq(pickers, 0)
-	var field := screen.find_child("KeyField", true, false) as LineEdit
+	var field := screen.find_child("DeepSeekKeyField", true, false) as LineEdit
 	assert_true(field.secret)
 	assert_eq(field.text, "")
-	var show := screen.find_child("ShowKeyButton", true, false) as Button
+	var show := screen.find_child("ShowDeepSeekKeyButton", true, false) as Button
 	show.pressed.emit()
 	assert_false(field.secret)
 	assert_true(field.text == marker, "показать не подставило ключ")
@@ -386,6 +386,43 @@ func test_f1_holds_the_microphone_and_space_does_not() -> void:
 	screen._arm_token += 1
 	screen._space_down = false
 	screen.free()
+	_end()
+
+
+func test_legacy_region_and_provider_migration_is_idempotent() -> void:
+	_begin()
+	for old_us in ["", "old-us"]:
+		var file := ConfigFile.new()
+		file.set_value("llm", "settings_version", 16)
+		file.set_value("llm", "provider", "gemini")
+		file.set_value("llm", "inworld_api_key", "old-eu")
+		file.set_value("llm", "inworld_stt_api_key", old_us)
+		file.set_value("llm", "deepseek_api_key", "existing")
+		file.set_value("llm", "editor_model", "retired")
+		file.set_value("voice", "engine", "gemini")
+		file.set_value("mic", "mode", "hands_free")
+		file.set_value("mic", "pause_ms", 1200)
+		file.set_value("mic", "merged", true)
+		file.set_value("ui", "last_case_id", "saved-case")
+		assert_eq(file.save(SettingsStore.PATH), OK)
+		SettingsStore.invalidate_cache()
+		var store := SettingsStore.load_current()
+		assert_true(store.inworld_key == old_us)
+		assert_true(store.deepseek_key == "existing")
+		assert_eq(store.provider, "deepseek")
+		assert_eq(store.voice_engine, "inworld")
+		assert_eq(store.mic_mode, "hands_free")
+		assert_eq(store.mic_pause_ms, 1200)
+		assert_false(store.mic_merged)
+		file.clear()
+		file.load(SettingsStore.PATH)
+		assert_eq(file.get_value("ui", "last_case_id"), "saved-case")
+		assert_false(file.has_section_key("llm", "editor_model"))
+		var digest := FileAccess.get_sha256(SettingsStore.PATH)
+		SettingsStore.invalidate_cache()
+		LLMConfig.invalidate_cache()
+		assert_true(SettingsStore.load_current().inworld_key == old_us)
+		assert_eq(FileAccess.get_sha256(SettingsStore.PATH), digest)
 	_end()
 
 

@@ -1,6 +1,6 @@
 class_name ReplyStream
 extends RefCounted
-## Поток ответа актёра: SSE Gemini и пошаговое чтение JSON.
+## Поток ответа актёра: SSE DeepSeek и пошаговое чтение JSON.
 ## Поле закрыто, когда его значение дописано, даже если объект ещё нет.
 ## Обрыв хвоста после reply — не ошибка разбора: reply остаётся.
 
@@ -8,8 +8,6 @@ extends RefCounted
 var finish_reason := ""
 var blocked := false
 var usage: Dictionary = {}
-## gemini — candidates[].content.parts[].text. openai — choices[0].delta.content.
-var wire := "gemini"
 
 var _pending := PackedByteArray()
 var _sse := ""
@@ -29,7 +27,6 @@ func reset() -> void:
 	finish_reason = ""
 	blocked = false
 	usage = {}
-	wire = "gemini"
 
 
 func push_bytes(chunk: PackedByteArray) -> String:
@@ -40,7 +37,7 @@ func push_bytes(chunk: PackedByteArray) -> String:
 	if decoded == "":
 		return ""
 	_sse += decoded
-	return _take_sse(false)
+	return _take_openai(false)
 
 
 func finish() -> String:
@@ -48,7 +45,7 @@ func finish() -> String:
 	if not _pending.is_empty():
 		_sse += _pending.get_string_from_utf8()
 		_pending = PackedByteArray()
-	tail = _take_sse(true)
+	tail = _take_openai(true)
 	_rescan()
 	return tail
 
@@ -78,17 +75,6 @@ func broken() -> bool:
 
 func complete() -> bool:
 	return _complete
-
-
-func _take_sse(flush: bool) -> String:
-	if wire == "openai":
-		return _take_openai(flush)
-	var added := ""
-	for event in _events(flush):
-		added += _event_text(event)
-	if added != "":
-		push_text(added)
-	return added
 
 
 func _take_openai(flush: bool) -> String:
@@ -135,74 +121,6 @@ func _openai_line(line: String) -> String:
 	if str(delta.get("reasoning_content", "")) != "":
 		return ""
 	return str(delta.get("content", ""))
-
-
-func _events(flush: bool) -> PackedStringArray:
-	var held := ""
-	var body := _sse
-	if not flush and body.ends_with("\r"):
-		held = "\r"
-		body = body.substr(0, body.length() - 1)
-	var normalized := body.replace("\r\n", "\n").replace("\r", "\n")
-	var events := PackedStringArray()
-	var start := 0
-	while true:
-		var idx := normalized.find("\n\n", start)
-		if idx < 0:
-			break
-		events.append(normalized.substr(start, idx - start))
-		start = idx + 2
-	var tail := normalized.substr(start)
-	if flush:
-		if tail.strip_edges() != "":
-			events.append(tail)
-		_sse = ""
-	else:
-		_sse = tail + held
-	return events
-
-
-func _event_text(event: String) -> String:
-	var data := ""
-	for line in event.split("\n", false):
-		if line.begins_with("data:"):
-			var piece := line.substr(5).strip_edges()
-			data += piece
-	if data == "" or data == "[DONE]":
-		return ""
-	var parsed: Variant = JSON.parse_string(data)
-	if parsed is not Dictionary:
-		return ""
-	var root := parsed as Dictionary
-	if root.get("usageMetadata") is Dictionary:
-		usage = (root.get("usageMetadata") as Dictionary).duplicate(true)
-	var feedback: Dictionary = root.get("promptFeedback", {}) if root.get("promptFeedback") is Dictionary else {}
-	if str(feedback.get("blockReason", "")) != "":
-		blocked = true
-	var found := ""
-	var candidates: Variant = root.get("candidates", [])
-	if candidates is Array:
-		for candidate in candidates:
-			if candidate is not Dictionary:
-				continue
-			var finish := str((candidate as Dictionary).get("finishReason", ""))
-			if finish != "":
-				finish_reason = finish
-			if finish == "SAFETY" or finish == "PROHIBITED_CONTENT" or finish == "BLOCKLIST":
-				blocked = true
-			var content: Variant = (candidate as Dictionary).get("content", {})
-			if content is not Dictionary:
-				continue
-			var parts: Variant = (content as Dictionary).get("parts", [])
-			if parts is not Array:
-				continue
-			for part in parts:
-				if part is not Dictionary:
-					continue
-				if (part as Dictionary).get("thought", false) == true:
-					continue
-				found += str((part as Dictionary).get("text", ""))
-	return found
 
 
 func _take_utf8() -> String:

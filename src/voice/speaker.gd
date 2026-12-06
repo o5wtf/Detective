@@ -52,13 +52,13 @@ func apply_settings() -> void:
 	enabled = store.voice_enabled
 	if backend == null:
 		use_backend(_make_backend())
+	if backend is InworldTtsBackend:
+		(backend as InworldTtsBackend).api_key = store.inworld_key
 	if not enabled:
 		stop_and_clear()
 
 
 func _make_backend() -> SpeechBackend:
-	if SettingsStore.load_current().voice_engine == "gemini":
-		return VoiceOut.new()
 	return InworldTtsBackend.new()
 
 
@@ -129,7 +129,7 @@ func has_cache(text: String, voice: String, style: String) -> bool:
 	var spoken := SpeechText.clean(text)
 	if spoken == "":
 		return false
-	return not TtsCache.read(TtsCache.key_for("", voice, style, spoken)).is_empty()
+	return not TtsCache.read(InworldTtsBackend._cache_key(spoken, voice, style)).is_empty()
 
 
 func can_play(text: String, voice: String, style: String) -> bool:
@@ -265,8 +265,9 @@ func _play_filler(agent_id: String, token: int) -> void:
 	if speaking or filler_playing:
 		return
 	if backend != null and backend.has_method("capture_line"):
-		var pack := InworldSteering.pack_stable(voice)
-		var made: Dictionary = await backend.capture_line(text, InworldVoices.voice_id(voice), pack)
+		var inworld_voice := _voice_for(agent_id)
+		var pack := InworldSteering.pack_stable(inworld_voice)
+		var made: Dictionary = await backend.capture_line(text, inworld_voice, pack)
 		if token != _filler_token or not made.get("ok", false):
 			return
 		var pcm: PackedByteArray = made.get("pcm", PackedByteArray())
@@ -275,33 +276,6 @@ func _play_filler(agent_id: String, token: int) -> void:
 			return
 		_start_filler_stream(made_wav, text)
 		return
-	if _tts() == null:
-		return
-	var synth: Dictionary = await FillerSynth.ensure(voice, text, false, Callable(self, "_fetch_filler"))
-	if token != _filler_token or queue.current_id != "":
-		return
-	if not synth.get("ok", false):
-		return
-	var pcm: PackedByteArray = synth.get("pcm", PackedByteArray())
-	var made := _wav_from_pcm(pcm)
-	if made.data.is_empty():
-		return
-	_start_filler_stream(made, text)
-
-
-func _fetch_filler(model: String, voice: String, text: String) -> Dictionary:
-	var synth := _tts()
-	if synth == null:
-		return {"ok": false, "error": "system", "pcm": PackedByteArray()}
-	return await synth.capture_filler(text, voice, model)
-
-
-func _tts() -> GeminiTtsBackend:
-	if backend is GeminiTtsBackend:
-		return backend
-	if backend is VoiceOut:
-		return (backend as VoiceOut).gemini
-	return null
 
 
 func _person(agent_id: String):
@@ -526,7 +500,8 @@ func _on_error(line_id: String, kind: String) -> void:
 func _voice_for(agent_id: String) -> String:
 	if Game.case_data == null:
 		return ""
-	return VoiceCast.voice_for(_person(agent_id))
+	var person = _person(agent_id)
+	return str(InworldVoices.resolve(person).id) if person is Dictionary else VoiceCast.voice_for(person)
 
 
 func _style_for(_agent_id: String) -> String:
@@ -612,8 +587,6 @@ func _on_case_opened() -> void:
 		TtsCache.set_pins(GreetingPlan.pin_keys(Game.case_data))
 	var store := SettingsStore.load_current()
 	if not enabled or store.on_tap:
-		return
-	if store.voice_engine != "gemini" and store.voice_engine != "inworld":
 		return
 	var token := _prefetch_token
 	for job in GreetingPlan.jobs(Game.case_data, true, true):

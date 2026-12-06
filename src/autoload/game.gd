@@ -472,13 +472,14 @@ func character_form(character_id: String, form: String) -> String:
 
 
 func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArray = PackedByteArray(), from_mic: bool = false) -> bool:
+	if not wav.is_empty():
+		return false
 	var trimmed := player_text.strip_edges()
-	var voice := wav.size() > 44
-	var spoken := from_mic and not voice and trimmed != ""
+	var spoken := from_mic and trimmed != ""
 	var empty_action := action.is_empty()
 	if not _playing or is_busy or _rules == null:
 		return false
-	if empty_action and trimmed == "" and not voice:
+	if empty_action and trimmed == "":
 		return false
 	clear_notebook_badges()
 	if uses_stub():
@@ -488,7 +489,7 @@ func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArr
 			"notice": UiStrings.NEED_KEY_SETTINGS,
 			"retry": false,
 			"settings": true,
-			"restore": "" if voice else trimmed,
+			"restore": trimmed,
 			"action": action.duplicate(true),
 			"typing": false,
 		}
@@ -501,22 +502,19 @@ func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArr
 	if FillerBank.allowed() and DisplayServer.get_name() != "headless":
 		Speaker.arm_filler(current_character_id())
 	var shown := trimmed
-	if voice:
-		shown = UiStrings.mic_line("")
-	elif spoken:
+	if spoken:
 		shown = UiStrings.mic_line(trimmed)
 	pending = {
 		"player": shown,
 		"typing": true,
 		"action": action.duplicate(true),
-		"restore": "" if voice else trimmed,
+		"restore": trimmed,
 		"notice": "",
 		"retry": false,
 		"settings": false,
 		"spoken": spoken,
-		"wav": wav if voice else PackedByteArray(),
 	}
-	_live(token, action.duplicate(true), trimmed, wav if voice else PackedByteArray(), spoken)
+	_live(token, action.duplicate(true), trimmed, spoken)
 	return true
 
 
@@ -551,9 +549,8 @@ func _apply_stub(action: Dictionary, trimmed: String) -> bool:
 	return save_now()
 
 
-func _live(token: int, action: Dictionary, trimmed: String, wav: PackedByteArray = PackedByteArray(), spoken: bool = false) -> void:
+func _live(token: int, action: Dictionary, trimmed: String, spoken: bool = false) -> void:
 	var id := current_character_id()
-	var voice := wav.size() > 44
 	var turn := _rules.apply(_party, id, action)
 	var draft: Dictionary = turn.get("state")
 	TurnSession.note_memory(draft, id, action, turn, _rules)
@@ -565,12 +562,11 @@ func _live(token: int, action: Dictionary, trimmed: String, wav: PackedByteArray
 		turn["turn_event"] = events
 	var box := {
 		"logged": false,
-		"voice": voice or spoken,
-		"words": "" if voice else trimmed,
-		"shown": UiStrings.mic_line(trimmed if spoken else "") if (voice or spoken) else trimmed,
+		"voice": spoken,
+		"words": trimmed,
+		"shown": UiStrings.mic_line(trimmed) if spoken else trimmed,
 	}
-	_session.wav = wav if voice else PackedByteArray()
-	_session.wav_seconds = _wav_seconds(_session.wav)
+	_session.from_mic = spoken
 	_session.judge_client = _judge_client()
 	_session.prepare = func(oral: Dictionary) -> Dictionary:
 		var merged := action.duplicate(true)
@@ -586,21 +582,6 @@ func _live(token: int, action: Dictionary, trimmed: String, wav: PackedByteArray
 			events.append(denial)
 			next["turn_event"] = events
 		return {"draft": next_state, "turn": next, "action": merged}
-	_session.on_transcript = func(words: String) -> void:
-		if token != _turn_token or _session == null:
-			return
-		var clean := words.strip_edges()
-		if clean == "":
-			return
-		box["words"] = clean
-		box["shown"] = UiStrings.mic_line(clean)
-		if box["logged"]:
-			_patch_player(_session.draft, id, str(box["shown"]), clean)
-			_party = _session.draft
-			state = _party
-		else:
-			pending["player"] = str(box["shown"])
-		turn_settled.emit()
 	_session.on_reply = func(partial: Dictionary) -> void:
 		if box["logged"] or token != _turn_token or _session == null:
 			return
@@ -645,10 +626,9 @@ func _live(token: int, action: Dictionary, trimmed: String, wav: PackedByteArray
 			"notice": str(result.get("notice", UiStrings.NO_ANSWER)),
 			"retry": retry,
 			"settings": result.get("settings", false) == true,
-			"restore": "" if voice else trimmed,
+			"restore": trimmed,
 			"action": action,
 			"typing": false,
-			"wav": wav if voice and retry else PackedByteArray(),
 		}
 		is_busy = false
 		_flush_fold()
@@ -750,7 +730,7 @@ func _retire_fold() -> void:
 ## Отдельный клиент, чтобы сжатие не занимало очередь хода.
 func _separate_llm() -> bool:
 	var provider := LLMConfig.load_settings().provider
-	return provider == "deepseek" or provider == "gemini"
+	return provider == "deepseek"
 
 
 func _ensure_role(current: LLMClient) -> LLMClient:
@@ -974,12 +954,6 @@ func _merge_oral(action: Dictionary, oral: Dictionary) -> void:
 				rows.append(id)
 		if not rows.is_empty():
 			action[key] = rows
-
-
-func _wav_seconds(wav: PackedByteArray) -> float:
-	if wav.size() <= 44:
-		return 0.0
-	return float(wav.size() - 44) / 2.0 / float(VoiceAudio.UPLOAD_RATE)
 
 
 func _player_texts(fallback: String, result: Dictionary, box: Dictionary) -> Dictionary:
@@ -1342,7 +1316,7 @@ func note_voice_limit(character_id: String, host: Variant = null) -> void:
 
 
 func _append_voice_limit(character_id: String, target: Dictionary) -> bool:
-	var day := PacificTime.local_day(VoiceBudget.now())
+	var day := PacificTime.local_day(int(Time.get_unix_time_from_system()))
 	var file := ConfigFile.new()
 	var marked := ""
 	if file.load(SettingsStore.PATH) == OK:
@@ -1365,7 +1339,7 @@ func _offer_voice(character_id: String, text: String, style: String, line_id: St
 	if spoken == "":
 		return
 	if pin:
-		TtsCache.pin(TtsCache.key_for("", voice, style, spoken))
+		TtsCache.pin(InworldTtsBackend._cache_key(spoken, voice, style))
 	if Speaker.has_cache(text, voice, style):
 		Speaker.speak_line(line_id, text, voice, style)
 		return
@@ -1380,16 +1354,12 @@ func _line_style(character_id: String, emotion: String, strength: String) -> Str
 
 
 func _speech_voice(character: Dictionary) -> String:
-	if SettingsStore.load_current().voice_engine == "inworld":
-		return str(InworldVoices.resolve(character).get("id", ""))
-	return VoiceCast.voice_of(character)
+	return str(InworldVoices.resolve(character).id)
 
 
 func _speech_style(character_id: String, emotion: String, strength: String, nuance: String, sound: String, delivery: String) -> String:
 	var character := _character_dict(character_id)
-	if SettingsStore.load_current().voice_engine == "inworld":
-		return InworldSteering.pack(character, emotion, strength, nuance, sound, delivery)
-	return SpeechStyle.compose(VoiceCast.manner_of(character), emotion, strength)
+	return InworldSteering.pack(character, emotion, strength, nuance, sound, delivery)
 
 
 func _character_dict(character_id: String) -> Dictionary:

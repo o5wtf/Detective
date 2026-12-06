@@ -85,7 +85,7 @@ const RETRY := "Повторить"
 const SHOW_KEY := "Показать"
 const HIDE_KEY := "Скрыть"
 const TEST_LINK := "Проверить связь"
-const KEY_LABEL := "Ключ Gemini API"
+const KEY_LABEL := "Ключ API"
 const DEEPSEEK_KEY_LABEL := "Ключ DeepSeek"
 const INWORLD_KEY_LABEL := "Ключ Inworld"
 const MODEL_LABEL := "Модель диалога"
@@ -161,10 +161,10 @@ const VOICE_MUTE := "🔇"
 const SPEND_LABEL := "Расход"
 const SCALE_LABEL := "Масштаб текста"
 const MOCK_LABEL := "Офлайн-отладка (без модели)"
-const KEY_HINT := "Ключ нужен для живого допроса. Его берут в Google AI Studio → Get API key. Ключ не пишется в журнал."
+const KEY_HINT := "Ключ нужен для живого допроса. Используется ключ DeepSeek. Ключ не пишется в журнал."
 const KEY_PLACEHOLDER := "Вставьте ключ"
 const KEY_SAVED_PLACEHOLDER := "Ключ сохранён"
-const MODEL_PLACEHOLDER := "по умолчанию gemini-3.5-flash-lite"
+const MODEL_PLACEHOLDER := "по умолчанию deepseek-flash"
 const QUESTION_PLACEHOLDER := "Ваш вопрос…"
 const ALL_AGENTS := "все"
 const NO_EVIDENCE := "Открытых улик пока нет."
@@ -210,10 +210,10 @@ const CHOOSE := "выбрать…"
 const NEWS := "есть новое"
 const NEW_MARK := "новое"
 const LINK_OK := "Связь есть"
-const NEED_KEY := "Для игры нужен ключ Gemini API"
+const NEED_KEY := "Для игры нужен ключ API"
 const NEED_DEEPSEEK := "Для игры нужен ключ DeepSeek"
 const DEEPSEEK_BALANCE := "На счёте DeepSeek нет средств"
-const NEED_KEY_SETTINGS := "Нужен ключ Gemini API. Проверьте его в настройках"
+const NEED_KEY_SETTINGS := "Нужен ключ API. Проверьте его в настройках"
 const NO_SERVICE := "Нет связи с сервисом. Проверьте интернет"
 const NO_ANSWER := "Не удалось получить ответ"
 const REPHRASE_TURN := "Персонаж не смог ответить на это. Попробуйте переформулировать"
@@ -341,7 +341,7 @@ static func mic_pause_label(ms: int) -> String:
 
 
 static func voice_left(count: int) -> String:
-	return "Озвучек на сегодня осталось примерно: %d" % count
+	return "Символов озвучки осталось на сегодня: %d" % count
 
 
 static func spend_role(role: String) -> String:

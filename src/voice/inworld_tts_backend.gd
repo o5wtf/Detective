@@ -1,12 +1,11 @@
 class_name InworldTtsBackend
 extends SpeechBackend
-## HTTP-поток Inworld TTS-2, EU. PCM без заголовка. Ключ в журнал не пишется.
-## gemini_tts_backend.gd не трогаем: это отдельный бэкенд.
+## HTTP-поток Inworld TTS-2, US. PCM без заголовка. Ключ в журнал не пишется.
 
 
 const MODEL := "inworld-tts-2"
-const HOST := "api.eu.inworld.ai"
-const URL := "https://api.eu.inworld.ai/tts/v1/voice:stream"
+const HOST := "api.inworld.ai"
+const URL := "https://api.inworld.ai/tts/v1/voice:stream"
 const SAMPLE_RATE := 24000
 const DAILY_CHARS := 60000
 const TIMEOUT_S := 20.0
@@ -94,12 +93,12 @@ func _synthesize(text: String, voice_hint: String, style: String) -> Dictionary:
 	var plan := InworldSteering.unpack(style)
 	var payload := InworldSteering.spoken_text(text, style)
 	var count := payload.length()
-	if SpendMeter.chars_today() + count > DAILY_CHARS:
-		return {"ok": false, "error": "quota_daily", "pcm": PackedByteArray()}
 	var key := _cache_key(text, voice, style)
 	var cached := TtsCache.read(key)
 	if not cached.is_empty():
 		return {"ok": true, "error": "", "pcm": cached}
+	if SpendMeter.chars_today() + count > DAILY_CHARS:
+		return {"ok": false, "error": "quota_daily", "pcm": PackedByteArray()}
 	var body := build_body(payload, voice, float(plan.get("rate", 1.0)), str(plan.get("delivery", "BALANCED")), _context(voice))
 	var outcome: Dictionary = await _post(body)
 	if _stopped:
@@ -194,13 +193,13 @@ func _context(voice: String) -> Array:
 
 static func _cache_key(text: String, voice: String, style: String) -> String:
 	var plan := InworldSteering.unpack(style)
-	var tone := "iw1|%s|%.2f|%s|%s" % [
+	var tone := "iw-us|%s|%.2f|%s|%s" % [
 		str(plan.get("delivery", "")),
 		float(plan.get("rate", 1.0)),
 		str(plan.get("words", "")),
 		str(plan.get("sound", "")),
 	]
-	return TtsCache.key_for("", "iw1|%s" % InworldVoices.voice_id(voice), tone, text)
+	return TtsCache.key_for("", "iw-us|%s" % InworldVoices.voice_id(voice), tone, text)
 
 
 static func build_body(text: String, voice_id: String, rate: float, delivery: String, context: Array) -> String:
