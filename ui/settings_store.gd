@@ -12,8 +12,9 @@ const TTS_MODELS: PackedStringArray = [
 var provider: String = "deepseek"
 var api_key: String = ""
 var deepseek_key: String = ""
-var groq_key: String = ""
+var _legacy_groq_key: String = ""
 var inworld_key: String = ""
+var inworld_stt_key: String = ""
 var dialogue_model: String = LLMConfig.DEFAULT_DIALOGUE_MODEL
 var text_scale: float = 1.0
 ## Строка времени хода. Пока экран допроса не собран, флаг просто хранится.
@@ -30,8 +31,9 @@ var mic_mode: String = "push_to_talk"
 var mic_key: int = KEY_SPACE
 var mic_pause_ms: int = 700
 var developer: bool = false
-## Распознавание одно — Gemini. Старый ключ mic/stt при переносе удаляется.
-var stt_backend: String = "gemini"
+var stt_backend: String:
+	get:
+		return voice_engine
 var mic_merged: bool = false
 var fillers: bool = true
 ## Реплики сами не звучат: только кнопка ▶. Приветствия и междометия тоже молчат.
@@ -61,11 +63,16 @@ static func load_current() -> SettingsStore:
 	store.provider = config.provider
 	store.api_key = config.api_key
 	store.deepseek_key = config.deepseek_key
-	store.groq_key = config.groq_key
 	store.inworld_key = config.inworld_key
+	store.inworld_stt_key = config.inworld_stt_key
 	store.dialogue_model = config.dialogue_model
 	var file := ConfigFile.new()
 	var loaded := file.load(PATH) == OK
+	store._legacy_groq_key = str(file.get_value("llm", "groq_api_key", "")).strip_edges()
+	if store._legacy_groq_key == "" and OS.is_debug_build() and FileAccess.file_exists("res://config/dev.cfg"):
+		var dev := ConfigFile.new()
+		if dev.load("res://config/dev.cfg") == OK:
+			store._legacy_groq_key = str(dev.get_value("llm", "groq_api_key", "")).strip_edges()
 	if loaded and file.has_section_key("ui", "text_scale"):
 		store.text_scale = scale_of(file.get_value("ui", "text_scale"))
 	if loaded and file.has_section_key("llm", "timing_debug"):
@@ -105,8 +112,9 @@ func detached() -> SettingsStore:
 	copy.provider = provider
 	copy.api_key = api_key
 	copy.deepseek_key = deepseek_key
-	copy.groq_key = groq_key
 	copy.inworld_key = inworld_key
+	copy.inworld_stt_key = inworld_stt_key
+	copy._legacy_groq_key = _legacy_groq_key
 	copy.dialogue_model = dialogue_model
 	copy.text_scale = text_scale
 	copy.timing_debug = timing_debug
@@ -119,12 +127,15 @@ func detached() -> SettingsStore:
 	copy.mic_key = mic_key
 	copy.mic_pause_ms = mic_pause_ms
 	copy.developer = developer
-	copy.stt_backend = stt_backend
 	copy.mic_merged = mic_merged
 	copy.fillers = fillers
 	copy.on_tap = on_tap
 	copy.force_exhausted = force_exhausted
 	return copy
+
+
+func redaction_keys() -> PackedStringArray:
+	return PackedStringArray([api_key, deepseek_key, inworld_key, inworld_stt_key, _legacy_groq_key, OS.get_environment("GROQ_API_KEY")])
 
 
 static func _file_hash() -> String:
@@ -154,10 +165,6 @@ static func wants_fast_voice() -> bool:
 
 static func fast_voice_on(merged: bool, actor_model: String) -> bool:
 	return merged and ModelCatalog.supports(actor_model, "audio_in")
-
-
-static func canonical_stt(_backend: String) -> String:
-	return "gemini"
 
 
 static func actor_streams() -> bool:
@@ -231,7 +238,7 @@ static func set_last_case_id(case_id: String) -> void:
 static func save_value(section: String, key: String, value: Variant) -> void:
 	var file := ConfigFile.new()
 	file.load(PATH)
-	if section == "llm" and (key == "api_key" or key == "deepseek_api_key" or key == "groq_api_key" or key == "inworld_api_key"):
+	if section == "llm" and (key == "api_key" or key == "deepseek_api_key" or key == "inworld_api_key" or key == "inworld_stt_api_key"):
 		value = str(value).strip_edges()
 	elif section == "ui" and key == "text_scale":
 		value = scale_of(value)
@@ -346,8 +353,8 @@ static func _env_signature() -> String:
 	return "%s|%s|%s|%s" % [
 		OS.get_environment("GEMINI_API_KEY"),
 		OS.get_environment("DEEPSEEK_API_KEY"),
-		OS.get_environment("GROQ_API_KEY"),
 		OS.get_environment("INWORLD_API_KEY"),
+		OS.get_environment("INWORLD_STT_API_KEY"),
 	]
 
 

@@ -116,7 +116,7 @@ func _assert_flash_model_migrates() -> void:
 	assert_false(check.has_section_key("mic", "stt_offline"))
 	assert_false(bool(check.get_value("mic", "merged", true)))
 	assert_eq(str(check.get_value("llm", "actor_model", "")), "deepseek-flash")
-	assert_eq(str(check.get_value("llm", "stt_model", "")), "whisper-large-v3-turbo")
+	assert_eq(str(check.get_value("llm", "stt_model", "")), "inworld/inworld-stt-1")
 	assert_false(check.has_section_key("llm", "dialogue_model"))
 	if previous == "":
 		DirAccess.remove_absolute(path)
@@ -156,3 +156,12 @@ func _assert_removed_dialogue_model_migrates() -> void:
 		restore.close()
 	LLMConfig.invalidate_cache()
 	SettingsStore.invalidate_cache()
+
+
+func test_inworld_stt_uses_a_separate_regional_key() -> void:
+	var old := LLMConfig.from_sources("[llm]\ninworld_api_key=\"existing-eu\"\n", "", "", false, {"INWORLD_STT_API_KEY": ""})
+	assert(old.inworld_key == "existing-eu")
+	assert(old.inworld_stt_key == "")
+	var configured := LLMConfig.from_sources("[llm]\ninworld_api_key=\"existing-eu\"\n", "", "", false, {"INWORLD_STT_API_KEY": "regional-us"})
+	assert(configured.inworld_key == "existing-eu")
+	assert(configured.detached().inworld_stt_key == "regional-us")

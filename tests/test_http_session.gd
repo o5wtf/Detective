@@ -241,3 +241,35 @@ class DropLink:
 
 	func close() -> void:
 		status = HTTPClient.STATUS_DISCONNECTED
+
+
+class SyncLink extends ScriptedLink:
+	var method := -1
+	var path := ""
+
+	func request(verb: int, target: String, headers: PackedStringArray, body: String) -> int:
+		method = verb
+		path = target
+		return super.request(verb, target, headers, body)
+
+	func get_response_code() -> int:
+		return 403
+
+
+func test_inworld_transport_posts_to_the_standard_stt_endpoint() -> void:
+	var made := PackedStringArray()
+	var link := SyncLink.new()
+	HttpSession.reset()
+	HttpSession.maker = func(host: String) -> SyncLink:
+		made.append(host)
+		return link
+	var heard := InworldStt.new()
+	heard.api_key = str(Time.get_ticks_usec())
+	var result := await heard.transcribe(VoiceAudio.wav_bytes(VoiceAudio.tone(8000, 5000), 16000))
+	assert_eq(made, PackedStringArray(["api.inworld.ai"]))
+	assert_eq(link.method, HTTPClient.METHOD_POST)
+	assert_eq(link.path, "/stt/v1/transcribe")
+	assert_eq(result.error, "auth")
+	heard.free()
+	HttpSession.reset()
+	HttpSession.maker = Callable()

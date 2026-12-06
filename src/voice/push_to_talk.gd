@@ -37,6 +37,7 @@ var _generation: int = 0
 func press() -> bool:
 	if not enabled or not screen_active or locked or character_busy or _holding:
 		return false
+	retry_visible.emit(false)
 	clip.begin()
 	_holding = true
 	_set_state(STATE_LISTENING)
@@ -125,6 +126,8 @@ func retry() -> void:
 		return
 	if last_wav.is_empty():
 		return
+	retry_visible.emit(false)
+	TurnTiming.begin(_backend_name())
 	await _recognize(last_wav)
 
 
@@ -241,6 +244,8 @@ func _polish(text: String) -> String:
 
 
 func _apply_hint() -> void:
+	if stt is InworldStt:
+		return
 	var hint := ""
 	if hint_source.is_valid():
 		hint = str(hint_source.call())
@@ -254,7 +259,7 @@ func _case_language() -> String:
 
 
 func _backend_name() -> String:
-	return "gemini"
+	return "inworld" if stt is InworldStt and not SettingsStore.wants_fast_voice() else "gemini"
 
 
 func _live(token: int) -> bool:

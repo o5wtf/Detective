@@ -91,7 +91,7 @@ static func arm(backend: SttBackend, hint_text: String, language: String) -> voi
 		return
 	if backend is GeminiStt:
 		var cloud := backend as GeminiStt
-		cloud.model = LLMConfig.load_settings().stt_model
+		cloud.model = MODEL
 		cloud.prompt_language = language if language.strip_edges() != "" else "ru"
 	if backend.has_method("set_hint"):
 		backend.set_hint(hint_text)

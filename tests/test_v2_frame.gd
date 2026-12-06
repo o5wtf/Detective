@@ -32,7 +32,7 @@ func test_old_config_keeps_the_key_and_drops_removed_fields() -> void:
 	assert_false(bool(check.get_value("mic", "merged", true)))
 	assert_eq(str(check.get_value("llm", "actor_model", "")), "deepseek-flash")
 	assert_eq(str(check.get_value("llm", "judge_model", "")), "deepseek-flash")
-	assert_eq(str(check.get_value("llm", "stt_model", "")), "whisper-large-v3-turbo")
+	assert_eq(str(check.get_value("llm", "stt_model", "")), "inworld/inworld-stt-1")
 	assert_eq(int(check.get_value("llm", "settings_version", 0)), LLMConfig.SETTINGS_VERSION)
 	_restore(path, previous)
 

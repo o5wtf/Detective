@@ -117,7 +117,7 @@ func test_status_lines_and_voice_log_cover_the_mic() -> void:
 	input.free()
 
 
-func test_saved_android_backend_becomes_gemini() -> void:
+func test_saved_android_backend_uses_default_voice_engine() -> void:
 	var path := "user://config.cfg"
 	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
 	var file := ConfigFile.new()
@@ -127,7 +127,7 @@ func test_saved_android_backend_becomes_gemini() -> void:
 	file.set_value("mic", "stt", "system")
 	file.save(path)
 	var loaded := SettingsStore.load_current()
-	assert_eq(loaded.stt_backend, "gemini")
+	assert_eq(loaded.stt_backend, "inworld")
 	var check := ConfigFile.new()
 	assert_eq(check.load(path), OK)
 	assert_false(check.has_section_key("mic", "stt"))
@@ -147,7 +147,7 @@ func test_settings_version_and_mic_defaults_stay() -> void:
 	assert_true(store.mic_enabled)
 	assert_eq(store.mic_mode, "push_to_talk")
 	assert_eq(store.mic_pause_ms, 700)
-	assert_eq(store.stt_backend, "gemini")
+	assert_eq(store.stt_backend, "inworld")
 
 
 func test_ci_builds_android_only() -> void:

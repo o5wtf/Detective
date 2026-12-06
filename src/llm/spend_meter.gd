@@ -110,9 +110,8 @@ static func today() -> Dictionary:
 
 ## Inworld TTS-2: $25 за 1 млн символов. Список не сверялся живым ключом.
 const INWORLD_USD_PER_MILLION_CHARS := 25.0
-## Groq whisper-large-v3-turbo: $0.04 за час звука, минимум 10 секунд.
-const GROQ_USD_PER_HOUR := 0.04
-const GROQ_MIN_SECONDS := 10.0
+## Inworld STT-1, On-Demand: USD за час, учёт по секундам (inworld.ai/pricing).
+const INWORLD_STT_USD_PER_HOUR := 0.15
 
 
 static func chars_today() -> int:
@@ -147,16 +146,10 @@ static func note_chars(model: String, chars: int) -> void:
 
 
 static func note_audio_seconds(model: String, seconds: float) -> void:
-	var heard := maxf(seconds, 0.0)
-	if heard <= 0.0:
+	if model != LLMConfig.DEFAULT_STT_MODEL or seconds <= 0.0:
 		return
-	var billed := heard
-	var cost := 0.0
-	if model == "whisper-large-v3-turbo":
-		billed = maxf(heard, GROQ_MIN_SECONDS)
-		cost = billed / 3600.0 * GROQ_USD_PER_HOUR
-	if cost <= 0.0:
-		return
+	var cost := ceilf(seconds) / 3600.0 * INWORLD_STT_USD_PER_HOUR
+	_add_today(1, cost)
 	session_usd += cost
 	session_stt_usd += cost
 	_add_total(cost)
