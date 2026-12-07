@@ -135,23 +135,6 @@ class _Turn:
 		}
 
 
-class _Fetch:
-	extends RefCounted
-
-	var models: PackedStringArray = PackedStringArray()
-	var mode: String = "ok"
-	var tries: int = 0
-
-	func one(model: String, _voice: String, _text: String) -> Dictionary:
-		models.append(model)
-		tries += 1
-		if mode == "retry" and tries < 3:
-			return {"ok": false, "error": "rate_limited", "retry_after": 9.0, "pcm": PackedByteArray()}
-		if mode == "daily" and model == TtsQuota.chain()[0]:
-			return {"ok": false, "error": "quota_daily", "pcm": PackedByteArray()}
-		return {"ok": true, "error": "", "pcm": PackedByteArray([1, 2, 3, 4])}
-
-
 class _Stt:
 	extends SttBackend
 

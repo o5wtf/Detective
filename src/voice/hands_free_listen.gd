@@ -123,16 +123,6 @@ func _recognize_wav(wav: PackedByteArray) -> void:
 	locked = true
 	_set_state(STATE_RECOGNIZE)
 	TurnTiming.begin(_backend_name())
-	_apply_hint()
-	if SettingsStore.wants_fast_voice():
-		pending_wav = wav
-		if submit.is_valid():
-			await submit.call("")
-		pending_wav = PackedByteArray()
-		if token == _generation:
-			locked = false
-			_set_state(_idle_state())
-		return
 	var result := {"ok": false, "text": "", "error": "offline"}
 	if stt != null:
 		TurnTiming.mark("stt_sent")
@@ -174,20 +164,8 @@ func _polish(text: String) -> String:
 	return str(correct_names.call(clean)).strip_edges()
 
 
-func _apply_hint() -> void:
-	if stt is InworldStt:
-		return
-	var hint := ""
-	if hint_source.is_valid():
-		hint = str(hint_source.call())
-	var language := "ru"
-	if Game.case_data is Dictionary:
-		language = str((Game.case_data as Dictionary).get("language", "ru"))
-	GeminiStt.arm(stt, hint, language)
-
-
 func _backend_name() -> String:
-	return "inworld" if stt is InworldStt and not SettingsStore.wants_fast_voice() else "gemini"
+	return "inworld"
 
 
 func _idle_state() -> String:

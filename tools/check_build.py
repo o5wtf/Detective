@@ -16,7 +16,7 @@ FORBIDDEN_PREFIXES = (
     "res://.github/",
 )
 KEY_RE = re.compile(br"AIza[0-9A-Za-z_\-]{20,}|sk-[0-9a-f]{20,}|gsk_[0-9A-Za-z]{20,}")
-FILLED_KEY_RE = re.compile(b"(?:api_key|deepseek_api_key|groq_api_key|inworld_api_key)\"\\s*[:=]\\s*\"[^\"]+\"")
+FILLED_KEY_RE = re.compile(b"(?:api_key|deepseek_api_key|groq_api_key|inworld_api_key|inworld_stt_api_key|inworld_us_api_key)\"\\s*[:=]\\s*\"[^\"]+\"")
 
 
 def fail(message: str) -> None:
@@ -116,6 +116,7 @@ def self_test() -> None:
         b'deepseek_api_key": "filled-value"': True,
         b'groq_api_key": "filled-value"': True,
         b'inworld_api_key": "filled-value"': True,
+        b'inworld_us_api_key": "filled-value"': True,
         b'api_key=""': False,
         b"not-a-key": False,
     }

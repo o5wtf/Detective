@@ -1,8 +1,8 @@
 extends SceneTree
 ## Живая проверка диалогов «Синей сирены». В обычные тесты не входит.
-##   GEMINI_API_KEY=ключ godot --headless --path . -s res://tests/manual/dialogue_probe.gd
+##   DEEPSEEK_API_KEY=ключ godot --headless --path . -s res://tests/manual/dialogue_probe.gd
 ## Без ключа выходит сразу. Ключ в отчёт и в консоль не попадает.
-## Сам прогон грузится отдельным скриптом: иначе ссылка на клиента Gemini
+## Сам прогон грузится отдельным скриптом: иначе ссылка на клиента DeepSeek
 ## собирается раньше автозагрузки и не видит её.
 
 
@@ -12,9 +12,9 @@ func _initialize() -> void:
 		print(ProbeReport.usage())
 		quit(0)
 		return
-	var key := OS.get_environment("GEMINI_API_KEY").strip_edges()
+	var key := OS.get_environment("DEEPSEEK_API_KEY").strip_edges()
 	if key == "":
-		print("Нужен ключ Gemini API. Задайте переменную окружения GEMINI_API_KEY и запустите скрипт снова.")
+		print("Нужен ключ DeepSeek API. Задайте переменную окружения DEEPSEEK_API_KEY и запустите скрипт снова.")
 		quit(2)
 		return
 	var script := load("res://tests/manual/dialogue_probe_run.gd") as GDScript

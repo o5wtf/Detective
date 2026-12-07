@@ -143,17 +143,6 @@ func _finish_clip(force_send: bool) -> Dictionary:
 	last_wav = VoiceAudio.wav_bytes(pcm, VoiceAudio.UPLOAD_RATE)
 	_save_last(last_wav)
 	TurnTiming.mark("audio_ready")
-	if SettingsStore.wants_fast_voice():
-		pending_wav = last_wav
-		locked = true
-		_set_state(STATE_ANSWERING)
-		if submit.is_valid():
-			await submit.call("")
-		pending_wav = PackedByteArray()
-		if _live(_generation):
-			_finish_idle()
-		decision["wav"] = last_wav
-		return decision
 	await _recognize(last_wav)
 	decision["wav"] = last_wav
 	return decision
@@ -184,7 +173,6 @@ func _recognize(wav: PackedByteArray) -> void:
 	var token := _generation
 	locked = true
 	_set_state(STATE_RECOGNIZING)
-	_apply_hint()
 	var result := {"ok": false, "text": "", "error": "offline"}
 	if stt != null:
 		# Godot 4.7 обрывает вызывающего, если корутина наследника вызвана без await.
@@ -243,23 +231,8 @@ func _polish(text: String) -> String:
 	return str(correct_names.call(clean)).strip_edges()
 
 
-func _apply_hint() -> void:
-	if stt is InworldStt:
-		return
-	var hint := ""
-	if hint_source.is_valid():
-		hint = str(hint_source.call())
-	GeminiStt.arm(stt, hint, _case_language())
-
-
-func _case_language() -> String:
-	if Game.case_data is Dictionary:
-		return str((Game.case_data as Dictionary).get("language", "ru"))
-	return "ru"
-
-
 func _backend_name() -> String:
-	return "inworld" if stt is InworldStt and not SettingsStore.wants_fast_voice() else "gemini"
+	return "inworld"
 
 
 func _live(token: int) -> bool:

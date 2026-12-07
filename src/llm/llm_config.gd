@@ -3,7 +3,7 @@ extends RefCounted
 ## Ключи и модели. Ключи не пишутся в логи.
 ## Порядок каждого ключа: user://config.cfg, затем переменная окружения, затем res://config/dev.cfg только в отладочной сборке.
 
-const SETTINGS_VERSION := 16
+const SETTINGS_VERSION := 17
 const DEFAULT_DIALOGUE_MODEL := "deepseek-flash"
 const DIALOGUE_MODELS: PackedStringArray = [
 	"deepseek-flash",
@@ -11,32 +11,21 @@ const DIALOGUE_MODELS: PackedStringArray = [
 const DEFAULT_STT_MODEL := "inworld/inworld-stt-1"
 const STT_MODELS: PackedStringArray = [
 	DEFAULT_STT_MODEL,
-	"gemini-3.5-flash-lite",
-]
-const DEFAULT_EDITOR_MODEL := "gemini-4-hydrogen"
-const EDITOR_MODELS: PackedStringArray = [
-	"gemini-4-hydrogen",
-	"gemini-3.5-flash-lite",
 ]
 const DEFAULT_THINKING := "MINIMAL"
 ## Выход с запасом: при 800 токенах ответ обрывался, когда рассуждения занимали 639.
 const REPLY_MAX_OUTPUT_TOKENS := 16384
 
 var provider: String = "deepseek"
-var api_key: String = ""
-var key_source: String = "none"
 var deepseek_key: String = ""
 var deepseek_key_source: String = "none"
 var inworld_key: String = ""
 var inworld_key_source: String = "none"
-var inworld_stt_key: String = ""
-var inworld_stt_key_source: String = "none"
 var dialogue_model: String = DEFAULT_DIALOGUE_MODEL
 var actor_model: String = DEFAULT_DIALOGUE_MODEL
 var judge_model: String = DEFAULT_DIALOGUE_MODEL
 var summary_model: String = DEFAULT_DIALOGUE_MODEL
 var stt_model: String = DEFAULT_STT_MODEL
-var editor_model: String = DEFAULT_EDITOR_MODEL
 var thinking_level: String = DEFAULT_THINKING
 var timeout_s: float = 45.0
 var ping_timeout_s: float = 32.0
@@ -87,14 +76,12 @@ static func load_settings() -> LLMConfig:
 	var user_text := _read_text("user://config.cfg")
 	var debug := OS.is_debug_build()
 	var dev_text := _read_text("res://config/dev.cfg") if debug else ""
-	var config := from_sources(user_text, OS.get_environment("GEMINI_API_KEY"), dev_text, debug)
+	var config := from_sources(user_text, "", dev_text, debug)
 	config.dialogue_model = canonical_model(config.actor_model if config.actor_model != "" else config.dialogue_model)
 	config.actor_model = config.dialogue_model
 	config.judge_model = canonical_model(config.judge_model)
 	config.summary_model = canonical_model(config.summary_model)
 	config.stt_model = canonical_stt(config.stt_model)
-	if not EDITOR_MODELS.has(config.editor_model.strip_edges()):
-		config.editor_model = DEFAULT_EDITOR_MODEL
 	_cached = config
 	_cached_hash = _file_hash()
 	_cached_env = env
@@ -104,20 +91,15 @@ static func load_settings() -> LLMConfig:
 func detached() -> LLMConfig:
 	var copy := LLMConfig.new()
 	copy.provider = provider
-	copy.api_key = api_key
-	copy.key_source = key_source
 	copy.deepseek_key = deepseek_key
 	copy.deepseek_key_source = deepseek_key_source
 	copy.inworld_key = inworld_key
 	copy.inworld_key_source = inworld_key_source
-	copy.inworld_stt_key = inworld_stt_key
-	copy.inworld_stt_key_source = inworld_stt_key_source
 	copy.dialogue_model = dialogue_model
 	copy.actor_model = actor_model
 	copy.judge_model = judge_model
 	copy.summary_model = summary_model
 	copy.stt_model = stt_model
-	copy.editor_model = editor_model
 	copy.thinking_level = thinking_level
 	copy.timeout_s = timeout_s
 	copy.ping_timeout_s = ping_timeout_s
@@ -127,14 +109,12 @@ func detached() -> LLMConfig:
 	return copy
 
 
-static func from_sources(user_text: String, env_key: String, dev_text: String, debug: bool, extra_env: Dictionary = {}) -> LLMConfig:
+static func from_sources(user_text: String, _env_key: String, dev_text: String, debug: bool, extra_env: Dictionary = {}) -> LLMConfig:
 	var config := LLMConfig.new()
 	var user := _section(user_text)
 	var dev := _section(dev_text) if debug else {}
-	config.provider = _first_string(user, dev, "provider", "deepseek")
+	config.provider = "mock" if _first_string(user, dev, "provider", "deepseek") == "mock" else "deepseek"
 	var env := _env_map(extra_env)
-	if not extra_env.has("GEMINI_API_KEY"):
-		env["GEMINI_API_KEY"] = env_key
 	var legacy_model := _first_string(user, dev, "dialogue_model", "")
 	var actor := _first_string(user, dev, "actor_model", "")
 	if actor == "":
@@ -144,27 +124,30 @@ static func from_sources(user_text: String, env_key: String, dev_text: String, d
 	config.judge_model = _first_string(user, dev, "judge_model", actor)
 	config.summary_model = _first_string(user, dev, "summary_model", actor)
 	config.stt_model = _first_string(user, dev, "stt_model", DEFAULT_STT_MODEL)
-	config.editor_model = _first_string(user, dev, "editor_model", DEFAULT_EDITOR_MODEL)
 	config.thinking_level = _thinking_level(_first_string(user, dev, "thinking_level", DEFAULT_THINKING))
 	config.timeout_s = _first_number(user, dev, "timeout_s", 45.0)
 	config.ping_timeout_s = _first_number(user, dev, "ping_timeout_s", 32.0)
 	config.min_interval_s = 0.0
 	config.summary_after_reply = _first_bool(user, dev, "summary_after_reply", true)
 	config.local_fixes = _first_bool(user, dev, "local_fixes", true)
-	_assign_key(config, "api_key", "key_source", user, dev, debug, str(env.get("GEMINI_API_KEY", "")), "api_key")
 	_assign_key(config, "deepseek_key", "deepseek_key_source", user, dev, debug, str(env.get("DEEPSEEK_API_KEY", "")), "deepseek_api_key")
-	_assign_key(config, "inworld_key", "inworld_key_source", user, dev, debug, str(env.get("INWORLD_API_KEY", "")), "inworld_api_key")
-	_assign_key(config, "inworld_stt_key", "inworld_stt_key_source", user, dev, debug, str(env.get("INWORLD_STT_API_KEY", "")), "inworld_stt_api_key")
+	var us_env := str(env.get("INWORLD_US_API_KEY", "")).strip_edges()
+	if us_env == "":
+		us_env = str(env.get("INWORLD_STT_API_KEY", ""))
+	_assign_key(config, "inworld_key", "inworld_key_source", _us_fields(user), _us_fields(dev), debug, us_env, "inworld_us_api_key")
 	return config
+
+
+static func _us_fields(fields: Dictionary) -> Dictionary:
+	var key := str(fields.get("inworld_us_api_key", "")).strip_edges()
+	if key == "":
+		key = str(fields.get("inworld_stt_api_key", "")).strip_edges()
+	return {"inworld_us_api_key": key}
 
 
 static func create_client(config: LLMConfig) -> LLMClient:
 	if config.provider == "mock":
 		return MockLLMClient.new()
-	if config.provider == "gemini":
-		var gemini := GeminiClient.new()
-		gemini.apply_config(config)
-		return gemini
 	var client := DeepSeekClient.new()
 	client.apply_config(config)
 	return client
@@ -178,6 +161,18 @@ static func _migrate_saved_settings() -> void:
 	if file.load(path) != OK:
 		return
 	var changed := false
+	if file.has_section_key("llm", "inworld_stt_api_key"):
+		var previous_us := str(file.get_value("llm", "inworld_stt_api_key", "")).strip_edges()
+		if previous_us != "" and str(file.get_value("llm", "inworld_us_api_key", "")).strip_edges() == "":
+			file.set_value("llm", "inworld_us_api_key", previous_us)
+		file.erase_section_key("llm", "inworld_stt_api_key")
+		changed = true
+	if str(file.get_value("llm", "provider", "")) == "gemini":
+		file.set_value("llm", "provider", "deepseek")
+		changed = true
+	if str(file.get_value("voice", "engine", "")) == "gemini":
+		file.set_value("voice", "engine", "inworld")
+		changed = true
 	# Нет ключа версии — файл только что дописан (один ключ из настроек или теста).
 	# Старые установки версию пишут явно, их и переносим.
 	var has_version := file.has_section_key("llm", "settings_version")
@@ -197,6 +192,16 @@ static func _migrate_saved_settings() -> void:
 	if has_version and version < SETTINGS_VERSION:
 		file.set_value("llm", "settings_version", SETTINGS_VERSION)
 		changed = true
+	if file.has_section_key("llm", "editor_model"):
+		file.erase_section_key("llm", "editor_model")
+		changed = true
+	var merged: Variant = file.get_value("mic", "merged", false)
+	if not (merged is bool) or merged:
+		file.set_value("mic", "merged", false)
+		changed = true
+	if file.has_section_key("voice", "tts_models") and file.get_value("voice", "tts_models") != PackedStringArray(["inworld-tts-2"]):
+		file.set_value("voice", "tts_models", PackedStringArray(["inworld-tts-2"]))
+		changed = true
 	if _canon_role_models(file):
 		changed = true
 	if _canon_stt_model(file):
@@ -212,8 +217,6 @@ static func _transfer_from_v1(file: ConfigFile) -> void:
 	var model := legacy if is_dialogue_model(legacy) else DEFAULT_DIALOGUE_MODEL
 	for key in ["actor_model", "judge_model", "summary_model", "stt_model"]:
 		file.set_value("llm", key, model)
-	if not EDITOR_MODELS.has(str(file.get_value("llm", "editor_model", "")).strip_edges()):
-		file.set_value("llm", "editor_model", DEFAULT_EDITOR_MODEL)
 	var key := str(file.get_value("llm", "api_key", ""))
 	file.set_value("llm", "api_key", key.strip_edges())
 	if file.has_section_key("llm", "dialogue_model"):
@@ -233,8 +236,7 @@ static func _transfer_from_v1(file: ConfigFile) -> void:
 	file.set_value("mic", "merged", true)
 	if not file.has_section_key("voice", "tts_models"):
 		file.set_value("voice", "tts_models", PackedStringArray([
-			"gemini-3.8-flash-lite-tts",
-			"gemini-3.8-flash-tts",
+			"inworld-tts-2",
 		]))
 	for pair in [
 		["voice", "engine"],
@@ -280,10 +282,6 @@ static func _canon_role_models(file: ConfigFile) -> bool:
 				fallback = legacy
 		file.set_value("llm", key, fallback)
 		changed = true
-	var editor := str(file.get_value("llm", "editor_model", "")).strip_edges()
-	if editor != "" and not EDITOR_MODELS.has(editor):
-		file.set_value("llm", "editor_model", DEFAULT_EDITOR_MODEL)
-		changed = true
 	var legacy := str(file.get_value("llm", "dialogue_model", "")).strip_edges()
 	if legacy != "" and not is_dialogue_model(legacy):
 		file.erase_section_key("llm", "dialogue_model")
@@ -316,7 +314,7 @@ static func _assign_key(config: LLMConfig, field: String, source_field: String, 
 
 static func _env_map(extra: Dictionary) -> Dictionary:
 	var found := {}
-	for name in ["GEMINI_API_KEY", "DEEPSEEK_API_KEY", "INWORLD_API_KEY", "INWORLD_STT_API_KEY"]:
+	for name in ["DEEPSEEK_API_KEY", "INWORLD_US_API_KEY", "INWORLD_STT_API_KEY"]:
 		if extra.has(name):
 			found[name] = str(extra[name])
 		else:
@@ -325,10 +323,9 @@ static func _env_map(extra: Dictionary) -> Dictionary:
 
 
 static func _env_signature() -> String:
-	return "%s|%s|%s|%s" % [
-		OS.get_environment("GEMINI_API_KEY"),
+	return "%s|%s|%s" % [
 		OS.get_environment("DEEPSEEK_API_KEY"),
-		OS.get_environment("INWORLD_API_KEY"),
+		OS.get_environment("INWORLD_US_API_KEY"),
 		OS.get_environment("INWORLD_STT_API_KEY"),
 	]
 

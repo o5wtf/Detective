@@ -32,7 +32,7 @@ func _initialize() -> void:
 		SaveState.discard(str(played.get("case_id")))
 	main.show_settings(true)
 	await process_frame
-	var key := main.find_child("KeyField", true, false) as LineEdit
+	var key := main.find_child("DeepSeekKeyField", true, false) as LineEdit
 	if key != null:
 		key.text = ""
 		key.secret = true

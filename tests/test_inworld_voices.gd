@@ -10,6 +10,8 @@ func test_blue_siren_voices_are_distinct_provisional_picks() -> void:
 	assert_eq(str(InworldVoices.resolve(_character(characters, "pratt")).get("id", "")), "Arkady")
 	assert_eq(str(InworldVoices.resolve(_character(characters, "agnes")).get("id", "")), "Tamara")
 	assert_true(float(InworldVoices.resolve(_character(characters, "agnes")).get("rate", 0.0)) > 0.8)
+	assert_eq(InworldVoices.voice_id("CustomUS"), "CustomUS")
+	assert_eq(InworldVoices.voice_id("workspace/custom-id"), "workspace/custom-id")
 	assert_eq(InworldVoices.voice_id("", "male"), InworldVoices.MALE)
 	assert_eq(InworldVoices.voice_id("", "female"), InworldVoices.FEMALE)
 

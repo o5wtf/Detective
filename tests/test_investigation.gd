@@ -625,9 +625,7 @@ func test_inworld_microphone_paths_retry_and_disclosed_vocabulary() -> void:
 	screen.free()
 	SettingsStore.save_value("voice", "engine", "gemini")
 	var gemini := SttFactory.create()
-	assert_true(gemini is GeminiStt)
-	GeminiStt.arm(gemini, "слова", "ru")
-	assert_eq((gemini as GeminiStt).model, GeminiStt.MODEL)
+	assert_true(gemini is InworldStt)
 	gemini.free()
 	_end()
 	LLM.reload_client()
@@ -673,7 +671,8 @@ func test_keyboard_turn_and_npc_voice_after_stt_failure() -> void:
 	Speaker.stop_and_clear(false)
 	Speaker.remove_child(old_voice)
 	var tts := InworldTtsBackend.new()
-	tts.api_key = str(Time.get_ticks_usec())
+	var marker := str(Time.get_ticks_usec()).sha256_text()
+	SettingsStore.save_value("llm", "inworld_us_api_key", marker)
 	var audio := preload("res://tests/test_inworld_tts.gd")._Script.new()
 	audio.body = '{"result":{"audioContent":"AwA="}}'
 	tts.transport = audio
@@ -685,7 +684,6 @@ func test_keyboard_turn_and_npc_voice_after_stt_failure() -> void:
 	var http := preload("res://tests/test_inworld_stt.gd").Transport.new()
 	http.response = {"status": 403}
 	stt.transport = http
-	stt.api_key = tts.api_key
 	var talk := screen.find_child("PushToTalk", true, false) as PushToTalk
 	talk.screen_active = true
 	talk.enabled = true
@@ -707,6 +705,10 @@ func test_keyboard_turn_and_npc_voice_after_stt_failure() -> void:
 	(buttons.back() as Button).pressed.emit()
 	await _frames(2)
 	assert_eq(audio.calls.back(), InworldTtsBackend.URL)
+	assert_true(http.headers.has("Authorization: Basic " + marker))
+	assert_true(audio.headers.has("Authorization: Basic " + marker))
+	var character := Game._character_dict(Game.current_character_id())
+	assert_eq(JSON.parse_string(audio.body_sent).voiceId, Game._speech_voice(character))
 	assert_true(str(JSON.parse_string(audio.body_sent).text).contains(question))
 	screen.free()
 	Speaker.stop_and_clear(false)

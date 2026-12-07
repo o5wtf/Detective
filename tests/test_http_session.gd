@@ -17,32 +17,6 @@ func test_turn_log_survives_other_voice_notes() -> void:
 	TurnTiming.reset()
 
 
-func test_gemini_stt_reuses_the_shared_session() -> void:
-	var source := FileAccess.get_file_as_string("res://src/voice/gemini_stt.gd")
-	assert_false(source.contains("HTTPRequest.new"))
-	assert_true(source.contains("HttpSession.exchange"))
-	HttpSession.reset()
-	var made: Array = []
-	HttpSession.maker = func(_host: String) -> ScriptedLink:
-		var link := ScriptedLink.new()
-		made.append(link)
-		return link
-	var host := Node.new()
-	_attach(host)
-	var transport := GeminiStt.GeminiSttTransport.new()
-	host.add_child(transport)
-	var headers := {"Content-Type": "application/json"}
-	var first: Dictionary = await transport.request("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", headers, "{}", 5.0)
-	var second: Dictionary = await transport.request("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", headers, "{}", 5.0)
-	assert_eq(int(first.get("status", 0)), 200)
-	assert_eq(int(second.get("status", 0)), 200)
-	assert_true(HttpSession.last_reused)
-	assert_eq(made.size(), 1)
-	HttpSession.reset()
-	HttpSession.maker = Callable()
-	host.free()
-
-
 func test_connection_is_reused_until_it_drops() -> void:
 	HttpSession.reset()
 	var made: Array = []
@@ -50,21 +24,21 @@ func test_connection_is_reused_until_it_drops() -> void:
 		var link := FakeLink.new()
 		made.append(link)
 		return link
-	var first := HttpSession.checkout("generativelanguage.googleapis.com")
+	var first := HttpSession.checkout("api.deepseek.com")
 	assert_false(bool(first.get("reused", true)))
-	HttpSession.checkin("generativelanguage.googleapis.com", first.get("client"), true)
-	var second := HttpSession.checkout("generativelanguage.googleapis.com")
+	HttpSession.checkin("api.deepseek.com", first.get("client"), true)
+	var second := HttpSession.checkout("api.deepseek.com")
 	assert_true(bool(second.get("reused", false)))
 	assert_eq(second.get("client"), first.get("client"))
 	var link: FakeLink = second.get("client")
 	link.status = HTTPClient.STATUS_DISCONNECTED
-	HttpSession.checkin("generativelanguage.googleapis.com", link, false)
+	HttpSession.checkin("api.deepseek.com", link, false)
 	assert_true(link.closed)
-	var third := HttpSession.checkout("generativelanguage.googleapis.com")
+	var third := HttpSession.checkout("api.deepseek.com")
 	assert_false(bool(third.get("reused", true)))
 	assert_eq(made.size(), 2)
-	var parts := HttpSession.split_url("https://generativelanguage.googleapis.com/v1beta/models/x:generateContent")
-	assert_eq(str(parts.get("host", "")), "generativelanguage.googleapis.com")
+	var parts := HttpSession.split_url("https://api.deepseek.com/v1beta/models/x:generateContent")
+	assert_eq(str(parts.get("host", "")), "api.deepseek.com")
 	assert_eq(int(parts.get("port", 0)), 443)
 	assert_true(bool(parts.get("tls", false)))
 	assert_true(str(parts.get("path", "")).begins_with("/v1beta"))
@@ -102,10 +76,10 @@ func test_stale_reused_connection_is_replaced_once() -> void:
 		return link
 	var host := Node.new()
 	_attach(host)
-	var first: Dictionary = await HttpSession.exchange(host, "https://generativelanguage.googleapis.com/v1/models/x:generateContent", PackedStringArray(), "{}", 5.0)
+	var first: Dictionary = await HttpSession.exchange(host, "https://api.deepseek.com/chat/completions", PackedStringArray(), "{}", 5.0)
 	assert_eq(int(first.get("status", 0)), 200)
 	(made[0] as DropLink).fail_request = true
-	var second: Dictionary = await HttpSession.exchange(host, "https://generativelanguage.googleapis.com/v1/models/x:generateContent", PackedStringArray(), "{}", 5.0)
+	var second: Dictionary = await HttpSession.exchange(host, "https://api.deepseek.com/chat/completions", PackedStringArray(), "{}", 5.0)
 	assert_eq(int(second.get("status", 0)), 200)
 	assert_false(bool(second.get("reused", true)))
 	assert_eq(made.size(), 2)
@@ -123,10 +97,10 @@ func test_idle_connection_older_than_the_limit_is_not_reused() -> void:
 		var link := FakeLink.new()
 		made.append(link)
 		return link
-	var first := HttpSession.checkout("generativelanguage.googleapis.com")
-	HttpSession.checkin("generativelanguage.googleapis.com", first.get("client"), true)
+	var first := HttpSession.checkout("api.deepseek.com")
+	HttpSession.checkin("api.deepseek.com", first.get("client"), true)
 	now.ms = 1000 + int(HttpSession.IDLE_REUSE_S * 1000.0) + 1
-	var second := HttpSession.checkout("generativelanguage.googleapis.com")
+	var second := HttpSession.checkout("api.deepseek.com")
 	assert_false(bool(second.get("reused", true)))
 	assert_eq(made.size(), 2)
 	HttpSession.reset()
@@ -145,12 +119,28 @@ func test_warm_pool_opens_four_connections() -> void:
 	await HttpSession.warm_pool(host, HttpSession.WARM_POOL)
 	assert_eq(HttpSession.WARM_POOL, 4)
 	assert_eq(made.size(), 4)
-	var again := HttpSession.checkout("generativelanguage.googleapis.com")
+	var again := HttpSession.checkout("api.deepseek.com")
 	assert_true(bool(again.get("reused", false)))
 	assert_eq(made.size(), 4)
 	HttpSession.reset()
 	HttpSession.maker = Callable()
 	host.free()
+
+
+func test_investigation_warms_only_deepseek_and_inworld_us() -> void:
+	HttpSession.reset()
+	var hosts: Array[String] = []
+	HttpSession.maker = func(target: String) -> FakeLink:
+		hosts.append(target)
+		return FakeLink.new()
+	var screen: Node = preload("res://ui/screens/investigation.tscn").instantiate()
+	await screen._warm_links()
+	assert_eq(hosts.count("api.deepseek.com"), HttpSession.WARM_POOL)
+	assert_eq(hosts.count("api.inworld.ai"), 1)
+	assert_eq(hosts.size(), HttpSession.WARM_POOL + 1)
+	screen.free()
+	HttpSession.reset()
+	HttpSession.maker = Callable()
 
 
 func _attach(node: Node) -> void:

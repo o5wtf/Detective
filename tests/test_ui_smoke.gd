@@ -3,7 +3,7 @@ extends TestCase
 const SCENES := {
 	"res://src/main.tscn": ["SettingsButton", "VersionLabel"],
 	"res://ui/screens/main_menu.tscn": ["SettingsButton", "ServiceButton", "KeyHint", "VersionLabel"],
-	"res://ui/screens/settings.tscn": ["KeyField", "ShowKeyButton", "TestConnectionButton", "DeveloperMode", "StatusLabel", "SaveButton", "BackButton"],
+	"res://ui/screens/settings.tscn": ["DeepSeekKeyField", "ShowDeepSeekKeyButton", "TestConnectionButton", "DeveloperMode", "StatusLabel", "SaveButton", "BackButton"],
 	"res://ui/screens/service.tscn": ["CopyReportButton", "CheckCasesButton", "CheckBrokenButton", "CheckRulesButton", "VersionLabel", "RequestsLabel", "SpendLabel", "FoldSpendLabel", "StreamModeButton", "BackButton"],
 }
 
@@ -94,7 +94,7 @@ func test_settings_cache_matches_the_file_and_drops_after_each_writer() -> void:
 	var second := SettingsStore.load_current()
 	assert_eq(first.dialogue_model, second.dialogue_model)
 	assert_eq(first.mic_mode, "push_to_talk")
-	assert_eq(first.api_key, "cache-marker")
+	assert_eq(first.deepseek_key, "cache-marker")
 	SettingsStore.save_values("mock", "cache-marker", "gemini-3.6-flash", 1.0, null, null, null, null, true, "hands_free")
 	var saved := SettingsStore.load_current()
 	assert_eq(saved.dialogue_model, "deepseek-flash")
@@ -146,7 +146,7 @@ func test_settings_roundtrip_keeps_key_out_of_status_copy() -> void:
 	SettingsStore.save_values("mock", "test-key-value", "gemini-3.8-flash", 1.1)
 	var loaded := SettingsStore.load_current()
 	assert_eq(loaded.provider, "mock")
-	assert_eq(loaded.api_key, "test-key-value")
+	assert_eq(loaded.deepseek_key, "test-key-value")
 	assert_eq(loaded.dialogue_model, LLMConfig.DEFAULT_DIALOGUE_MODEL)
 	assert_true(absf(loaded.text_scale - 1.1) < 0.001)
 	if previous == "":

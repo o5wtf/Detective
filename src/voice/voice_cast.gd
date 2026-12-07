@@ -1,6 +1,6 @@
 class_name VoiceCast
 extends RefCounted
-## Голос персонажа для Gemini TTS. Поле дела важнее пола.
+## Псевдонимы голосов старых дел. Поле дела важнее пола.
 
 
 const MALE := "Charon"
@@ -9,7 +9,7 @@ const EMOTIONS: PackedStringArray = [
 	"angry", "calm", "contemptuous", "controlled", "nervous", "sad", "scared",
 	"confused", "guilty", "pleased",
 ]
-## Имена готовых голосов Gemini. Редактор предлагает их по полу персонажа.
+## Совместимые псевдонимы. Редактор предлагает их по полу персонажа.
 const VOICES: Array[Dictionary] = [
 	{"name": "Achernar", "gender": "female"},
 	{"name": "Achird", "gender": "male"},

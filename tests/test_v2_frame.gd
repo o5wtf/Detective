@@ -6,7 +6,7 @@ func test_old_config_keeps_the_key_and_drops_removed_fields() -> void:
 	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
 	var file := ConfigFile.new()
 	file.set_value("llm", "settings_version", 4)
-	file.set_value("llm", "api_key", "  kept-key  ")
+	file.set_value("llm", "deepseek_api_key", "  kept-key  ")
 	file.set_value("llm", "dialogue_model", "gemini-3.5-flash-lite")
 	file.set_value("voice", "chirp_key", "old-chirp")
 	file.set_value("voice", "engine", "system")
@@ -17,14 +17,14 @@ func test_old_config_keeps_the_key_and_drops_removed_fields() -> void:
 	file.save(path)
 	SettingsStore.invalidate_cache()
 	var loaded := SettingsStore.load_current()
-	assert_eq(loaded.api_key, "kept-key")
+	assert_eq(loaded.deepseek_key, "kept-key")
 	assert_eq(loaded.dialogue_model, "deepseek-flash")
 	assert_false(loaded.voice_enabled)
 	assert_false(loaded.mic_enabled)
 	assert_false(loaded.mic_merged)
 	var check := ConfigFile.new()
 	assert_eq(check.load(path), OK)
-	assert_eq(str(check.get_value("llm", "api_key", "")), "kept-key")
+	assert_eq(str(check.get_value("llm", "deepseek_api_key", "")), "  kept-key  ")
 	assert_false(check.has_section_key("voice", "chirp_key"))
 	assert_false(check.has_section_key("mic", "stt"))
 	assert_eq(str(check.get_value("voice", "engine", "")), "inworld")
@@ -91,9 +91,9 @@ func test_error_log_rotates_past_one_megabyte() -> void:
 
 
 func test_network_timeouts_stay_on_the_v1_budget() -> void:
-	assert_eq(GeminiClient.ATTEMPT_TIMEOUT_S, 10.0)
-	assert_eq(GeminiClient.TURN_DEADLINE_S, 45.0)
-	var client := GeminiClient.new()
+	assert_eq(DeepSeekClient.ATTEMPT_TIMEOUT_S, 10.0)
+	assert_eq(DeepSeekClient.TURN_DEADLINE_S, 45.0)
+	var client := DeepSeekClient.new()
 	assert_eq(client.timeout_s, 45.0)
 	assert_eq(client.ping_timeout_s, 32.0)
 	assert_eq(client.turn_deadline_ms, 45000)

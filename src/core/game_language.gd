@@ -27,7 +27,6 @@ const LINES := {
 		"filler_nu": "Ну…",
 		"filler_sekundu": "Секунду…",
 		"fillers_label": "Междометия",
-		"fillers_gemini_only": "Только для голосов Gemini",
 	},
 }
 

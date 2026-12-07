@@ -35,13 +35,13 @@ func run(tree: SceneTree, key: String, args: PackedStringArray = PackedStringArr
 	SpendMeter.store_path = "user://probe_spend.cfg"
 	var spent_before := SpendMeter.session_usd
 	var config := LLMConfig.new()
-	config.api_key = key
-	config.provider = "gemini"
+	config.deepseek_key = key
+	config.provider = "deepseek"
 	config.dialogue_model = LLMConfig.DEFAULT_DIALOGUE_MODEL
 	config.actor_model = LLMConfig.DEFAULT_DIALOGUE_MODEL
 	config.timeout_s = 45.0
 	config.min_interval_s = 0.0
-	var client := GeminiClient.new()
+	var client := DeepSeekClient.new()
 	client.apply_config(config)
 	tree.root.add_child(client)
 	# В _initialize корень ещё не готов: без кадра _ready не создаёт транспорт.
@@ -99,7 +99,7 @@ func run(tree: SceneTree, key: String, args: PackedStringArray = PackedStringArr
 	return 1 if incomplete else 0
 
 
-func _talk(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, character_id: String, questions: Array) -> Dictionary:
+func _talk(client: DeepSeekClient, rules: RulesEngine, case_data: Dictionary, character_id: String, questions: Array) -> Dictionary:
 	var state := rules.fresh_state()
 	var greeting := str(_character(case_data, character_id).get("greeting", "")).strip_edges()
 	if greeting != "":
@@ -145,7 +145,7 @@ func _talk(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, char
 	return {"turns": turns, "failed": false}
 
 
-func _judge(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, character_id: String, turns: Array) -> Dictionary:
+func _judge(client: DeepSeekClient, rules: RulesEngine, case_data: Dictionary, character_id: String, turns: Array) -> Dictionary:
 	var built := ActorPrompt.build(case_data, rules, rules.fresh_state(), character_id, "", [], [])
 	var person := _character(case_data, character_id)
 	var lines: PackedStringArray = [str(built.get("judge_seen", ""))]
@@ -240,7 +240,7 @@ func _judge(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, cha
 	return {}
 
 
-func _generate(client: GeminiClient, request: Dictionary) -> Dictionary:
+func _generate(client: DeepSeekClient, request: Dictionary) -> Dictionary:
 	var attempt := 0
 	while true:
 		if _requests > 0 and _gap > 0.0 and attempt == 0:
@@ -263,7 +263,7 @@ func _retryable(error: String) -> bool:
 	return error == "rate_limited" or error == "overloaded" or error == "blocked" or StatementCheck.retryable(error)
 
 
-func _notebook_gap(client: GeminiClient, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, question: String, reply: String, remark: String) -> String:
+func _notebook_gap(client: DeepSeekClient, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, question: String, reply: String, remark: String) -> String:
 	if reply.strip_edges() == "":
 		return ""
 	var result: Dictionary = await _generate(client, StatementCheck.request(rules, case_data, state, character_id, reply, remark, question, LLMConfig.DEFAULT_DIALOGUE_MODEL))

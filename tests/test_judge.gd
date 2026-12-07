@@ -210,34 +210,6 @@ func test_garbage_twice_rolls_back_and_once_is_retried() -> void:
 	_end()
 
 
-func test_model_without_audio_waits_for_the_actor_transcript() -> void:
-	_begin()
-	var rules := RulesEngine.load_path(PATH)
-	var state := _heard(rules, "a_e_viv_up")
-	var turn := rules.apply(state, "vivian", {})
-	var client := MockLLMClient.new()
-	var spoken := _reply("Я в гримёрке была.")
-	(spoken.get("json") as Dictionary)["heard"] = "Вивиан в антракте поднималась наверх"
-	client.enqueue(spoken)
-	client.enqueue({"ok": true, "json": {"named": []}, "raw_text": "", "error": ""})
-	var session := DeafSession.new()
-	session.instant = true
-	session.wav = PackedByteArray([1, 2, 3, 4])
-	session.wav_seconds = 2.0
-	var result: Dictionary = await session.play(client, rules, _case(), state, "vivian", {}, "ну", turn)
-	assert_true(result.get("ok"), str(result.get("error")))
-	assert_eq(client.calls.size(), 2)
-	assert_eq(str(client.calls[0].get("model_role")), "actor")
-	assert_eq((client.calls[0].get("wav") as PackedByteArray).size(), 4)
-	assert_true(str(client.calls[0].get("schema", {})).contains("heard"))
-	assert_eq(str(client.calls[1].get("model_role")), "judge")
-	assert_true(str(client.calls[1].get("user", "")).contains("Вивиан в антракте поднималась наверх"))
-	assert_false(client.calls[1].has("wav"))
-	assert_eq((_card(session.draft, "vivian").get("removed_layers") as Array).has("vivian_l_dressing"), false)
-	client.free()
-	_end()
-
-
 func test_actor_evidence_marks_do_not_open_anything() -> void:
 	_begin()
 	var rules := RulesEngine.load_path(PATH)
@@ -360,8 +332,3 @@ class SlowClient extends LLMClient:
 class ShortSession extends TurnSession:
 	func _judge_limit_s() -> float:
 		return 0.05
-
-
-class DeafSession extends TurnSession:
-	func _judge_hears() -> bool:
-		return false

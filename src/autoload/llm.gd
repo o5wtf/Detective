@@ -1,5 +1,5 @@
 extends Node
-## Автозагрузка LLM: mock или Gemini по настройкам. Ключ не печатается.
+## Автозагрузка LLM: DeepSeek или mock по настройкам. Ключ не печатается.
 
 var client: LLMClient
 

@@ -1,16 +1,11 @@
 class_name SpendMeter
 extends RefCounted
-## Расход по прайсу Gemini, paid tier. Ключ сюда не пишется.
-## Цены за 1 млн токенов, USD, страница Google AI «Gemini API pricing» на 17 ноября 2026.
-## Выход включает токены рассуждений. У gemini-3.6-flash до 31 декабря 2026 Introductory rate.
 
 ## Подменяется в тестах, чтобы не писать расход в настоящий user://config.cfg.
 static var store_path: String = "user://config.cfg"
 
-## Доллары за 1 млн токенов. Когда Google меняет прайс, правится эта таблица.
-## Озвучка берёт числа из GeminiTtsBackend: они же идут в запрос, оценка не расходится.
+## Доллары за 1 млн токенов. Тариф DeepSeek.
 const PRICE_TABLE := {
-	"gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
 	## Пик DeepSeek flash, USD за 1 млн. Попадание в кэш ≈ в 50 раз дешевле промаха. Вне пика цены ниже.
 	"deepseek-flash": {"input": 0.30, "cache_hit": 0.006, "output": 1.20},
 }
@@ -213,22 +208,7 @@ static func format_usd(amount: float) -> String:
 static func _prices(model: String) -> Dictionary:
 	if PRICE_TABLE.has(model):
 		return PRICE_TABLE[model]
-	match model:
-		"gemini-3.6-flash":
-			if _after_introductory_rate():
-				return {"input": 1.50, "output": 7.50}
-			return {"input": 0.75, "output": 3.75}
-		"gemini-3.8-flash-lite-tts":
-			return {"input": GeminiTtsBackend.INPUT_USD_PER_MILLION, "output": GeminiTtsBackend.OUTPUT_USD_PER_MILLION}
-		"gemini-3.8-flash-tts":
-			return {"input": GeminiTtsBackend.FLASH_INPUT_USD_PER_MILLION, "output": GeminiTtsBackend.FLASH_OUTPUT_USD_PER_MILLION}
-		_:
-			return {}
-
-
-static func _after_introductory_rate() -> bool:
-	var date := Time.get_date_dict_from_system()
-	return int(date.get("year", 2026)) >= 2027
+	return {}
 
 
 static func _today_key() -> String:

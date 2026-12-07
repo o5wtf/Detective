@@ -62,7 +62,7 @@ func test_garbage_before_the_object_is_broken() -> void:
 func test_sse_bytes_survive_a_split_character() -> void:
 	var model := "{\"reply\":\"П\"}"
 	var event := "data: %s\n\n" % JSON.stringify({
-		"candidates": [{"content": {"parts": [{"text": model}]}, "finishReason": "STOP"}],
+		"choices": [{"delta": {"content": model}, "finish_reason": "stop"}],
 	})
 	var bytes := event.to_utf8_buffer()
 	var split := -1
@@ -79,4 +79,4 @@ func test_sse_bytes_survive_a_split_character() -> void:
 	reader.finish()
 	assert_false(reader.broken())
 	assert_eq(str(reader.fields().get("reply", "")), "П")
-	assert_eq(reader.finish_reason, "STOP")
+	assert_eq(reader.finish_reason, "stop")

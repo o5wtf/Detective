@@ -4,7 +4,7 @@ extends RefCounted
 ## После обрыва следующее обращение соединяется заново.
 
 
-const HOST := "generativelanguage.googleapis.com"
+const HOST := "api.deepseek.com"
 const IDLE_REUSE_S := 45.0
 ## Актёр, судья, озвучка и одно запасное (ARCHITECTURE §5.2).
 const WARM_POOL := 4

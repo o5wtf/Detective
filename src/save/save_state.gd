@@ -228,7 +228,7 @@ static func without_secrets(value: Variant) -> Variant:
 
 
 static func _secret_key(name: String) -> bool:
-	return name == "api_key" or name == "gemini_api_key" or name == "deepseek_api_key" or name == "groq_api_key" or name == "inworld_api_key" or name == "inworld_stt_api_key" or name == "chirp_key" or name == "private_key" or name == "key" or name == "token" or name == "secret"
+	return name == "api_key" or name == "gemini_api_key" or name == "deepseek_api_key" or name == "groq_api_key" or name == "inworld_us_api_key" or name == "inworld_api_key" or name == "inworld_stt_api_key" or name == "chirp_key" or name == "private_key" or name == "key" or name == "token" or name == "secret"
 
 
 static func _without_secrets(value: Variant) -> Variant:

@@ -65,7 +65,7 @@
 | `timeline` | массив, по умолчанию `[]` | **ИИ** через картину мира | Таймлайн, §2.4. |
 | `facts` | массив, по умолчанию `[]` | **ИИ** через картину мира | Вне-таймлайновые факты, §2.4. |
 | `layers` | массив, по умолчанию `[]` | **ИИ**, только активные, без замков | Верхние слои-легенды, §2.5. |
-| `voice` | `{ "tts_voice", "voice_style", "filler_lines" }` | движок | Голос TTS, подсказка стиля озвучки и фразы-заполнители. `tts_voice` — сохранённый идентификатор голоса (исторически Gemini, 2–32 символа). Основной Inworld разрешает его через `InworldVoices`: Algenib → Nikolai, Sulafat → Svetlana, Enceladus → Arkady, Gacrux → Tamara; принимаются и эти Inworld ID. Неизвестный голос: Nikolai для male, иначе Svetlana. Альтернативный Gemini использует свои голоса и fallback Charon/Kore. Если `filler_lines` пуст, движок берёт стандартные («Хм…», «Секунду…»). |
+| `voice` | `{ "tts_voice", "voice_style", "filler_lines" }` | движок | Голос TTS, подсказка стиля озвучки и фразы-заполнители. `tts_voice` — идентификатор Inworld или прежний псевдоним (2–32 символа): Algenib → Nikolai, Sulafat → Svetlana, Enceladus → Arkady, Gacrux → Tamara. Неизвестный голос: Nikolai для male, иначе Svetlana. Если `filler_lines` пуст, движок берёт стандартные («Хм…», «Секунду…»). |
 
 **Эмоции** (видны игроку в шапке; для `starting_emotion` и ответов ИИ) — одиннадцать. Когда какую ставить — AI_PROTOCOL §4.3. Какие из них допустимы на какой ступени напряжения — §2.2.2. Признака «подозреваемый / свидетель» нет — статус понятен из `role`. В шапке слово берётся из таблицы по роду персонажа (UI_V2 §6.1). Наброски экранов не нормативны: у `angry` на экране пишется «злится», а не «зол».
 
@@ -450,17 +450,17 @@ Android может убить приложение в фоне без новог
 
 | Раздел | Ключи (по умолчанию) |
 |---|---|
-| `llm` | `provider` (`deepseek`; `gemini` — запасной текст), `api_key` (Gemini, запасной текст и запасной голос), `deepseek_api_key`, `inworld_api_key` (EU-озвучка), `inworld_stt_api_key` (US-распознавание; пробелы по краям отбрасываются; в журнал и сохранения не пишутся), `actor_model`, `judge_model`, `summary_model` (`deepseek-flash`), `stt_model` (`inworld/inworld-stt-1`; старое значение Whisper заменяется при загрузке), `editor_model` (`gemini-4-hydrogen`, зарезервирован, редактора нет), `developer` (выкл), `actor_stream` (вкл), `settings_version` (16) |
-| `voice` | `engine` (`inworld`; `gemini` — явная альтернативная озвучка и отдельный STT) |
-| `voice` | `enabled` (вкл), `fillers` (вкл), `on_tap` (выкл: озвучка только по ▶, ARCHITECTURE §6), `force_exhausted` (выкл; переключатель «Служебного» «Считать лимиты исчерпанными»: новые реплики не звонят в озвучку, будто дневные лимиты кончились; в настройках игрока его нет), `tts_models` (`gemini-3.8-flash-lite-tts`, `gemini-3.8-flash-tts`), `tts_day` (счётчик альтернативной цепочки Gemini; день счётчика по тихоокеанскому времени, `"ГГГГ-ММ-ДД"`), `tts_count` (`{ модель: число удачных озвучек за день }`), `tts_exhausted` (`{ модель: время последней пробы, Unix-секунды }` — модели, исчерпанные до сброса), `limit_note_day` (день, когда пометка о лимите уже была в ленте) |
-| `mic` | `enabled` (вкл), `mode` (`push_to_talk`), `key` (Пробел), `pause_ms` (700, от 400 до 2000), `merged` (вкл) |
+| `llm` | `provider` (deepseek, mock для тестов), `deepseek_api_key`, `inworld_us_api_key`, `actor_model`, `judge_model`, `summary_model`, `stt_model`, `settings_version` |
+| `voice` | `engine` (inworld), `tts_models` (inworld-tts-2) |
+| `voice` | `enabled` (вкл), `fillers` (вкл), `on_tap` (выкл: озвучка только по ▶, ARCHITECTURE §6), `force_exhausted` (выкл; переключатель «Служебного» «Считать лимиты исчерпанными»: новые реплики не звонят в озвучку, будто дневные лимиты кончились; в настройках игрока его нет), `tts_models` (`gemini-3.8-flash-lite-tts`, `gemini-3.8-flash-tts`), `tts_day` (день счётчика по тихоокеанскому времени, `"ГГГГ-ММ-ДД"`), `tts_count` (`{ модель: число удачных озвучек за день }`), `tts_exhausted` (`{ модель: время последней пробы, Unix-секунды }` — модели, исчерпанные до сброса), `limit_note_day` (день, когда пометка о лимите уже была в ленте) |
+| `mic` | `enabled` (вкл), `mode` (`push_to_talk`), `key` (Пробел), `pause_ms` (700, от 400 до 2000) |
 | `ui` | `text_scale` (1,0, от 0,85 до 1,4) |
 | `spend` | `today_day` (день расходов), `today_requests`, `today_usd`, `today_prompt_tokens`, `today_output_tokens` (запросы, оценка в USD и токены за день), `total_requests`, `total_usd`, `total_prompt_tokens`, `total_output_tokens` (то же за всё время), `by_role` (`{ роль: { "usd", "requests", "prompt_tokens", "output_tokens" } }`, накопленно). Оценка — по сменной таблице цен (ARCHITECTURE §6); официальная сумма — в панели Google. Показ — в настройках (UI_V2 §10). Рядом служебные счётчики дня `fold_*` и `check_*` и `stt_usd`: их показывает «Служебное» |
 | `game` | `last_case_id` (пусто; пишется при входе в расследование, см. выше) |
 
 Пустое или неизвестное значение читается как значение по умолчанию (ARCHITECTURE §3.3). Файл создаётся при первой записи; если он не читается, игра берёт значения по умолчанию, ключ API придётся ввести заново.
 
-**Перенос из первой версии.** `settings_version` повышается. Сохраняются `api_key`, `text_scale`, `mic/enabled`, `mic/mode`, `mic/pause_ms`, `fillers`, `developer`. `dialogue_model`, если он в списке моделей для игры, становится `actor_model`, `judge_model`, `summary_model` и `stt_model`, иначе берётся модель по умолчанию. Удаляются `chirp_key`, `voice/engine`, `voice/intonation`, `voice/tts_auto`, `mic/stt`, `dialogue/profanity`, `voice/tts_model`; `mic/merged` включается. `voice/enabled` и `mic/enabled`, раньше выключенные по умолчанию, переносятся как были.
+**Перенос настроек.** Игра использует ключ DeepSeek для текста и один US-ключ Inworld для STT и TTS. Для Inworld приоритет такой: поле настроек, переменная `INWORLD_US_API_KEY`, прежняя `INWORLD_STT_API_KEY`, затем файл `config/dev.cfg` только в отладочной сборке. Старое поле `inworld_stt_api_key` переносится в `inworld_us_api_key`, если новое поле пустое. Старые EU-поле `inworld_api_key` и переменная `INWORLD_API_KEY` не используются. Устаревшие режимы переходят на DeepSeek и Inworld. Дела и прогресс хранятся отдельно.
 
 ---
 

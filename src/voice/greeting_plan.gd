@@ -3,9 +3,9 @@ extends RefCounted
 ## Короткие приветствия из поля greeting. Сюжета дела здесь нет.
 
 
-static func jobs(case_data, voice_on: bool, gemini: bool) -> Array:
+static func jobs(case_data, voice_on: bool, prefetch_enabled: bool) -> Array:
 	var planned: Array = []
-	if case_data == null or not voice_on or not gemini:
+	if case_data == null or not voice_on or not prefetch_enabled:
 		return planned
 	if case_data is Dictionary:
 		var rows: Array = (case_data as Dictionary).get("characters", []) if (case_data as Dictionary).get("characters") is Array else []
@@ -16,11 +16,10 @@ static func jobs(case_data, voice_on: bool, gemini: bool) -> Array:
 			var text := SpeechText.clean(str(character.get("greeting", "")))
 			if text == "":
 				continue
-			var inworld := SettingsStore.load_current().voice_engine == "inworld"
 			planned.append({
 				"text": text,
-				"voice": str(InworldVoices.resolve(character).get("id", "")) if inworld else VoiceCast.voice_of(character),
-				"style": InworldSteering.pack(character, str(character.get("starting_emotion", "neutral")), "", "", "", "STABLE") if inworld else VoiceCast.greeting_style(character),
+				"voice": str(InworldVoices.resolve(character).get("id", "")),
+				"style": InworldSteering.pack(character, str(character.get("starting_emotion", "neutral")), "", "", "", "STABLE"),
 			})
 		return planned
 	for agent in case_data.agents:
@@ -50,9 +49,8 @@ static func pin_keys(case_data) -> PackedStringArray:
 			if raw is not Dictionary:
 				continue
 			var character := raw as Dictionary
-			var inworld := SettingsStore.load_current().voice_engine == "inworld"
-			var voice := str(InworldVoices.resolve(character).get("id", "")) if inworld else VoiceCast.voice_of(character)
-			var filler_style := InworldSteering.pack_stable(voice) if inworld else ""
+			var voice := str(InworldVoices.resolve(character).get("id", ""))
+			var filler_style := InworldSteering.pack_stable(voice)
 			for line in FillerBank.lines_for(character):
 				var text := SpeechText.clean(line)
 				if text == "":

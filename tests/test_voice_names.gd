@@ -38,74 +38,10 @@ func test_open_names_are_corrected_and_closed_titles_stay_out() -> void:
 	assert_eq(SttNameCorrect.correct("видел гросбух", case_data, opened), "видел гроссбух")
 
 
-func test_fast_voice_corrects_heard_before_the_feed() -> void:
-	_begin()
-	SettingsStore.save_value("llm", "provider", "mock")
-	SettingsStore.save_value("llm", "actor_model", "gemini-3.5-flash-lite")
-	SettingsStore.save_value("llm", "judge_model", "gemini-3.5-flash-lite")
-	SettingsStore.save_value("mic", "merged", true)
-	LLMConfig.invalidate_cache()
-	LLM.reload_client()
-	var client := LLM.client as MockLLMClient
-	client.enqueue({
-		"ok": true,
-		"json": {"heard": "где мэлаун", "named": []},
-		"raw_text": "",
-		"error": "",
-	})
-	client.enqueue({
-		"ok": true,
-		"json": {
-			"heard": "где вивиен",
-			"tactic": "question",
-			"impact": 0,
-			"emotion": "angry",
-			"reply": "Я в гримёрке сидела.",
-			"remark": "",
-		},
-		"raw_text": "",
-		"error": "",
-	})
-	assert_true(Game.start_case(PATH))
-	(Game._party.get("heard_statements") as Array).append("a_e_viv_up")
-	assert_true(Game.select_character("vivian"))
-	assert_true(Game.submit_voice(_wav(PHRASE)))
-	await _until_idle()
-	assert_false(Game.is_busy)
-	assert_eq(client.calls.size(), 2)
-	var judge: Dictionary = client.calls[0]
-	var actor: Dictionary = client.calls[1]
-	var hint := _block(str(judge.get("user", "")), GameLanguage.text("stt_hint"))
-	assert_true(hint.contains("Мэлоун"), hint)
-	assert_true(hint.contains("Вэйл"))
-	for title in CLOSED:
-		assert_false(hint.contains(title), hint)
-	var actor_hint := _block(str(actor.get("system", "")), GameLanguage.text("stt_hint"))
-	assert_eq(actor_hint, hint)
-	assert_true(str(actor.get("system", "")).contains(GameLanguage.text("heard_prompt")))
-	var player := ""
-	for entry in Game.log_lines("vivian"):
-		if entry is Dictionary and str((entry as Dictionary).get("kind", "")) == "player":
-			player = str((entry as Dictionary).get("text", ""))
-	assert_true(player.contains("Мэлоун"), player)
-	assert_false(player.contains("мэлаун"))
-	assert_false(player.contains("вивиен"))
-	_end()
-
-
 func test_fast_mode_off_uses_separate_recognition() -> void:
 	_begin()
-	assert_false(SettingsStore.fast_voice_on(false, "gemini-3.5-flash-lite"))
-	assert_false(SettingsStore.fast_voice_on(true, "gemini-4-hydrogen"))
-	assert_true(SettingsStore.fast_voice_on(true, "gemini-3.5-flash-lite"))
 	SettingsStore.save_value("mic", "merged", false)
 	LLMConfig.invalidate_cache()
-	assert_false(SettingsStore.wants_fast_voice())
-	var cloud := GeminiStt.new()
-	GeminiStt.arm(cloud, "Вивиан Лэйн", "ru")
-	assert_eq(cloud.model, GeminiStt.MODEL)
-	assert_eq(cloud.prompt_language, "ru")
-	assert_eq(cloud.hint, "Вивиан Лэйн")
 	var heard := ScriptStt.new()
 	var sent: Array[String] = []
 	var talk := PushToTalk.new()
@@ -202,7 +138,6 @@ func test_service_toggles_mode_fast_voice_and_pause() -> void:
 	mode.pressed.emit()
 	assert_eq(SettingsStore.load_current().mic_mode, "hands_free")
 	assert_eq(mode.text, UiStrings.mic_mode_label("hands_free"))
-	assert_false(SettingsStore.wants_fast_voice())
 	pause.value = 900
 	assert_eq(SettingsStore.load_current().mic_pause_ms, 900)
 	assert_eq(pause_label.text, UiStrings.mic_pause_label(900))

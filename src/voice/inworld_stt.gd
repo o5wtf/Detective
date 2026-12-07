@@ -1,6 +1,6 @@
 class_name InworldStt
 extends SttBackend
-## Короткая запись целиком. Региональный EU-хост озвучки не обслуживает STT.
+## Короткая запись целиком. US-хост общий с озвучкой.
 
 const HOST := "api.inworld.ai"
 const URL := "https://" + HOST + "/stt/v1/transcribe"
@@ -16,7 +16,7 @@ var _stop: Dictionary = {}
 
 func _ready() -> void:
 	if api_key == "":
-		api_key = LLMConfig.load_settings().inworld_stt_key
+		api_key = LLMConfig.load_settings().inworld_key
 
 
 func cancel_listen() -> void:

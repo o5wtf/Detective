@@ -23,7 +23,7 @@ static func labels_for(candidates: Array) -> Dictionary:
 	return labels
 
 
-static func request(candidates: Array, player_text: String, model: String, wav: PackedByteArray, hears: bool, timeout_s: float, hearing_hint: String = "", language: String = "") -> Dictionary:
+static func request(candidates: Array, player_text: String, model: String, timeout_s: float) -> Dictionary:
 	var labels := labels_for(candidates)
 	var lines: PackedStringArray = [PromptCopy.text("oral_points")]
 	for label in labels.keys():
@@ -32,21 +32,12 @@ static func request(candidates: Array, player_text: String, model: String, wav: 
 	var said := player_text.strip_edges()
 	if said != "":
 		blocks.append(PromptCopy.format("oral_line", [said]))
-	var hint := hearing_hint.strip_edges()
-	if hint != "":
-		blocks.append(hint)
-	if hears and not wav.is_empty():
-		blocks.append(GameLanguage.text_in(language, "heard_prompt"))
 	blocks.append("\n".join(lines))
 	var properties := {
 		"named": {"type": "array", "items": {"type": "string"}},
 	}
 	var required: Array = ["named"]
 	var order: Array = ["named"]
-	if hears and not wav.is_empty():
-		properties["heard"] = {"type": "string"}
-		required = ["heard", "named"]
-		order = ["heard", "named"]
 	var body := {
 		"system": PromptCopy.text("oral_role"),
 		"user": "\n\n".join(blocks),
@@ -64,8 +55,6 @@ static func request(candidates: Array, player_text: String, model: String, wav: 
 		"no_transport_retry": true,
 		"labels": labels,
 	}
-	if hears and not wav.is_empty():
-		body["wav"] = wav
 	return body
 
 

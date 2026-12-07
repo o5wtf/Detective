@@ -1,15 +1,15 @@
 extends TestCase
 
 
-func test_request_is_pcm_on_the_eu_host_with_normalization() -> void:
+func test_request_is_pcm_on_the_us_host_with_normalization() -> void:
 	var body := InworldTtsBackend.build_body("Где мне быть?", "Nikolai", 0.95, "BALANCED", [])
 	assert_true(body.contains("\"audioEncoding\":\"PCM\""))
 	assert_true(body.contains("inworld-tts-2"))
 	assert_true(body.contains("\"applyTextNormalization\":\"ON\""))
 	assert_true(body.contains("\"language\":\"ru\""))
 	assert_false(body.contains("LINEAR16"))
-	assert_eq(InworldTtsBackend.HOST, "api.eu.inworld.ai")
-	assert_true(InworldTtsBackend.URL.begins_with("https://api.eu.inworld.ai/"))
+	assert_eq(InworldTtsBackend.HOST, "api.inworld.ai")
+	assert_true(InworldTtsBackend.URL.begins_with("https://api.inworld.ai/"))
 
 
 func test_neutral_line_has_no_steering_and_a_sound_is_outside_the_reply() -> void:
