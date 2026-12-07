@@ -10,7 +10,6 @@ class Socket:
 	var chunks: Array[PackedByteArray] = []
 	var packets: Array[PackedByteArray] = []
 	var state := WebSocketPeer.STATE_CONNECTING
-	var code := 1000
 	var transcript := "Где мэлаун?"
 	var finalize := true
 	var closed := false
@@ -25,9 +24,6 @@ class Socket:
 
 	func get_ready_state() -> int:
 		return state
-
-	func get_close_code() -> int:
-		return code
 
 	func get_available_packet_count() -> int:
 		return packets.size()
@@ -47,11 +43,10 @@ class Socket:
 	func send_text(raw: String) -> int:
 		var message: Dictionary = JSON.parse_string(raw)
 		messages.append(message)
-		if message.has("closeStream") and finalize:
+		if message.has("endTurn") and finalize:
 			enqueue_transcript(transcript, true)
 			enqueue_transcript(transcript, true)
 			packets.append('{"result":{"usage":{"transcribedAudioMs":560}}}'.to_utf8_buffer())
-			state = WebSocketPeer.STATE_CLOSED
 		return OK
 
 	func enqueue_transcript(value: String, final: bool) -> void:
@@ -82,7 +77,8 @@ func test_binary_pcm_finalization_and_usage() -> void:
 	assert_eq(stream.result().text, "Где мэлаун?")
 	assert_eq(stream.result().usage.transcribedAudioMs, 560.0)
 	assert_eq(socket.messages.size(), 2)
-	assert_eq(socket.messages.back(), {"closeStream": {}})
+	assert_eq(socket.messages.back(), {"endTurn": {}})
+	assert_true(socket.closed)
 	var reconstructed := PackedByteArray()
 	for chunk in socket.chunks:
 		reconstructed.append_array(chunk)

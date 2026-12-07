@@ -16,11 +16,12 @@ var _config: String
 var _connect_until: int
 var _final_until := 0
 var _configured := false
-var _closed_input := false
+var _end_turn_sent := false
+var _got_final := false
 var _pending := PackedByteArray()
 var _sent_bytes := 0
 var _first_partial := false
-var _finals := PackedStringArray()
+var _final := ""
 var _usage := {}
 var done := false
 var error := ""
@@ -67,10 +68,13 @@ func poll() -> void:
 		_receive(_peer.get_packet())
 	if done:
 		return
+	if _got_final:
+		_end("")
+		return
 	var state: int = _peer.get_ready_state()
 	var now := Time.get_ticks_msec()
 	if state == WebSocketPeer.STATE_CLOSED:
-		_end("" if _closed_input and _peer.get_close_code() == 1000 else "offline")
+		_end("offline")
 		return
 	if (not _configured and now >= _connect_until) or (_final_until != 0 and now >= _final_until):
 		_end("timeout")
@@ -92,16 +96,16 @@ func poll() -> void:
 			_note("stt_ws_first_audio")
 		_sent_bytes += take
 		_pending = _pending.slice(take)
-	if _final_until != 0 and not _closed_input and _pending.is_empty():
-		if _peer.send_text(JSON.stringify({"closeStream": {}})) != OK:
+	if _final_until != 0 and not _end_turn_sent and _pending.is_empty():
+		if _peer.send_text(JSON.stringify({"endTurn": {}})) != OK:
 			_end("offline")
 			return
-		_closed_input = true
-		_note("stt_ws_close_stream")
+		_end_turn_sent = true
+		_note("stt_ws_end_turn")
 
 
 func result() -> Dictionary:
-	return {"text": " ".join(_finals) if error.is_empty() else "", "usage": _usage, "error": error}
+	return {"text": _final if error.is_empty() else "", "usage": _usage, "error": error}
 
 
 func _receive(packet: PackedByteArray) -> void:
@@ -124,13 +128,14 @@ func _receive(packet: PackedByteArray) -> void:
 		_end("bad_response")
 		return
 	var text := (raw as String).strip_edges()
-	if text.is_empty():
-		return
 	if transcription.get("isFinal") == true:
-		if _finals.is_empty() or _finals[-1] != text:
-			_finals.append(text)
+		# При ручном VAD сервер держит сокет открытым после endTurn. Godot может
+		# уничтожить входные пакеты при одновременном получении финала и WS Close.
+		if _end_turn_sent and not _got_final:
+			_final = text
+			_got_final = true
 			_note("stt_ws_final")
-	elif not _first_partial:
+	elif not text.is_empty() and not _first_partial:
 		_first_partial = true
 		_note("stt_ws_partial")
 

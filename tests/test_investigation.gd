@@ -784,7 +784,6 @@ func test_streaming_stt_submits_only_final_in_both_modes_and_recovers_after_disc
 	assert_eq(sockets.size(), 2)
 	assert_false(sockets[1].chunks.is_empty())
 	sockets[1].enqueue_transcript("Старый текст", true)
-	sockets[1].code = 1006
 	sockets[1].state = WebSocketPeer.STATE_CLOSED
 	await _frames(2)
 	client.enqueue(MockLLMClient.stub_result("А где Вивиан?"))
