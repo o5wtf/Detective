@@ -9,7 +9,7 @@
 
 ## О проекте
 
-Detective — детективная игра-допрос на Godot 4.7 (CI и локальные тесты — Godot 4.7.2), GDScript. Персонажей играет Gemini, но что можно рассказать, решает код, не модель.
+Detective — детективная игра-допрос на Godot 4.7 (CI и локальные тесты — Godot 4.7.2), GDScript. Персонажей по умолчанию играет DeepSeek (`deepseek-flash`); Gemini — явный альтернативный режим, но что можно рассказать, решает код, не модель.
 
 Поставка — Android (планшет, только arm64-v8a). В `export_presets.cfg` сохранён пресет `Windows Desktop`, но workflow его не экспортирует. Другие платформы не добавляйте без явной просьбы. Поле ввода `PromptField` и ввод с клавиатуры оставляйте: голос их не заменяет.
 
@@ -44,7 +44,7 @@ CI называется «Сборка Android» (`.github/workflows/build.yml`)
 
 Ключ Gemini и прочие секреты не попадают в git, логи, сохранения и сборки. Их нельзя печатать, писать в `print` / `echo` и оставлять в сообщениях коммита или pull request.
 
-Откуда игра берёт ключ (по порядку): `user://config.cfg`, переменная окружения `GEMINI_API_KEY`, в отладочной сборке — `res://config/dev.cfg`. Пример без ключа — `config/config.example.cfg`. В `.gitignore`: `config/dev.cfg`, `*.keystore`, `*.jks`, `.env`, `export_credentials.cfg`.
+Откуда игра берёт каждый ключ (по порядку): `user://config.cfg`, соответствующая переменная окружения (`DEEPSEEK_API_KEY`, `INWORLD_API_KEY`, `INWORLD_STT_API_KEY`, `GEMINI_API_KEY`), в отладочной сборке — `res://config/dev.cfg`. Пример без ключа — `config/config.example.cfg`. В `.gitignore`: `config/dev.cfg`, `*.keystore`, `*.jks`, `.env`, `export_credentials.cfg`.
 
 В логах тела ошибок проходят `_redact`. `SaveState._without_secrets` вычищает поля `api_key`, `gemini_api_key`, `chirp_key`, `private_key`. CI и `tools/check_build.py` проверяют, что в APK нет ключа и `dev.cfg`. Ключи не ротируйте и не подменяйте «запасным» при ошибке.
 
@@ -56,7 +56,7 @@ CI называется «Сборка Android» (`.github/workflows/build.yml`)
 
 ## Озвучка (TTS)
 
-Озвучка по умолчанию использует `InworldTtsBackend`. Для явного режима Gemini применяются правила ниже. Файл `src/voice/gemini_tts_backend.gd` не менять без отдельной причины: опрос сети в нём остаётся в главном потоке.
+Озвучка по умолчанию использует `InworldTtsBackend` (EU, TTS-2). Сейчас HTTP-ответ собирается целиком перед воспроизведением; настоящая потоковая озвучка — следующий этап, не реализованный факт. Для явного режима Gemini применяются правила ниже. Файл `src/voice/gemini_tts_backend.gd` не менять без отдельной причины: опрос сети в нём остаётся в главном потоке.
 
 Реплику не обрезайте: в очередь и на синтез уходит полный текст после `SpeechText.clean` (очистка разметки, не усечение).
 
@@ -64,11 +64,11 @@ CI называется «Сборка Android» (`.github/workflows/build.yml`)
 
 ## Thinking диалога
 
-По умолчанию `thinkingLevel=MINIMAL` (`LLMConfig.DEFAULT_THINKING`). В настройках допустимы только `MINIMAL` и `LOW`. Если модель отклоняет `MINIMAL`, для неё запоминается `LOW`. Если отклоняет и `LOW` (или `thinkingLevel` не поддерживается), текущий код убирает `thinkingConfig` (`off`) и запоминает это. У запросов probe/ping thinking не ставится.
+DeepSeek: `thinking.type = disabled` во всех запросах. Только в альтернативном режиме Gemini по умолчанию `thinkingLevel=MINIMAL` (`LLMConfig.DEFAULT_THINKING`). В настройках допустимы только `MINIMAL` и `LOW`. Если модель отклоняет `MINIMAL`, для неё запоминается `LOW`. Если отклоняет и `LOW` (или `thinkingLevel` не поддерживается), текущий код убирает `thinkingConfig` (`off`) и запоминает это. У запросов probe/ping thinking не ставится.
 
 ## Как работать
 
-- Решения записывайте сразу в документы v2. Временные планы, разборы и черновики в репозиторий не кладите.
+- Решения записывайте сразу в документы v2. Текущие поставщики, модели и транспорт — ARCHITECTURE §3–6; дизайн описывает игровое поведение, протокол — контракт ИИ. Исторические шаги не переписывайте. План оптимизации — `docs/IMPLEMENTATION_PLAN_V2.md`, раздел «Шаг 16.2». Временные планы, разборы и черновики в репозиторий не кладите.
 - Коммиты делайте небольшими и по одной теме.
 - Не коммитьте ключи, `config/dev.cfg`, keystore, APK и каталоги `.godot/`, `builds/`, `android/`.
 - `docs/` и `tools/` в пакет не входят (`.gdignore` и `exclude_filter` пресета).
