@@ -592,6 +592,7 @@ func test_inworld_microphone_paths_retry_and_disclosed_vocabulary() -> void:
 	await screen._release_limited()
 	assert_eq(client.calls.size(), after_spoken)
 	http.before_response = Callable()
+	screen._notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
 	before = Game.log_lines("malone").size()
 
 	SettingsStore.save_value("mic", "mode", "hands_free")
@@ -716,6 +717,115 @@ func test_keyboard_turn_and_npc_voice_after_stt_failure() -> void:
 	Speaker.set_enabled(old_enabled)
 	TtsCache.erase_all()
 	TtsCache.root_path = old_cache
+	_end()
+	LLM.reload_client()
+	end_async()
+
+
+func test_streaming_stt_submits_only_final_in_both_modes_and_recovers_after_disconnect() -> void:
+	begin_async()
+	_begin()
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("mic", "enabled", true)
+	SettingsStore.save_value("mic", "mode", "push_to_talk")
+	SettingsStore.save_value("voice", "on_tap", true)
+	LLM.reload_client()
+	var client := LLM.client as MockLLMClient
+	assert_true(Game.start_case(PATH))
+	var screen := await _open()
+	var stt := screen.find_child("CloudStt", true, false) as InworldStt
+	var http := preload("res://tests/test_inworld_stt.gd").Transport.new()
+	var socket_script := preload("res://tests/test_inworld_stt_stream.gd")
+	var sockets: Array = []
+	stt.transport = http
+	stt.api_key = "fixture-shared"
+	stt.socket_factory = func() -> Object:
+		var socket = socket_script.Socket.new()
+		sockets.append(socket)
+		return socket
+	var talk := screen.find_child("PushToTalk", true, false) as PushToTalk
+	talk.enabled = true
+	talk.screen_active = true
+	var before := Game.log_lines("malone").size()
+	var pcm := VoiceAudio.tone(8000, 5000)
+	assert_true(talk.press())
+	talk.push_pcm(pcm)
+	assert_eq(sockets.size(), 1)
+	assert_false(sockets[0].chunks.is_empty())
+	var config: Dictionary = sockets[0].messages.front().transcribeConfig
+	assert_eq(config.inworldSttV1Config.vadThreshold, 0.0)
+	assert_eq(config.language, "ru")
+	assert_false(config.prompts.has("Настоящий гроссбух"))
+	sockets[0].enqueue_transcript("Ложный промежуточный текст", false)
+	await _frames(2)
+	assert_eq(Game.log_lines("malone").size(), before)
+	client.enqueue(MockLLMClient.stub_result("Где Мэлоун?"))
+	await talk.release(true)
+	assert_true(_feed(screen).contains("🎤 Где Мэлоун?"), "финал кнопки с исправленным именем")
+	assert_eq(http.calls, 0)
+	var events: Array = TurnLog._timing_rows().filter(func(row: Dictionary) -> bool: return row.turn_id == talk.timing_id)
+	var names: Array = events.map(func(row: Dictionary) -> String: return row.event)
+	assert_true(names.has("stt_ws_first_audio"))
+	assert_true(names.has("stt_ws_partial"))
+	assert_true(names.has("stt_ws_final"))
+	assert_true(names.find("stt_ws_first_audio") < names.find("mic_release"))
+	assert_true(names.find("stt_ws_final") < names.find("turn_start"))
+	assert_false(JSON.stringify(events).contains("Ложный промежуточный текст"))
+	before = Game.log_lines("malone").size()
+	await talk.release(true)
+	await talk.retry()
+	assert_eq(Game.log_lines("malone").size(), before)
+	assert_eq(http.calls, 0)
+
+	SettingsStore.save_value("mic", "mode", "hands_free")
+	screen._pump_mic(0.02)
+	var hands := screen.find_child("HandsFreeListen", true, false) as HandsFreeListen
+	hands.push_pcm(pcm)
+	assert_eq(sockets.size(), 2)
+	assert_false(sockets[1].chunks.is_empty())
+	sockets[1].enqueue_transcript("Старый текст", true)
+	sockets[1].state = WebSocketPeer.STATE_CLOSED
+	await _frames(2)
+	client.enqueue(MockLLMClient.stub_result("А где Вивиан?"))
+	http.response = {"status": 200, "body": '{"transcription":{"transcript":"А где Вивиан?"}}'}
+	hands.push_pcm(VoiceAudio.tone(12000, 0))
+	await _frames(3)
+	assert_eq(http.calls, 1)
+	assert_true(_feed(screen).contains("🎤 А где Вивиан?"), "финал из WAV POST после обрыва")
+	assert_false(_feed(screen).contains("Старый текст"))
+	before = Game.log_lines("malone").size()
+	hands.push_pcm(pcm)
+	assert_eq(sockets.size(), 3)
+	sockets[2].finalize = false
+	hands.push_pcm(VoiceAudio.tone(12000, 0))
+	screen._notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	assert_true(sockets[2].closed)
+	sockets[2].enqueue_transcript("Поздний ответ", true)
+	await _frames(2)
+	assert_eq(Game.log_lines("malone").size(), before)
+	assert_eq(http.calls, 1)
+	screen._notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	screen._pump_mic(0.02)
+	hands.push_pcm(pcm)
+	assert_eq(sockets.size(), 4)
+	sockets[3].transcript = "Кто здесь?"
+	client.enqueue(MockLLMClient.stub_result("Кто здесь?"))
+	hands.push_pcm(VoiceAudio.tone(12000, 0))
+	await _frames(3)
+	assert_true(_feed(screen).contains("🎤 Кто здесь?"), "новый WebSocket после отмены")
+	assert_eq(http.calls, 1)
+
+	hands.push_pcm(pcm)
+	assert_eq(sockets.size(), 5)
+	screen._on_mic_playback(true)
+	assert_true(sockets[4].closed)
+	hands.push_pcm(pcm)
+	hands.push_pcm(VoiceAudio.tone(12000, 0))
+	screen._on_mic_playback(false)
+	assert_true(screen._mic_echo())
+	assert_eq(sockets.size(), 5)
+	assert_eq(http.calls, 1)
+	screen.free()
 	_end()
 	LLM.reload_client()
 	end_async()

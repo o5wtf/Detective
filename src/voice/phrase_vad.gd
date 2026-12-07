@@ -3,6 +3,11 @@ extends RefCounted
 ## Конец фразы — пауза тишины. Шум калибруется по тихим кадрам, без записи звука в журнал.
 
 
+signal phrase_started(pcm: PackedByteArray)
+signal phrase_audio(pcm: PackedByteArray)
+signal phrase_finished(pcm: PackedByteArray)
+signal phrase_dropped
+
 const RATE := 16000
 const FRAME_MS := 20
 const FRAME_BYTES := 640
@@ -33,10 +38,8 @@ func set_blocked(active: bool) -> void:
 	if active == blocked:
 		return
 	blocked = active
-	if active and _in_speech:
-		_reset_utterance()
-		_log("vad echo")
-	elif active:
+	if active:
+		reset_utterance()
 		_log("vad echo")
 	else:
 		_log("vad resume")
@@ -44,6 +47,8 @@ func set_blocked(active: bool) -> void:
 
 func reset_utterance() -> void:
 	_reset_utterance()
+	_preroll.clear()
+	_carry.clear()
 
 
 func push(pcm: PackedByteArray) -> void:
@@ -78,8 +83,10 @@ func _take_frame(frame: PackedByteArray) -> void:
 		_phrase.append_array(frame)
 		_preroll = PackedByteArray()
 		_log("vad start")
+		phrase_started.emit(_phrase)
 		return
 	_phrase.append_array(frame)
+	phrase_audio.emit(frame)
 	if voiced:
 		_speech_ms += FRAME_MS
 		_silence_ms = 0
@@ -92,9 +99,11 @@ func _take_frame(frame: PackedByteArray) -> void:
 	_reset_utterance()
 	if speech < MIN_SPEECH_MS:
 		_log("vad drop speech_ms=%d" % speech)
+		phrase_dropped.emit()
 		return
 	last_pcm = captured
 	_log("vad end speech_ms=%d pause_ms=%d" % [speech, pause_ms])
+	phrase_finished.emit(captured)
 
 
 func _remember_preroll(frame: PackedByteArray) -> void:

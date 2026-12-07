@@ -7,7 +7,6 @@ signal state_changed(state_name: String)
 signal hint_changed(text: String)
 signal level_changed(unit: float)
 signal retry_visible(show_button: bool)
-signal partial_changed(text: String)
 
 const STATE_IDLE := "idle"
 const STATE_LISTENING := "listening"
@@ -29,6 +28,8 @@ var timing_id := ""
 var hint_source: Callable = Callable()
 ## Правка имён по открытым данным дела. Пустая — текст уходит как распознан.
 var correct_names: Callable = Callable()
+var _streaming := false
+var _retry_available := false
 var _holding: bool = false
 var _tailing: bool = false
 var _queued_tail: PackedByteArray = PackedByteArray()
@@ -38,14 +39,14 @@ var _generation: int = 0
 func press() -> bool:
 	if not enabled or not screen_active or locked or character_busy or _holding:
 		return false
+	_retry_available = false
 	retry_visible.emit(false)
+	timing_id = TurnTiming.new_id()
 	clip.begin()
 	_holding = true
 	_set_state(STATE_LISTENING)
 	level_changed.emit(0.0)
 	TurnTiming.begin(_backend_name())
-	if _is_live():
-		stt.start_listen()
 	return true
 
 
@@ -57,16 +58,14 @@ func push_pcm(pcm: PackedByteArray, force_limit: bool = false) -> String:
 	if _tailing:
 		if not pcm.is_empty():
 			clip.push_hold(pcm)
+			_feed_stream(pcm)
 		return "tail"
 	if not _holding:
 		clip.push_preroll(pcm)
 		return "preroll"
 	var reached := clip.push_hold(pcm) or force_limit
 	level_changed.emit(clampf(float(VoiceAudio.peak(pcm)) / 8000.0, 0.0, 1.0))
-	if _is_live():
-		var heard := stt.partial_text()
-		if heard != "":
-			partial_changed.emit(heard)
+	_feed_stream(pcm)
 	if reached or clip.hold_ms() >= float(MicClip.MAX_MS):
 		hint_changed.emit(UiStrings.MIC_LONG)
 		return "limit"
@@ -74,32 +73,21 @@ func push_pcm(pcm: PackedByteArray, force_limit: bool = false) -> String:
 
 
 func release(force_send: bool = false) -> Dictionary:
-	if not _holding and not force_send:
+	if not _holding:
 		return {"action": "idle"}
 	var over_limit := clip.hold_ms() >= float(MicClip.MAX_MS)
 	_holding = false
 	level_changed.emit(0.0)
-	timing_id = TurnTiming.new_id()
 	TurnLog.timing(timing_id, "", "mic_release")
 	TurnTiming.mark("release")
-	if _is_live():
-		var token := _generation
-		locked = true
-		_set_state(STATE_RECOGNIZING)
-		TurnTiming.mark("audio_ready")
-		TurnTiming.mark("stt_sent")
-		var live: Dictionary = await stt.finish_listen()
-		TurnTiming.mark("stt_done")
-		if token == _generation:
-			await _apply(live)
-		TurnTiming.publish()
-		return {"action": "send", "reason": "speech", "wav": PackedByteArray()}
 	if not force_send and not over_limit:
 		var token := _generation
 		_tailing = true
 		locked = true
 		_set_state(STATE_RECOGNIZING)
 		var kept := await _await_tail(token)
+		if token != _generation:
+			return {"action": "discard", "reason": "cancel"}
 		_tailing = false
 		if not kept:
 			return {"action": "discard", "reason": "cancel"}
@@ -111,6 +99,9 @@ func cancel() -> void:
 	_holding = false
 	_tailing = false
 	clip.cancel()
+	_queued_tail.clear()
+	_streaming = false
+	_retry_available = false
 	if stt != null:
 		stt.cancel_listen()
 	locked = false
@@ -120,25 +111,35 @@ func cancel() -> void:
 
 
 func retry() -> void:
-	if locked or not screen_active:
+	if locked or not screen_active or not _retry_available or last_wav.is_empty():
 		return
-	if _is_live():
-		var live: Dictionary = await stt.recover()
-		await _apply(live)
-		TurnTiming.publish()
-		return
-	if last_wav.is_empty():
-		return
+	_retry_available = false
 	retry_visible.emit(false)
 	TurnTiming.begin(_backend_name())
 	timing_id = TurnTiming.new_id()
 	TurnLog.timing(timing_id, "", "ptt_retry")
-	await _recognize(last_wav)
+	await _recognize(last_wav, false)
+
+
+func _feed_stream(pcm: PackedByteArray) -> void:
+	if stt == null or pcm.is_empty():
+		return
+	if _streaming:
+		stt.push_audio(pcm)
+	elif VoiceAudio.peak(pcm) >= MicClip.ENERGY:
+		_streaming = true
+		stt.start_listen(timing_id)
+		var history := clip.preroll + clip.hold
+		var audio := history.slice(maxi(0, history.size() - pcm.size() - VoiceAudio.UPLOAD_RATE * 2 * MicClip.PREROLL_MS / 1000))
+		stt.push_audio(audio)
 
 
 func _finish_clip(force_send: bool) -> Dictionary:
 	var decision := clip.end(force_send)
 	if str(decision.get("action", "")) != "send":
+		if stt != null:
+			stt.cancel_listen()
+		_streaming = false
 		_set_state(STATE_IDLE)
 		locked = false
 		var reason := str(decision.get("reason", ""))
@@ -148,8 +149,10 @@ func _finish_clip(force_send: bool) -> Dictionary:
 	last_wav = VoiceAudio.wav_bytes(pcm, VoiceAudio.UPLOAD_RATE)
 	_save_last(last_wav)
 	TurnTiming.mark("audio_ready")
-	await _recognize(last_wav)
-	decision["wav"] = last_wav
+	var wav := last_wav
+	_streaming = false
+	await _recognize(wav, true)
+	decision["wav"] = wav
 	return decision
 
 
@@ -159,6 +162,7 @@ func _await_tail(token: int) -> bool:
 		return token == _generation
 	if not _queued_tail.is_empty():
 		clip.push_hold(_queued_tail)
+		_feed_stream(_queued_tail)
 		_queued_tail = PackedByteArray()
 	var started := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - started < MicClip.TAIL_MS:
@@ -174,7 +178,7 @@ func _await_tail(token: int) -> bool:
 	return token == _generation and _tailing
 
 
-func _recognize(wav: PackedByteArray) -> void:
+func _recognize(wav: PackedByteArray, streamed: bool) -> void:
 	var token := _generation
 	locked = true
 	_set_state(STATE_RECOGNIZING)
@@ -184,7 +188,7 @@ func _recognize(wav: PackedByteArray) -> void:
 		# Godot 4.7 обрывает вызывающего, если корутина наследника вызвана без await.
 		TurnTiming.mark("stt_sent")
 		TurnLog.timing(attempt, "", "stt_sent")
-		result = await stt.transcribe(wav)
+		result = await stt.finish_listen(wav) if streamed else await stt.transcribe(wav)
 		TurnLog.timing(attempt, "", "stt_done", str(result.get("error", "")))
 		if result.has("reused"):
 			TurnLog.timing(attempt, "", "stt_reused", result.reused)
@@ -206,6 +210,7 @@ func _apply(result: Dictionary) -> void:
 		if message == "":
 			message = "Не удалось распознать."
 		hint_changed.emit(message)
+		_retry_available = true
 		retry_visible.emit(true)
 		return
 	var text := _polish(str(result.get("text", "")))
@@ -221,10 +226,6 @@ func _apply(result: Dictionary) -> void:
 	if not _live(token):
 		return
 	_finish_idle()
-
-
-func _is_live() -> bool:
-	return stt != null and stt.has_method("listens_live") and stt.listens_live()
 
 
 func _reject_transcript(text: String) -> bool:
