@@ -160,6 +160,8 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 		else:
 			break
 	var status := int(http.call("get_response_code"))
+	var expected := int(http.call("get_response_body_length")) if http.has_method("get_response_body_length") else -1
+	var chunked := bool(http.call("is_response_chunked")) if http.has_method("is_response_chunked") else false
 	var buf := PackedByteArray()
 	var marked := false
 	while _status(http) == HTTPClient.STATUS_BODY:
@@ -183,9 +185,17 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 			TurnTiming.mark(byte_mark)
 			marked = true
 		buf.append_array(chunk)
-		if on_chunk.is_valid():
+		if on_chunk.is_valid() and status >= 200 and status < 300:
 			on_chunk.call(chunk)
 	var alive := _status(http) == HTTPClient.STATUS_CONNECTED
+	var complete := alive
+	if http.has_method("get_response_body_length"):
+		complete = complete and (expected < 0 or buf.size() == expected)
+		if _status(http) == HTTPClient.STATUS_DISCONNECTED and not chunked:
+			complete = expected < 0 or buf.size() == expected
+	if not complete:
+		checkin(host, http, false)
+		return _fail("incomplete", reused)
 	checkin(host, http, alive)
 	return {
 		"ok": true,

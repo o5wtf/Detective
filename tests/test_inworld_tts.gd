@@ -91,3 +91,80 @@ class _Script:
 		headers = rows if rows is PackedStringArray else PackedStringArray()
 		body_sent = str(args.get("body", ""))
 		return {"status": 200, "body": body, "error": ""}
+
+
+func test_delayed_ndjson_starts_before_eof_and_drains_without_losing_pcm() -> void:
+	var root := (Engine.get_main_loop() as SceneTree).root
+	var backend := InworldTtsBackend.new()
+	backend.headless_playback = true
+	backend.api_key = "unit-inworld"
+	var wire := SlowStream.new()
+	wire.backend = backend
+	backend.transport = wire
+	root.add_child(backend)
+	var line := "Холодный тест %d" % Time.get_ticks_usec()
+	var key := InworldTtsBackend._cache_key(line, "Nikolai", "")
+	var finished_ids: Array[String] = []
+	backend.finished.connect(func(id: String) -> void: finished_ids.append(id))
+	await backend.speak("delayed", line, "Nikolai")
+	assert_true(wire.started_ms >= 0)
+	assert_true(wire.eof_ms > wire.started_ms)
+	assert_true(finished_ids.is_empty())
+	for frame in 200:
+		if not finished_ids.is_empty():
+			break
+		await root.get_tree().create_timer(0.005).timeout
+	assert_eq(finished_ids, ["delayed"])
+	assert_eq(TtsCache.read(key), wire.pcm + wire.pcm)
+	await backend.speak("cached", line, "Nikolai")
+	assert_eq(wire.calls, 1)
+	backend.stop()
+	var cancelled_line := line + " отмена"
+	wire.cancel = true
+	await backend.speak("cancelled", cancelled_line, "Nikolai")
+	assert_true(TtsCache.read(InworldTtsBackend._cache_key(cancelled_line, "Nikolai", "")).is_empty())
+	assert_false(backend.speaking())
+	var invalid_line := line + " ошибка"
+	wire.cancel = false
+	wire.invalid = true
+	await backend.speak("invalid", invalid_line, "Nikolai")
+	assert_true(TtsCache.read(InworldTtsBackend._cache_key(invalid_line, "Nikolai", "")).is_empty())
+	assert_false(backend.speaking())
+	backend.free()
+
+
+class SlowStream:
+	extends RefCounted
+
+	var backend: InworldTtsBackend
+	var pcm := VoiceAudio.tone(2400, 1000)
+	var calls := 0
+	var started_ms := -1
+	var eof_ms := -1
+	var cancel := false
+	var invalid := false
+
+	func request(args: Dictionary) -> Dictionary:
+		calls += 1
+		var dispatch := Time.get_ticks_msec()
+		var row := JSON.stringify({"result": {"audioContent": Marshalls.raw_to_base64(pcm)}}).to_utf8_buffer()
+		row.append(10)
+		var cb: Callable = args.on_chunk
+		cb.call(row.slice(0, 17))
+		cb.call(row.slice(17))
+		if cancel:
+			backend.stop()
+			cb.call(row)
+			return {"status": 200, "body": ""}
+		for frame in 60:
+			if backend._audio_started:
+				break
+			await backend.get_tree().create_timer(0.005).timeout
+		started_ms = Time.get_ticks_msec() - dispatch if backend._audio_started else -1
+		backend.suspend_playback()
+		await backend.get_tree().create_timer(0.08).timeout
+		eof_ms = Time.get_ticks_msec() - dispatch
+		cb.call("{\"error\":{}}\n".to_utf8_buffer() if invalid else row)
+		backend.resume_playback()
+		print("TTS fixture: mixer=%dms EOF=%dms" % [started_ms, eof_ms])
+		return {"status": 200, "body": ""}
