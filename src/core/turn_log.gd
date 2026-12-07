@@ -4,7 +4,7 @@ extends RefCounted
 ## Сводка и серия замеров считаются по этим же строкам.
 
 const ALLOWED: PackedStringArray = [
-	"t", "speech_end", "model", "models", "role", "reply_ready_s", "requests", "retries", "ceiling",
+	"t", "turn_id", "speech_end", "model", "models", "role", "reply_ready_s", "requests", "retries", "ceiling",
 	"error", "actor_repeat", "actor_first_byte_ms", "actor_reply_ms",
 	"input", "audio_s", "series", "first_audio_ms", "transcript_mismatch",
 	"judge", "judge_start_ms", "judge_reply_ms", "judge_wait_s", "judge_error", "judge_named", "repeat_reason",
@@ -54,38 +54,6 @@ static func write(row: Dictionary) -> void:
 	file.close()
 
 
-static func note_first_audio(tts_model: String = "") -> void:
-	var packed := _lines_of(path)
-	if packed.is_empty():
-		return
-	var index := packed.size() - 1
-	var parsed: Variant = JSON.parse_string(str(packed[index]).strip_edges())
-	if not (parsed is Dictionary):
-		return
-	var row := parsed as Dictionary
-	if row.has("first_audio_ms") or not row.has("speech_end"):
-		return
-	var elapsed := int(round((Time.get_unix_time_from_system() - float(row.get("speech_end", 0.0))) * 1000.0))
-	row["first_audio_ms"] = maxi(elapsed, 0)
-	var model := tts_model.strip_edges()
-	if model != "":
-		var models: Array = _models_of(row.get("models", []))
-		var known := false
-		for item in models:
-			if item is Dictionary and str((item as Dictionary).get("role", "")) == "tts" and str((item as Dictionary).get("model", "")) == model:
-				known = true
-				break
-		if not known:
-			models.append({"role": "tts", "model": model})
-		row["models"] = models
-	packed[index] = JSON.stringify(_clean(row))
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		return
-	file.store_string("\n".join(packed) + "\n")
-	file.close()
-
-
 static func last_ready_line() -> String:
 	var rows := _rows_in(path)
 	for index in range(rows.size() - 1, -1, -1):
@@ -103,6 +71,7 @@ static func developer_line() -> String:
 	if rows.is_empty():
 		return ""
 	var row: Dictionary = rows[rows.size() - 1]
+	_apply_playback_times([row], _timing_rows())
 	if not row.has("speech_end"):
 		return ""
 	var sound := "—"
@@ -123,9 +92,37 @@ static func ready_line(seconds: float, requests: int = 1, judge_wait: float = -1
 
 
 static func read_rows() -> Array:
-	var rows: Array = _rows_in(old_path())
+	var rows := _rows_in(old_path())
 	rows.append_array(_rows_in(path))
+	_apply_playback_times(rows, _timing_rows())
 	return rows
+
+
+static func _timing_rows() -> Array:
+	var events := _rows_in(_timing_path() + ".old")
+	events.append_array(_rows_in(_timing_path()))
+	return events
+
+
+static func _apply_playback_times(rows: Array, events: Array) -> void:
+	var origins := {}
+	var first_sound := {}
+	for event in events:
+		var id := str(event.get("turn_id", ""))
+		if id == "":
+			continue
+		var ms := int(event.get("ms", 0))
+		match str(event.get("event", "")):
+			"mic_release", "vad_end", "ptt_retry", "vad_retry", "turn_start":
+				if not origins.has(id):
+					origins[id] = ms
+			"playback_start":
+				if not first_sound.has(id):
+					first_sound[id] = ms
+	for row in rows:
+		var id := str(row.get("turn_id", ""))
+		if origins.has(id) and first_sound.has(id) and first_sound[id] >= origins[id]:
+			row["first_audio_ms"] = int(first_sound[id]) - int(origins[id])
 
 
 static func summarize(rows: Array) -> Dictionary:
@@ -226,6 +223,8 @@ static func journal_text() -> String:
 	lines.append("Журнал ходов (без реплик)")
 	for row in read_rows():
 		lines.append(JSON.stringify(_clean(row)))
+	for event in _timing_rows():
+		lines.append(JSON.stringify(event))
 	if lines.size() == 1:
 		lines.append("(пусто)")
 	return _redact("\n".join(lines))
@@ -505,3 +504,25 @@ static func _redact(text: String) -> String:
 	for secret in secrets:
 		cleaned = cleaned.replace(secret, "[redacted]")
 	return cleaned
+
+
+## Хронология отдельно от сводки ходов. Поля событий задаются кодом.
+static func timing(turn_id: String, line_id: String, event: String, value: Variant = null) -> void:
+	var target := _timing_path()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(target.get_base_dir()))
+	if FileAccess.file_exists(target) and FileAccess.get_size(target) >= max_bytes:
+		DirAccess.rename_absolute(ProjectSettings.globalize_path(target), ProjectSettings.globalize_path(target + ".old"))
+	var file := FileAccess.open(target, FileAccess.READ_WRITE if FileAccess.file_exists(target) else FileAccess.WRITE)
+	if file == null:
+		return
+	file.seek_end()
+	var row := {"turn_id": turn_id, "line_id": line_id, "event": event, "ms": Time.get_ticks_msec()}
+	if value != null:
+		row["value"] = value
+	if series_label != "":
+		row["series"] = series_label
+	file.store_line(JSON.stringify(row))
+
+
+static func _timing_path() -> String:
+	return path.get_basename() + "-timing.jsonl"

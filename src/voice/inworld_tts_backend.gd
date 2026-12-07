@@ -19,6 +19,9 @@ var _pending: PackedVector2Array = PackedVector2Array()
 var _line_id := ""
 var _playing := false
 var _stopped := false
+var _capacity := 0
+var _queued_frames := 0
+var _audio_started := false
 static var previous_lines: Dictionary = {}
 
 
@@ -34,10 +37,11 @@ func speak(line_id: String, text: String, voice_hint: String = "", style: String
 	if spoken == "":
 		speech_error.emit(line_id, "empty")
 		return
-	var made := await _synthesize(spoken, voice_hint, style)
+	var made := await _synthesize(spoken, voice_hint, style, line_id)
 	if _stopped:
 		return
 	if not made.get("ok", false):
+		TurnTiming.voice_event(line_id, "tts_error", str(made.get("error", "")))
 		speech_error.emit(line_id, str(made.get("error", "bad_response")))
 		return
 	var pcm: PackedByteArray = made.get("pcm", PackedByteArray())
@@ -60,6 +64,8 @@ func capture_line(text: String, voice_hint: String, style: String) -> Dictionary
 
 
 func stop() -> void:
+	if _line_id != "":
+		TurnTiming.voice_event(_line_id, "tts_interrupted")
 	_stopped = true
 	_playing = false
 	_line_id = ""
@@ -76,6 +82,9 @@ func _process(_delta: float) -> void:
 	if not _playing or _playback == null:
 		return
 	var room := _playback.get_frames_available()
+	if not _audio_started and _queued_frames > _capacity - room:
+		_audio_started = true
+		TurnTiming.voice_event(_line_id, "playback_start")
 	if room <= 0 or _pending.is_empty():
 		if _pending.is_empty() and not _player.playing:
 			_finish_playback()
@@ -83,10 +92,11 @@ func _process(_delta: float) -> void:
 	var take := mini(room, _pending.size())
 	var chunk := _pending.slice(0, take)
 	_pending = _pending.slice(take)
-	_playback.push_buffer(chunk)
+	if _playback.push_buffer(chunk):
+		_queued_frames += take
 
 
-func _synthesize(text: String, voice_hint: String, style: String) -> Dictionary:
+func _synthesize(text: String, voice_hint: String, style: String, line_id: String = "") -> Dictionary:
 	if api_key.strip_edges() == "":
 		return {"ok": false, "error": "auth", "pcm": PackedByteArray()}
 	var voice := InworldVoices.voice_id(voice_hint)
@@ -95,12 +105,22 @@ func _synthesize(text: String, voice_hint: String, style: String) -> Dictionary:
 	var count := payload.length()
 	var key := _cache_key(text, voice, style)
 	var cached := TtsCache.read(key)
+	if line_id != "":
+		TurnTiming.voice_event(line_id, "tts_cache", not cached.is_empty())
 	if not cached.is_empty():
+		if line_id != "":
+			TurnTiming.voice_event(line_id, "first_pcm")
 		return {"ok": true, "error": "", "pcm": cached}
 	if SpendMeter.chars_today() + count > DAILY_CHARS:
 		return {"ok": false, "error": "quota_daily", "pcm": PackedByteArray()}
 	var body := build_body(payload, voice, float(plan.get("rate", 1.0)), str(plan.get("delivery", "BALANCED")), _context(voice))
+	if line_id != "":
+		TurnTiming.voice_event(line_id, "tts_sent")
 	var outcome: Dictionary = await _post(body)
+	if line_id != "":
+		TurnTiming.voice_event(line_id, "tts_eof", int(outcome.get("status", 0)))
+		if outcome.has("reused"):
+			TurnTiming.voice_event(line_id, "tts_reused", outcome.reused)
 	if _stopped:
 		return {"ok": false, "error": "stopped", "pcm": PackedByteArray()}
 	var status := int(outcome.get("status", 0))
@@ -112,6 +132,8 @@ func _synthesize(text: String, voice_hint: String, style: String) -> Dictionary:
 	var pcm := pcm_from_ndjson(str(outcome.get("body", "")))
 	if pcm.is_empty():
 		return {"ok": false, "error": "no_audio", "pcm": PackedByteArray()}
+	if line_id != "":
+		TurnTiming.voice_event(line_id, "first_pcm")
 	TtsCache.write(key, pcm)
 	SpendMeter.note_chars(MODEL, count)
 	return {"ok": true, "error": "", "pcm": pcm}
@@ -146,6 +168,9 @@ func _play(line_id: String, pcm: PackedByteArray) -> void:
 	_player.stream = generator
 	_player.play()
 	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
+	_capacity = _playback.get_frames_available()
+	_queued_frames = 0
+	_audio_started = false
 	_playing = true
 	started.emit(line_id)
 
@@ -156,6 +181,7 @@ func _finish_playback() -> void:
 	_line_id = ""
 	_playback = null
 	if done != "":
+		TurnTiming.voice_event(done, "playback_done")
 		finished.emit(done)
 
 

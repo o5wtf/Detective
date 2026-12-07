@@ -124,3 +124,22 @@ static func reset() -> void:
 	lines_log = PackedStringArray()
 	if is_instance_valid(Speaker):
 		Speaker.set_turn_log(lines_log)
+
+
+static var _line_turns := {}
+static var _sequence := 0
+
+
+static func new_id() -> String:
+	_sequence += 1
+	return "%d-%d-%d" % [int(Time.get_unix_time_from_system()), Time.get_ticks_usec(), _sequence]
+
+
+static func link_line(turn_id: String, line_id: String) -> void:
+	if _line_turns.size() >= 128:
+		_line_turns.erase(_line_turns.keys()[0])
+	_line_turns[line_id] = turn_id
+
+
+static func voice_event(line_id: String, event: String, value: Variant = null) -> void:
+	TurnLog.timing(str(_line_turns.get(line_id, "")), line_id, event, value)

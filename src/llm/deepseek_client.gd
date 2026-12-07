@@ -195,11 +195,19 @@ func _post(model: String, request: Dictionary, raise_tokens: bool) -> Dictionary
 	}
 	var payload := JSON.stringify(_body(model, request, streaming, raise_tokens))
 	var timeout := _timeout_for(request)
+	var timing_id := str(request.get("timing_id", ""))
+	var role := str(request.get("model_role", "actor"))
+	var timing := {"first": false}
+	if timing_id != "":
+		TurnLog.timing(timing_id, "", role + "_sent")
 	var pending: Variant
 	var assembler: ReplyStream = request.get("assembler") as ReplyStream
 	if streaming:
 		var stop: Dictionary = request.get("stop", {}) if request.get("stop") is Dictionary else {}
 		var on_chunk := func(chunk: PackedByteArray) -> void:
+			if timing_id != "" and not timing.first:
+				timing.first = true
+				TurnLog.timing(timing_id, "", role + "_first_byte")
 			if assembler == null:
 				return
 			_emit_delta(request, assembler.push_bytes(chunk))
@@ -207,6 +215,10 @@ func _post(model: String, request: Dictionary, raise_tokens: bool) -> Dictionary
 	else:
 		pending = _transport.call("request", base_url, headers, payload, timeout, "")
 	var outcome: Dictionary = pending if pending is Dictionary else await pending
+	if timing_id != "":
+		TurnLog.timing(timing_id, "", role + "_done", int(outcome.get("status", 0)))
+		if outcome.has("reused"):
+			TurnLog.timing(timing_id, "", role + "_reused", outcome.reused)
 	if streaming and assembler != null:
 		_emit_delta(request, assembler.finish())
 	return outcome

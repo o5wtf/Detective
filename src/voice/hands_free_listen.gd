@@ -23,6 +23,7 @@ var locked: bool = false
 var state_name: String = STATE_LISTEN
 var submit: Callable = Callable()
 var pending_wav: PackedByteArray = PackedByteArray()
+var timing_id := ""
 var hint_source: Callable = Callable()
 ## Правка имён по открытым данным дела. Пустая — текст уходит как распознан.
 var correct_names: Callable = Callable()
@@ -109,10 +110,14 @@ func label() -> String:
 func retry() -> void:
 	if locked or not enabled or not screen_active or output_lock or echo or _retry_wav.is_empty():
 		return
+	timing_id = TurnTiming.new_id()
+	TurnLog.timing(timing_id, "", "vad_retry")
 	await _recognize_wav(_retry_wav)
 
 
 func _recognize(pcm: PackedByteArray) -> void:
+	timing_id = TurnTiming.new_id()
+	TurnLog.timing(timing_id, "", "vad_end")
 	await _recognize_wav(VoiceAudio.wav_bytes(VoiceAudio.normalize_speech(pcm), PhraseVad.RATE))
 
 
@@ -123,10 +128,15 @@ func _recognize_wav(wav: PackedByteArray) -> void:
 	locked = true
 	_set_state(STATE_RECOGNIZE)
 	TurnTiming.begin(_backend_name())
+	var attempt := timing_id
 	var result := {"ok": false, "text": "", "error": "offline"}
 	if stt != null:
 		TurnTiming.mark("stt_sent")
+		TurnLog.timing(attempt, "", "stt_sent")
 		result = await stt.transcribe(wav)
+		TurnLog.timing(attempt, "", "stt_done", str(result.get("error", "")))
+		if result.has("reused"):
+			TurnLog.timing(attempt, "", "stt_reused", result.reused)
 		TurnTiming.mark("stt_done")
 	if token != _generation:
 		return

@@ -1323,7 +1323,7 @@ func _on_mic_submit(text: String) -> void:
 	var said := text.strip_edges()
 	if said == "":
 		return
-	Game.submit_spoken(said)
+	Game.submit_spoken(said, _hands.timing_id if _hands_free() else _talk.timing_id)
 
 
 func _hands_free() -> bool:

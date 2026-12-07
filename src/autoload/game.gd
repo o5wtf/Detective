@@ -377,8 +377,8 @@ func submit_voice(wav: PackedByteArray) -> bool:
 
 
 ## Отдельное распознавание: текст уже готов, ход как для текста, в ленте остаётся голосовая строка.
-func submit_spoken(text: String) -> bool:
-	return apply_turn({}, text, PackedByteArray(), true)
+func submit_spoken(text: String, timing_id: String = "") -> bool:
+	return apply_turn({}, text, PackedByteArray(), true, timing_id)
 
 
 func present_evidence(evidence_id: String, player_text: String = "") -> bool:
@@ -471,7 +471,7 @@ func character_form(character_id: String, form: String) -> String:
 	return _rules.character_form(character_id, form)
 
 
-func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArray = PackedByteArray(), from_mic: bool = false) -> bool:
+func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArray = PackedByteArray(), from_mic: bool = false, timing_id: String = "") -> bool:
 	if not wav.is_empty():
 		return false
 	var trimmed := player_text.strip_edges()
@@ -498,6 +498,8 @@ func apply_turn(action: Dictionary, player_text: String = "", wav: PackedByteArr
 	_turn_token += 1
 	var token := _turn_token
 	_session = TurnSession.new()
+	_session.timing_id = timing_id if timing_id != "" else TurnTiming.new_id()
+	TurnLog.timing(_session.timing_id, "", "turn_start", "voice" if spoken else "text")
 	is_busy = true
 	if FillerBank.allowed() and DisplayServer.get_name() != "headless":
 		Speaker.arm_filler(current_character_id())
@@ -1028,6 +1030,8 @@ func _write_turn(draft: Dictionary, id: String, shown: String, spoken: String, t
 		_rules.append_log(draft, id, {"kind": "reply", "text": reply, "remark": remark, "speech": style, "vid": vid})
 		TurnSession.remember(draft, id, "character", reply, str(result.get("raw", "")))
 		Speaker.stop_filler()
+		if _session != null:
+			TurnTiming.link_line(_session.timing_id, vid)
 		_offer_voice(id, reply, style, vid, false, draft)
 	TurnSession.commit_shown(draft, id, str(result.get("emotion", "")), step)
 

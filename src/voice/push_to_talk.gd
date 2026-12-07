@@ -25,6 +25,7 @@ var last_wav: PackedByteArray = PackedByteArray()
 ## Запись для одного запроса «речь + ответ». Пустая, если сначала идёт отдельное распознавание.
 var pending_wav: PackedByteArray = PackedByteArray()
 var submit: Callable = Callable()
+var timing_id := ""
 var hint_source: Callable = Callable()
 ## Правка имён по открытым данным дела. Пустая — текст уходит как распознан.
 var correct_names: Callable = Callable()
@@ -78,6 +79,8 @@ func release(force_send: bool = false) -> Dictionary:
 	var over_limit := clip.hold_ms() >= float(MicClip.MAX_MS)
 	_holding = false
 	level_changed.emit(0.0)
+	timing_id = TurnTiming.new_id()
+	TurnLog.timing(timing_id, "", "mic_release")
 	TurnTiming.mark("release")
 	if _is_live():
 		var token := _generation
@@ -128,6 +131,8 @@ func retry() -> void:
 		return
 	retry_visible.emit(false)
 	TurnTiming.begin(_backend_name())
+	timing_id = TurnTiming.new_id()
+	TurnLog.timing(timing_id, "", "ptt_retry")
 	await _recognize(last_wav)
 
 
@@ -173,11 +178,16 @@ func _recognize(wav: PackedByteArray) -> void:
 	var token := _generation
 	locked = true
 	_set_state(STATE_RECOGNIZING)
+	var attempt := timing_id
 	var result := {"ok": false, "text": "", "error": "offline"}
 	if stt != null:
 		# Godot 4.7 обрывает вызывающего, если корутина наследника вызвана без await.
 		TurnTiming.mark("stt_sent")
+		TurnLog.timing(attempt, "", "stt_sent")
 		result = await stt.transcribe(wav)
+		TurnLog.timing(attempt, "", "stt_done", str(result.get("error", "")))
+		if result.has("reused"):
+			TurnLog.timing(attempt, "", "stt_reused", result.reused)
 		TurnTiming.mark("stt_done")
 	if not _live(token):
 		TurnTiming.publish()

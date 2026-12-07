@@ -436,12 +436,6 @@ func _bind_backend() -> void:
 
 func _on_started(line_id: String) -> void:
 	stop_filler()
-	TurnTiming.mark("playback_start")
-	if line_id.begins_with("line:"):
-		var voiced := ""
-		if not TurnTiming.turns.is_empty():
-			voiced = str((TurnTiming.turns.back() as Dictionary).get("tts_model", ""))
-		TurnLog.note_first_audio(voiced)
 	if not retry_line.is_empty():
 		retry_line = {}
 		voice_retry_available.emit(false)
