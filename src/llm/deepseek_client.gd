@@ -212,6 +212,8 @@ func _post(model: String, request: Dictionary, raise_tokens: bool) -> Dictionary
 				return
 			_emit_delta(request, assembler.push_bytes(chunk))
 		pending = _transport.call("stream_request", base_url, headers, payload, timeout, on_chunk, stop)
+	elif _transport is Transport and (role == "summary" or role == "check"):
+		pending = await _transport.background_request(base_url, headers, payload, timeout, request.get("stop", {}))
 	else:
 		pending = _transport.call("request", base_url, headers, payload, timeout, "")
 	var outcome: Dictionary = pending if pending is Dictionary else await pending
@@ -606,6 +608,10 @@ class Transport:
 	func stream_request(url: String, headers: Dictionary, body: String, timeout_s: float, on_chunk: Callable, stop: Dictionary) -> Dictionary:
 		var lines := _header_lines(headers)
 		return await HttpSession.exchange(self, url, lines, body, timeout_s, "", on_chunk, stop)
+
+
+	func background_request(url: String, headers: Dictionary, body: String, timeout_s: float, stop: Dictionary) -> Dictionary:
+		return await HttpSession.exchange_background(self, url, _header_lines(headers), body, timeout_s, stop)
 
 
 	func _header_lines(headers: Dictionary) -> PackedStringArray:

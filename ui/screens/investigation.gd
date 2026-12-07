@@ -147,8 +147,11 @@ func _ready() -> void:
 
 
 func _warm_links() -> void:
-	await HttpSession.warm_pool(self, HttpSession.WARM_POOL)
-	await HttpSession.warm_pool(self, 1, InworldStt.HOST)
+	var config := LLMConfig.load_settings()
+	if HttpSession.maker.is_valid() or (config.provider == "deepseek" and config.deepseek_key != ""):
+		HttpSession.warm_pool(self, HttpSession.WARM_POOL)
+	if HttpSession.maker.is_valid() or config.inworld_key != "":
+		await HttpSession.warm_pool(self, HttpSession.INWORLD_IDLE, InworldStt.HOST)
 
 
 func _process(delta: float) -> void:

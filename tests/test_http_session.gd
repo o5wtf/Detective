@@ -107,7 +107,7 @@ func test_idle_connection_older_than_the_limit_is_not_reused() -> void:
 	HttpSession.maker = Callable()
 
 
-func test_warm_pool_opens_four_connections() -> void:
+func test_warm_pool_opens_two_connections() -> void:
 	HttpSession.reset()
 	var made: Array = []
 	HttpSession.maker = func(_host: String) -> FakeLink:
@@ -117,11 +117,11 @@ func test_warm_pool_opens_four_connections() -> void:
 	var host := Node.new()
 	_attach(host)
 	await HttpSession.warm_pool(host, HttpSession.WARM_POOL)
-	assert_eq(HttpSession.WARM_POOL, 4)
-	assert_eq(made.size(), 4)
+	assert_eq(HttpSession.WARM_POOL, 2)
+	assert_eq(made.size(), 2)
 	var again := HttpSession.checkout("api.deepseek.com")
 	assert_true(bool(again.get("reused", false)))
-	assert_eq(made.size(), 4)
+	assert_eq(made.size(), 2)
 	HttpSession.reset()
 	HttpSession.maker = Callable()
 	host.free()
@@ -136,8 +136,8 @@ func test_investigation_warms_only_deepseek_and_inworld_us() -> void:
 	var screen: Node = preload("res://ui/screens/investigation.tscn").instantiate()
 	await screen._warm_links()
 	assert_eq(hosts.count("api.deepseek.com"), HttpSession.WARM_POOL)
-	assert_eq(hosts.count("api.inworld.ai"), 1)
-	assert_eq(hosts.size(), HttpSession.WARM_POOL + 1)
+	assert_eq(hosts.count("api.inworld.ai"), HttpSession.INWORLD_IDLE)
+	assert_eq(hosts.size(), HttpSession.WARM_POOL + HttpSession.INWORLD_IDLE)
 	screen.free()
 	HttpSession.reset()
 	HttpSession.maker = Callable()
@@ -263,3 +263,64 @@ func test_inworld_transport_posts_to_the_standard_stt_endpoint() -> void:
 	heard.free()
 	HttpSession.reset()
 	HttpSession.maker = Callable()
+
+
+func test_idle_limits_isolate_background_and_expire_at_45_seconds() -> void:
+	HttpSession.reset()
+	var now := [1000]
+	HttpSession.clock_ms = func() -> int: return now[0]
+	var a := FakeLink.new()
+	var b := FakeLink.new()
+	var c := FakeLink.new()
+	var bg := FakeLink.new()
+	var host := HttpSession.HOST
+	HttpSession.checkin(host, a, true)
+	HttpSession.checkin(host, b, true)
+	HttpSession.checkin(host, c, true)
+	HttpSession.checkin(host, bg, true, HttpSession.BACKGROUND)
+	assert_true(a.closed)
+	assert_eq(HttpSession.checkout(host).client, c)
+	assert_eq(HttpSession.checkout(host, HttpSession.BACKGROUND).client, bg)
+	now[0] += 45000
+	var fresh := HttpSession.checkout(host)
+	assert_true(b.closed)
+	assert_false(fresh.reused)
+	fresh.client.close()
+	HttpSession.reset()
+
+
+func test_warmups_connect_both_hosts_on_the_first_frame() -> void:
+	HttpSession.reset()
+	var links: Array[ConnectingLink] = []
+	HttpSession.maker = func(_target: String) -> ConnectingLink:
+		var link := ConnectingLink.new()
+		links.append(link)
+		return link
+	var screen: Node = preload("res://ui/screens/investigation.tscn").instantiate()
+	_attach(screen)
+	screen._warm_links()
+	assert_eq(links.size(), HttpSession.WARM_POOL + HttpSession.INWORLD_IDLE)
+	for link in links:
+		assert_true(link.connected_to in [HttpSession.HOST, InworldStt.HOST])
+	screen.queue_free()
+	for frame in 4:
+		await (Engine.get_main_loop() as SceneTree).process_frame
+	for link in links:
+		assert_true(link.closed)
+	HttpSession.reset()
+	HttpSession.maker = Callable()
+
+
+class ConnectingLink extends FakeLink:
+	var connected_to := ""
+
+	func _init() -> void:
+		status = HTTPClient.STATUS_DISCONNECTED
+
+	func connect_to_host(host: String, _port: int, _options: TLSOptions) -> int:
+		connected_to = host
+		status = HTTPClient.STATUS_CONNECTING
+		return OK
+
+	func poll() -> void:
+		pass
