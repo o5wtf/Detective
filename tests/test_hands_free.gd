@@ -93,3 +93,15 @@ func _has(vad: PhraseVad, fragment: String) -> bool:
 		if str(line).contains(fragment):
 			return true
 	return false
+
+
+func test_vad_pause_candidates_keep_the_last_voiced_frame() -> void:
+	for pause in [400, 500, 600, 700]:
+		var vad := PhraseVad.new()
+		vad.set_pause_ms(pause)
+		var speech := _tone(500, 4000)
+		vad.push(speech)
+		vad.push(_tone(pause - PhraseVad.FRAME_MS, 0))
+		assert_true(vad.last_pcm.is_empty(), str(pause))
+		vad.push(_tone(PhraseVad.FRAME_MS, 0))
+		assert_eq(vad.last_pcm, speech + _tone(pause, 0), str(pause))

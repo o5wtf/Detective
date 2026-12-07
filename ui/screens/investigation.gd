@@ -81,6 +81,9 @@ var _button_down := false
 var _arm_token := 0
 var _limit_busy := false
 var _hint_left := 0.0
+var _mic_unfocused := false
+var _mic_app_paused := false
+var _mic_echo_until := 0
 var _denied_once := false
 var _view_size := Vector2.ZERO
 var _hot_style: StyleBoxFlat
@@ -133,6 +136,7 @@ func _ready() -> void:
 		Game.turn_settled.connect(_on_turn)
 	if not Speaker.voice_line_changed.is_connected(_on_voice):
 		Speaker.voice_line_changed.connect(_on_voice)
+	Speaker.is_speaking.connect(_on_mic_playback)
 	if Game.case_id != "":
 		Game.ensure_greeting()
 		_restore_field()
@@ -163,10 +167,33 @@ func _process(delta: float) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_mic_unfocused = true
 		_cancel_mic()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_mic_unfocused = false
+	elif what == NOTIFICATION_APPLICATION_PAUSED:
+		_mic_app_paused = true
+		_cancel_mic()
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		_mic_app_paused = false
 	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
 		_cancel_mic()
+
+
+func _on_mic_playback(active: bool) -> void:
+	if active:
+		if _talk != null:
+			_talk.cancel()
+	else:
+		# Дать звуку динамика и входному буферу затихнуть после конца реплики.
+		_mic_echo_until = Time.get_ticks_msec() + 200
+	if _hands != null:
+		_hands.set_echo(true)
+
+
+func _mic_echo() -> bool:
+	return Speaker.speaking or Time.get_ticks_msec() < _mic_echo_until
 
 
 func _on_view_size() -> void:
@@ -1197,6 +1224,8 @@ func _space_starts_mic() -> bool:
 
 
 func _mic_allowed() -> bool:
+	if _mic_unfocused or _mic_app_paused:
+		return false
 	if not SettingsStore.load_current().mic_enabled:
 		return false
 	if Game.is_busy:
@@ -1317,7 +1346,7 @@ func _cancel_mic() -> void:
 	_show_mic_retry(false)
 	if _talk != null and (_talk._holding or _talk._tailing or _talk.state_name == PushToTalk.STATE_RECOGNIZING):
 		_talk.cancel()
-	if _hands != null and _hands_free():
+	if _hands != null and _hands.enabled:
 		_hands.stop()
 	_paint_mic()
 
@@ -1374,7 +1403,7 @@ func _pump_mic(delta: float) -> void:
 		if _hint_left == 0.0 and _mic_hint != null:
 			_mic_hint.text = ""
 	var hands := _hands_free()
-	var live := is_visible_in_tree() and not _dialog_open() and not _board_open
+	var live := is_visible_in_tree() and not (_mic_unfocused or _mic_app_paused or _dialog_open() or _board_open)
 	var store := SettingsStore.load_current()
 	if _talk != null:
 		if _talk.enabled and (hands or not store.mic_enabled):
@@ -1387,7 +1416,7 @@ func _pump_mic(delta: float) -> void:
 		_hands.enabled = store.mic_enabled and hands
 		_hands.screen_active = live and hands
 		_hands.set_pause_ms(store.mic_pause_ms)
-		var playing := Speaker.speaking
+		var playing := _mic_echo()
 		_hands.set_echo(playing)
 		_hands.set_output_lock(hands and (Game.is_busy or playing))
 		if was_on and not (_hands.enabled and _hands.screen_active):
@@ -1409,6 +1438,8 @@ func _pump_talk(delta: float) -> void:
 		_cancel_mic()
 		return
 	var pcm := _mic_input.read_pcm()
+	if _mic_echo():
+		return
 	if _talk.state_name == PushToTalk.STATE_LISTENING:
 		_mic_input.observe_hold(pcm, delta * 1000.0)
 	var status := _talk.push_pcm(pcm)

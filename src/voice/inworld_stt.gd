@@ -1,6 +1,6 @@
 class_name InworldStt
 extends SttBackend
-## Короткая запись целиком. US-хост общий с озвучкой.
+## Поток Inworld STT-1 и резервный WAV POST. US-хост общий с озвучкой.
 
 const HOST := "api.inworld.ai"
 const URL := "https://" + HOST + "/stt/v1/transcribe"
@@ -11,16 +11,73 @@ const PROMPT_LIMIT := 12
 
 var api_key: String = ""
 var transport: Object
+var socket_factory: Callable
 var _stop: Dictionary = {}
+var _stream: InworldSttStream
+var _timing_id := ""
 
 
 func _ready() -> void:
+	set_process(false)
 	if api_key == "":
 		api_key = LLMConfig.load_settings().inworld_key
 
 
+func start_listen(timing_id: String) -> void:
+	cancel_listen()
+	_timing_id = timing_id
+	if api_key.strip_edges().is_empty() or (transport != null and not socket_factory.is_valid()):
+		return
+	var peer: Object = socket_factory.call() if socket_factory.is_valid() else WebSocketPeer.new()
+	var config := _config()
+	config["inworldSttV1Config"] = {"vadThreshold": 0.0}
+	_stream = InworldSttStream.new(peer, api_key.strip_edges(), config, timing_id)
+	set_process(not _stream.done)
+
+
+func push_audio(pcm: PackedByteArray) -> void:
+	if _stream != null:
+		_stream.push(pcm)
+
+
+func finish_listen(wav: PackedByteArray) -> Dictionary:
+	var stream := _stream
+	if stream == null:
+		return await transcribe(wav)
+	if voiced_seconds(trim_silence(wav)) < MIN_VOICED_S:
+		cancel_listen()
+		return _failure("empty", GameLanguage.text("stt_repeat"))
+	var attempt := _timing_id
+	stream.finish()
+	while not stream.done:
+		await get_tree().process_frame
+	if _stream != stream:
+		return _failure("cancelled", "")
+	_stream = null
+	set_process(false)
+	var result := stream.result()
+	if not result.error.is_empty():
+		TurnLog.timing(attempt, "", "stt_wav_fallback", result.error)
+		return await transcribe(wav)
+	return _transcript_result(result.text, result.usage)
+
+
+func _process(_delta: float) -> void:
+	_stream.poll()
+	if _stream.done:
+		set_process(false)
+
+
+func _exit_tree() -> void:
+	cancel_listen()
+
+
 func cancel_listen() -> void:
 	_stop["stop"] = true
+	if _stream != null:
+		_stream.cancel()
+		_stream = null
+	set_process(false)
 
 
 func transcribe(wav: PackedByteArray) -> Dictionary:
@@ -30,16 +87,7 @@ func transcribe(wav: PackedByteArray) -> Dictionary:
 	var seconds := voiced_seconds(audio)
 	if seconds < MIN_VOICED_S:
 		return _failure("empty", GameLanguage.text("stt_repeat"))
-	var config := {
-		"modelId": MODEL, "audioEncoding": "LINEAR16",
-		"sampleRateHertz": VoiceAudio.UPLOAD_RATE, "numberOfChannels": 1,
-		"prompts": vocabulary(Game.people(), Game.evidence_rows()),
-	}
-	if Game.case_data is Dictionary:
-		var language := str(Game.case_data.get("language", GameLanguage.CODE)).strip_edges()
-		if language != "":
-			config["language"] = language
-	var body := JSON.stringify({"transcribeConfig": config, "audioData": {"content": Marshalls.raw_to_base64(audio)}})
+	var body := JSON.stringify({"transcribeConfig": _config(), "audioData": {"content": Marshalls.raw_to_base64(audio)}})
 	var headers := PackedStringArray(["Authorization: Basic %s" % api_key.strip_edges(), "Content-Type: application/json"])
 	var stop := {}
 	_stop = stop
@@ -56,6 +104,19 @@ func transcribe(wav: PackedByteArray) -> Dictionary:
 		result["reused"] = outcome.reused
 	TurnTiming.note_stt("inworld", Time.get_ticks_msec() - started, str(result.error))
 	return result
+
+
+func _config() -> Dictionary:
+	var config := {
+		"modelId": MODEL, "audioEncoding": "LINEAR16",
+		"sampleRateHertz": VoiceAudio.UPLOAD_RATE, "numberOfChannels": 1,
+		"prompts": vocabulary(Game.people(), Game.evidence_rows()),
+	}
+	if Game.case_data is Dictionary:
+		var language := str(Game.case_data.get("language", GameLanguage.CODE)).strip_edges()
+		if language != "":
+			config["language"] = language
+	return config
 
 
 static func _result(outcome: Dictionary, sent_seconds: float) -> Dictionary:
@@ -82,7 +143,11 @@ static func _result(outcome: Dictionary, sent_seconds: float) -> Dictionary:
 	if (ms is float or ms is int) and ms >= 0:
 		seconds = float(ms) / 1000.0
 	SpendMeter.note_audio_seconds(MODEL, seconds)
-	var text := str(transcript).strip_edges()
+	return _transcript_result(transcript, usage)
+
+
+static func _transcript_result(transcript: String, usage: Dictionary) -> Dictionary:
+	var text := transcript.strip_edges()
 	if text == "" or hallucination(text):
 		return _failure("empty", GameLanguage.text("stt_repeat"))
 	return {"ok": true, "text": text, "error": "", "usage": usage}

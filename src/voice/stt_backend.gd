@@ -7,24 +7,16 @@ func transcribe(_wav: PackedByteArray) -> Dictionary:
 	return {"ok": false, "text": "", "error": "offline", "usage": {}}
 
 
-func listens_live() -> bool:
-	return false
-
-
-func start_listen() -> void:
+func start_listen(_timing_id: String) -> void:
 	pass
 
 
-func finish_listen() -> Dictionary:
-	return {"ok": false, "text": "", "error": "offline", "message": "", "usage": {}}
+func push_audio(_pcm: PackedByteArray) -> void:
+	pass
 
 
-func partial_text() -> String:
-	return ""
-
-
-func recover() -> Dictionary:
-	return {"ok": false, "text": "", "error": "offline", "message": "", "usage": {}}
+func finish_listen(wav: PackedByteArray) -> Dictionary:
+	return await transcribe(wav)
 
 
 func cancel_listen() -> void:
