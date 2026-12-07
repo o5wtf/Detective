@@ -52,6 +52,8 @@ func transcribe(wav: PackedByteArray) -> Dictionary:
 	if stop.get("stop", false):
 		return _failure("cancelled", "")
 	var result := _result(outcome, seconds)
+	if outcome.has("reused"):
+		result["reused"] = outcome.reused
 	TurnTiming.note_stt("inworld", Time.get_ticks_msec() - started, str(result.error))
 	return result
 

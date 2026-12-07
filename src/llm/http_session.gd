@@ -1,18 +1,25 @@
 class_name HttpSession
 extends RefCounted
-## Одно живое соединение на хост. Повторный запрос не делает новый TLS.
+## Отдельные пулы для игрового хода, фоновых запросов и Inworld US.
 ## После обрыва следующее обращение соединяется заново.
 
 
 const HOST := "api.deepseek.com"
 const IDLE_REUSE_S := 45.0
-## Актёр, судья, озвучка и одно запасное (ARCHITECTURE §5.2).
-const WARM_POOL := 4
+const WARM_POOL := 2
+const INWORLD_IDLE := 2
+const BACKGROUND := "background"
+const FOREGROUND := "foreground"
+
 
 static var last_reused: bool = false
 static var maker: Callable = Callable()
 static var clock_ms: Callable = Callable()
 static var _idle: Dictionary = {}
+static var _warming := {}
+static var _background_busy := false
+static var _pool_epoch := 0
+static var _idle_ticket := 0
 
 
 static func reset() -> void:
@@ -26,16 +33,19 @@ static func reset() -> void:
 				client = item
 			_close(client)
 	_idle.clear()
+	_pool_epoch += 1
+	_warming.clear()
 	last_reused = false
 	clock_ms = Callable()
 
 
-static func checkout(host: String) -> Dictionary:
-	var pool: Array = _idle.get(host, [])
+static func checkout(host: String, lane: String = FOREGROUND) -> Dictionary:
+	var key := _pool_key(host, lane)
+	var pool: Array = _idle.get(key, [])
 	var now := _now_ms()
 	while not pool.is_empty():
 		var item: Variant = pool.pop_back()
-		_idle[host] = pool
+		_idle[key] = pool
 		var existing: Object = null
 		var since := now
 		if item is Dictionary:
@@ -43,7 +53,7 @@ static func checkout(host: String) -> Dictionary:
 			since = int((item as Dictionary).get("since", now))
 		else:
 			existing = item
-		if now - since > int(IDLE_REUSE_S * 1000.0):
+		if now - since >= int(IDLE_REUSE_S * 1000.0):
 			_close(existing)
 			continue
 		if _status(existing) == HTTPClient.STATUS_CONNECTED:
@@ -57,15 +67,35 @@ static func checkout(host: String) -> Dictionary:
 	return {"client": fresh, "reused": false, "host": host}
 
 
-static func checkin(host: String, client: Object, alive: bool) -> void:
+static func checkin(host: String, client: Object, alive: bool, lane: String = FOREGROUND) -> void:
 	if client == null:
 		return
 	if not alive or _status(client) != HTTPClient.STATUS_CONNECTED:
 		_close(client)
 		return
-	var pool: Array = _idle.get(host, [])
-	pool.append({"client": client, "since": _now_ms()})
-	_idle[host] = pool
+	var key := _pool_key(host, lane)
+	var pool: Array = _idle.get(key, [])
+	var limit := 1 if lane == BACKGROUND else (WARM_POOL if host == HOST else INWORLD_IDLE)
+	if pool.size() >= limit:
+		_close(pool.pop_front().client)
+	_idle_ticket += 1
+	var entry := {"client": client, "since": _now_ms(), "ticket": _idle_ticket}
+	pool.append(entry)
+	_idle[key] = pool
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null:
+		tree.create_timer(IDLE_REUSE_S).timeout.connect(_expire.bind(key, _idle_ticket))
+
+
+static func _expire(key: String, ticket: int) -> void:
+	var pool: Array = _idle.get(key, [])
+	var index := pool.find_custom(func(candidate: Dictionary) -> bool: return int(candidate.ticket) == ticket)
+	if index >= 0:
+		_close(pool.pop_at(index).client)
+
+
+static func _pool_key(host: String, lane: String) -> String:
+	return host if lane == FOREGROUND else host + "/" + lane
 
 
 static func prewarm(node: Node) -> void:
@@ -75,23 +105,63 @@ static func prewarm(node: Node) -> void:
 static func warm_pool(node: Node, count: int = WARM_POOL, host: String = HOST) -> void:
 	if DisplayServer.get_name() == "headless" and not maker.is_valid():
 		return
-	var held: Array = []
-	for _index in maxi(count, 0):
+	if _warming.has(host):
+		return
+	var sockets: Array = []
+	var remaining: Array = []
+	for index in clampi(count, 0, WARM_POOL if host == HOST else INWORLD_IDLE):
 		var slot := checkout(host)
-		var http: Object = slot.client
-		var alive := _status(http) == HTTPClient.STATUS_CONNECTED
-		if not alive:
-			alive = await _connect(node, http, _now_ms() + 4000, host)
-		held.append({"client": http, "ok": alive})
-	for item in held:
-		if item is Dictionary:
-			checkin(host, (item as Dictionary).get("client"), bool((item as Dictionary).get("ok", false)))
+		sockets.append(slot.client)
+		if _status(slot.client) != HTTPClient.STATUS_CONNECTED:
+			remaining.append(slot.client)
+	_warming[host] = true
+	var epoch := _pool_epoch
+	var deadline := _now_ms() + 4000
+	var tree := node.get_tree() if is_instance_valid(node) and node.is_inside_tree() else null
+	var owner: WeakRef = weakref(node)
+	for http in remaining:
+		http.call("connect_to_host", host, 443, TLSOptions.client())
+	while not remaining.is_empty() and _now_ms() < deadline:
+		for index in range(remaining.size() - 1, -1, -1):
+			var http: Object = remaining[index]
+			var status := _status(http)
+			if status == HTTPClient.STATUS_CONNECTING or status == HTTPClient.STATUS_RESOLVING:
+				http.call("poll")
+			else:
+				remaining.remove_at(index)
+		if remaining.is_empty() or tree == null or owner.get_ref() == null or epoch != _pool_epoch:
+			break
+		await tree.process_frame
+	var available := owner.get_ref() != null and epoch == _pool_epoch
+	for http in sockets:
+		checkin(host, http, available)
+	if epoch == _pool_epoch:
+		_warming.erase(host)
 
 
 static func exchange(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String = "", on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
 	var first := await _exchange_once(node, url, headers, body, PackedByteArray(), false, timeout_s, byte_mark, on_chunk, stop)
 	if bool(first.get("reused", false)) and str(first.get("error", "")) == "offline" and int(first.get("status", 0)) == 0:
 		return await _exchange_once(node, url, headers, body, PackedByteArray(), false, timeout_s, byte_mark, on_chunk, stop)
+	return first
+
+
+static func exchange_background(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, stop: Dictionary) -> Dictionary:
+	var deadline := _now_ms() + int(timeout_s * 1000)
+	while _background_busy:
+		if _halted(stop) or not is_instance_valid(node) or not node.is_inside_tree():
+			return _fail("cancelled", false)
+		if _now_ms() >= deadline:
+			return _fail("timeout", false)
+		await node.get_tree().process_frame
+	_background_busy = true
+	var budget := maxf(float(deadline - _now_ms()) / 1000.0, 0.0)
+	var first := await _exchange_once(node, url, headers, body, PackedByteArray(), false, budget, "", Callable(), stop, BACKGROUND)
+	if bool(first.get("reused", false)) and str(first.get("error", "")) == "offline" and int(first.get("status", 0)) == 0:
+		budget = maxf(float(deadline - _now_ms()) / 1000.0, 0.0)
+		if budget > 0.0:
+			first = await _exchange_once(node, url, headers, body, PackedByteArray(), false, budget, "", Callable(), stop, BACKGROUND)
+	_background_busy = false
 	return first
 
 
@@ -102,10 +172,10 @@ static func exchange_raw(node: Node, url: String, headers: PackedStringArray, bo
 	return first
 
 
-static func _exchange_once(node: Node, url: String, headers: PackedStringArray, body: String, raw_body: PackedByteArray, use_raw: bool, timeout_s: float, byte_mark: String, on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
+static func _exchange_once(node: Node, url: String, headers: PackedStringArray, body: String, raw_body: PackedByteArray, use_raw: bool, timeout_s: float, byte_mark: String, on_chunk: Callable = Callable(), stop: Dictionary = {}, lane: String = FOREGROUND) -> Dictionary:
 	var parts := split_url(url)
 	var host := str(parts.get("host", ""))
-	var slot := checkout(host)
+	var slot := checkout(host, lane)
 	var http: Object = slot.client
 	var reused: bool = bool(slot.get("reused", false))
 	var deadline := _now_ms() + int(maxf(timeout_s, 1.0) * 1000.0)
@@ -116,14 +186,14 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 		else:
 			err = int(http.call("connect_to_host", host, int(parts.get("port", 80))))
 		if err != OK:
-			checkin(host, http, false)
+			checkin(host, http, false, lane)
 			return _fail("offline", reused)
 	while _status(http) == HTTPClient.STATUS_CONNECTING or _status(http) == HTTPClient.STATUS_RESOLVING:
 		if _halted(stop):
-			checkin(host, http, false)
+			checkin(host, http, false, lane)
 			return _fail("cancelled", reused)
 		if _now_ms() >= deadline:
-			checkin(host, http, false)
+			checkin(host, http, false, lane)
 			return _fail("timeout", reused)
 		http.call("poll")
 		if node != null and node.is_inside_tree():
@@ -131,10 +201,10 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 		else:
 			break
 	if _status(http) != HTTPClient.STATUS_CONNECTED:
-		checkin(host, http, false)
+		checkin(host, http, false, lane)
 		return _fail("offline", reused)
 	if _halted(stop):
-		checkin(host, http, false)
+		checkin(host, http, false, lane)
 		return _fail("cancelled", reused)
 	var request_err := FAILED
 	if use_raw:
@@ -142,32 +212,35 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 	else:
 		request_err = int(http.call("request", HTTPClient.METHOD_POST, str(parts.get("path", "/")), headers, body))
 	if request_err != OK or _dropped(http):
-		checkin(host, http, false)
+		checkin(host, http, false, lane)
 		return _fail("offline", reused)
 	while _status(http) == HTTPClient.STATUS_REQUESTING:
 		if _halted(stop):
-			checkin(host, http, false)
+			checkin(host, http, false, lane)
 			return _fail("cancelled", reused)
 		if _now_ms() >= deadline:
-			checkin(host, http, false)
+			checkin(host, http, false, lane)
 			return _fail("timeout", reused)
 		http.call("poll")
 		if _dropped(http):
-			checkin(host, http, false)
+			checkin(host, http, false, lane)
 			return _fail("offline", reused)
 		if node != null and node.is_inside_tree():
 			await node.get_tree().process_frame
 		else:
 			break
 	var status := int(http.call("get_response_code"))
+	var expected := int(http.call("get_response_body_length")) if http.has_method("get_response_body_length") else -1
+	var chunked := bool(http.call("is_response_chunked")) if http.has_method("is_response_chunked") else false
 	var buf := PackedByteArray()
 	var marked := false
+	var burst := 0
 	while _status(http) == HTTPClient.STATUS_BODY:
 		if _halted(stop):
-			checkin(host, http, false)
+			checkin(host, http, false, lane)
 			return _stopped(buf, reused)
 		if _now_ms() >= deadline:
-			checkin(host, http, false)
+			checkin(host, http, false, lane)
 			return _fail("timeout", reused)
 		http.call("poll")
 		var chunk: PackedByteArray = http.call("read_response_body_chunk")
@@ -183,10 +256,22 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 			TurnTiming.mark(byte_mark)
 			marked = true
 		buf.append_array(chunk)
-		if on_chunk.is_valid():
+		if on_chunk.is_valid() and status >= 200 and status < 300:
 			on_chunk.call(chunk)
+		burst += 1
+		if burst == 8 and is_instance_valid(node) and node.is_inside_tree():
+			burst = 0
+			await node.get_tree().process_frame
 	var alive := _status(http) == HTTPClient.STATUS_CONNECTED
-	checkin(host, http, alive)
+	var complete := alive
+	if http.has_method("get_response_body_length"):
+		complete = complete and (expected < 0 or buf.size() == expected)
+		if _status(http) == HTTPClient.STATUS_DISCONNECTED and not chunked:
+			complete = expected < 0 or buf.size() == expected
+	if not complete:
+		checkin(host, http, false, lane)
+		return _fail("incomplete", reused)
+	checkin(host, http, alive, lane)
 	return {
 		"ok": true,
 		"status": status,

@@ -8,6 +8,7 @@ const DEADLINE_MS := 45000
 var cancelled := false
 var instant := false
 var from_mic := false
+var timing_id := ""
 var published := false
 var on_reply: Callable = Callable()
 var judge_client: LLMClient = null
@@ -73,6 +74,8 @@ func play(client: LLMClient, rules: RulesEngine, case_data: Dictionary, state: D
 	_ceiling = false
 	_model = ""
 	_started = Time.get_ticks_msec()
+	if timing_id == "":
+		timing_id = TurnTiming.new_id()
 	_speech_end = Time.get_unix_time_from_system()
 	_actor_first_ms = -1
 	_actor_reply_ms = -1
@@ -569,6 +572,7 @@ func _reveal(partial: Dictionary) -> void:
 func _mark_ready() -> void:
 	if _ready_at < 0:
 		_ready_at = Time.get_ticks_msec()
+		TurnLog.timing(timing_id, "", "reply_ready")
 
 
 func _seconds() -> float:
@@ -618,6 +622,7 @@ func _ask(client: LLMClient, request: Dictionary, remember_model: bool = true) -
 	if client == null:
 		return {"ok": false, "error": "offline", "json": {}}
 	var result: Dictionary
+	request["timing_id"] = timing_id
 	if bool(request.get("stream", false)) and client.has_method("generate_stream"):
 		result = await client.generate_stream(request)
 	else:
@@ -748,6 +753,7 @@ func _fail(error: String, notice: String, retry: bool, settings: bool) -> Dictio
 func _finish(result: Dictionary) -> Dictionary:
 	var row := {
 		"t": Time.get_unix_time_from_system(),
+		"turn_id": timing_id,
 		"model": str(result.get("model", _model)),
 		"role": "actor",
 		"requests": int(result.get("requests", _requests)),

@@ -188,3 +188,37 @@ func _restore() -> void:
 	TurnLog.series_label = _series
 	TurnLog.max_bytes = _max
 	TurnLog.path = _path
+
+
+func test_latency_events_keep_line_correlation_after_another_turn() -> void:
+	var previous := TurnLog.path
+	TurnLog.path = "user://test-latency-events.log"
+	var timing_path := TurnLog.path.get_basename() + "-timing.jsonl"
+	DirAccess.remove_absolute(timing_path)
+	TurnTiming.link_line("turn-a", "line-a")
+	TurnTiming.link_line("turn-b", "line-b")
+	TurnTiming.voice_event("line-a", "first_pcm")
+	TurnTiming.voice_event("line-b", "tts_cache", true)
+	var lines := FileAccess.get_file_as_string(timing_path).split("\n", false)
+	assert_eq(lines.size(), 2)
+	var first: Dictionary = JSON.parse_string(lines[0])
+	var second: Dictionary = JSON.parse_string(lines[1])
+	assert_eq(first.turn_id, "turn-a")
+	assert_eq(first.line_id, "line-a")
+	assert_eq(second.turn_id, "turn-b")
+	assert_eq(second.value, true)
+	DirAccess.remove_absolute(timing_path)
+	TurnLog.path = previous
+
+
+func test_playback_time_joins_nested_audio_events_to_the_right_turn() -> void:
+	var rows := [{"turn_id": "a"}, {"turn_id": "b"}]
+	TurnLog._apply_playback_times(rows, [
+		{"turn_id": "a", "event": "vad_end", "ms": 10},
+		{"turn_id": "a", "event": "turn_start", "ms": 50},
+		{"turn_id": "b", "event": "turn_start", "ms": 60},
+		{"turn_id": "a", "event": "playback_start", "ms": 90},
+		{"turn_id": "a", "event": "playback_start", "ms": 100},
+	])
+	assert_eq(rows[0].first_audio_ms, 80)
+	assert_false(rows[1].has("first_audio_ms"))
