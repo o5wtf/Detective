@@ -56,13 +56,9 @@ func speak(line_id: String, text: String, voice_hint: String = "", style: String
 	_eof = true
 	if not made.get("ok", false):
 		var error := str(made.get("error", "bad_response"))
-		var already_playing := _playing
 		stop()
 		TurnTiming.voice_event(line_id, "tts_error", error)
-		if already_playing:
-			finished.emit(line_id)
-		else:
-			speech_error.emit(line_id, error)
+		speech_error.emit(line_id, error)
 		return
 	_remember(voice_hint, spoken)
 	if _received_frames == 0:

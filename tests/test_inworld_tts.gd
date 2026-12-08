@@ -168,3 +168,76 @@ class SlowStream:
 		backend.resume_playback()
 		print("TTS fixture: mixer=%dms EOF=%dms" % [started_ms, eof_ms])
 		return {"status": 200, "body": ""}
+
+
+func test_loopback_prefetch_timeout_closes_socket_and_complete_retry_caches_once() -> void:
+	begin_async()
+	var fixture := preload("res://tests/manual/tts_loopback.gd")
+	var tree := Engine.get_main_loop() as SceneTree
+	var wire := fixture.new()
+	tree.root.add_child(wire)
+	assert_eq(wire.open(), OK)
+	var backend := fixture.Backend.new()
+	backend.url = wire.url()
+	backend.api_key = "offline-loopback"
+	tree.root.add_child(backend)
+	var old_cache := TtsCache.root_path
+	var old_pins := TtsCache._pins.duplicate()
+	var old_clock := HttpSession.clock_ms
+	var old_spend := SpendMeter.store_path
+	var old_session := SpendMeter.session_usd
+	SpendMeter.store_path = "user://test-tts-prefetch-spend.cfg"
+	DirAccess.remove_absolute(SpendMeter.store_path)
+	TtsCache.root_path = "user://test-tts-prefetch-loopback"
+	TtsCache.erase_all()
+	var clock := {"ms": 1000}
+	HttpSession.clock_ms = func() -> int: return clock.ms
+	var result := {"status": ""}
+	var line := "Проверка фоновой загрузки."
+	var prefetch := func() -> void: result.status = await backend.prefetch(line, "Nikolai")
+	prefetch.call()
+	for _index in 120:
+		if wire.requests.size() == 1:
+			break
+		await tree.process_frame
+	assert_eq(wire.requests.size(), 1)
+	clock.ms += int(backend.TIMEOUT_S * 1000) + 1
+	for _index in 120:
+		if result.status != "" and wire._peer == null:
+			break
+		await tree.process_frame
+	assert_eq(result.status, "error")
+	assert_true(wire._peer == null)
+	var key := InworldTtsBackend._cache_key(line, "Nikolai", "")
+	assert_true(TtsCache.read(key).is_empty())
+	assert_eq(SpendMeter.chars_today(), 0)
+
+	result.status = ""
+	prefetch.call()
+	for _index in 120:
+		if wire.requests.size() == 2:
+			break
+		await tree.process_frame
+	assert_eq(wire.requests.size(), 2)
+	wire.complete()
+	for _index in 120:
+		if result.status != "":
+			break
+		await tree.process_frame
+	assert_eq(result.status, "stored")
+	assert_eq(TtsCache.read(key).size(), 9600)
+	assert_eq(await backend.prefetch(line, "Nikolai"), "cached")
+	assert_eq(wire.requests.size(), 2)
+	assert_eq(SpendMeter.chars_today(), line.length())
+
+	backend.free()
+	wire.free()
+	TtsCache.erase_all()
+	DirAccess.remove_absolute(TtsCache.root_path)
+	TtsCache.root_path = old_cache
+	TtsCache._pins = old_pins
+	DirAccess.remove_absolute(SpendMeter.store_path)
+	SpendMeter.store_path = old_spend
+	SpendMeter.session_usd = old_session
+	HttpSession.clock_ms = old_clock
+	end_async()

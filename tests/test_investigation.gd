@@ -747,6 +747,9 @@ func test_streaming_stt_submits_only_final_in_both_modes_and_recovers_after_disc
 	talk.enabled = true
 	talk.screen_active = true
 	var before := Game.log_lines("malone").size()
+	var accepted_turns := func() -> int:
+		return Game.log_lines("malone").filter(func(row: Dictionary) -> bool: return row.kind == "player").size()
+	var first_turn := int(accepted_turns.call())
 	var pcm := VoiceAudio.tone(8000, 5000)
 	assert_true(talk.press())
 	talk.push_pcm(pcm)
@@ -762,6 +765,7 @@ func test_streaming_stt_submits_only_final_in_both_modes_and_recovers_after_disc
 	client.enqueue(MockLLMClient.stub_result("Где Мэлоун?"))
 	await talk.release(true)
 	assert_true(_feed(screen).contains("🎤 Где Мэлоун?"), "финал кнопки с исправленным именем")
+	assert_eq(accepted_turns.call(), first_turn + 1)
 	assert_eq(http.calls, 0)
 	var events: Array = TurnLog._timing_rows().filter(func(row: Dictionary) -> bool: return row.turn_id == talk.timing_id)
 	var names: Array = events.map(func(row: Dictionary) -> String: return row.event)
@@ -793,6 +797,7 @@ func test_streaming_stt_submits_only_final_in_both_modes_and_recovers_after_disc
 	assert_eq(http.calls, 1)
 	assert_true(_feed(screen).contains("🎤 А где Вивиан?"), "финал из WAV POST после обрыва")
 	assert_false(_feed(screen).contains("Старый текст"))
+	assert_eq(accepted_turns.call(), first_turn + 2, "две сетевые попытки STT дали один ход")
 	before = Game.log_lines("malone").size()
 	hands.push_pcm(pcm)
 	assert_eq(sockets.size(), 3)
@@ -825,7 +830,191 @@ func test_streaming_stt_submits_only_final_in_both_modes_and_recovers_after_disc
 	assert_true(screen._mic_echo())
 	assert_eq(sockets.size(), 5)
 	assert_eq(http.calls, 1)
+	assert_eq(accepted_turns.call(), first_turn + 3)
+
+	SettingsStore.save_value("mic", "mode", "push_to_talk")
+	screen._pump_mic(0.02)
+	assert_true(talk.press())
+	talk.push_pcm(pcm)
+	assert_eq(sockets.size(), 6)
+	screen._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	assert_true(sockets[5].closed)
+	sockets[5].enqueue_transcript("Поздний ответ кнопки", true)
+	screen._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	screen._pump_mic(0.02)
+	await talk.release(true)
+	assert_eq(accepted_turns.call(), first_turn + 3)
+	assert_eq(http.calls, 1)
+	assert_true(talk.press())
+	talk.push_pcm(pcm)
+	assert_eq(sockets.size(), 7)
+	sockets[6].transcript = "Где остальные?"
+	client.enqueue(MockLLMClient.stub_result("Где остальные?"))
+	await talk.release(true)
+	assert_true(_feed(screen).contains("🎤 Где остальные?"), "новый ход кнопкой после возврата")
+	assert_eq(accepted_turns.call(), first_turn + 4)
+	assert_eq(http.calls, 1)
 	screen.free()
 	_end()
 	LLM.reload_client()
 	end_async()
+
+
+func test_http_voice_drop_after_first_sound_releases_screen_and_allows_manual_replay() -> void:
+	begin_async()
+	_begin()
+	var old_cache := TtsCache.root_path
+	var old_pins := TtsCache._pins.duplicate()
+	var old_history := InworldTtsBackend.previous_lines
+	var old_spend := SpendMeter.store_path
+	var old_voice := Speaker.backend
+	var old_enabled := Speaker.enabled
+	var old_error := Speaker.last_error
+	var old_session := SpendMeter.session_usd
+	TtsCache.root_path = "user://test-loopback-tts-cache"
+	TtsCache.erase_all()
+	SpendMeter.store_path = "user://test-loopback-tts-cfg"
+	DirAccess.remove_absolute(SpendMeter.store_path)
+	InworldTtsBackend.previous_lines = {}
+	SettingsStore.save_value("llm", "provider", "mock")
+	SettingsStore.save_value("llm", "inworld_us_api_key", "offline-loopback")
+	SettingsStore.save_value("voice", "enabled", true)
+	SettingsStore.save_value("voice", "on_tap", true)
+	SettingsStore.save_value("mic", "enabled", false)
+	LLM.reload_client()
+	var loopback := preload("res://tests/manual/tts_loopback.gd")
+	var wire := loopback.new()
+	var root := (Engine.get_main_loop() as SceneTree).root
+	root.add_child(wire)
+	assert_eq(wire.open(), OK)
+	var tts := loopback.Backend.new()
+	tts.url = wire.url()
+	tts.headless_playback = true
+	Speaker.stop_and_clear()
+	Speaker.remove_child(old_voice)
+	Speaker.use_backend(tts)
+	Speaker.set_enabled(true)
+	var finished_ids: Array[String] = []
+	tts.finished.connect(func(id: String) -> void: finished_ids.append(id))
+
+	assert_true(Game.start_case(PATH))
+	var screen := await _open()
+	var prompt := "Где вы были перед закрытием?"
+	var client := LLM.client as MockLLMClient
+	client.enqueue(MockLLMClient.stub_result(prompt))
+	var field := screen.find_child("QuestionField", true, false) as ChatInput
+	field.text = prompt
+	field.gui_input.emit(_key(KEY_ENTER, false))
+	await _frames(3)
+	assert_true(_feed(screen).contains("[заглушка] " + prompt))
+	var party_after_turn := Game._party.duplicate(true)
+	_last_voice_button(screen).pressed.emit()
+	assert_true(await _await_voice(func() -> bool: return tts.speaking() and tts._audio_started and wire.requests.size() == 1))
+	var first_id := Speaker.playing_id()
+	assert_false(first_id.is_empty())
+	assert_eq(_last_voice_button(screen).text, UiStrings.VOICE_STOP_MARK)
+	Speaker._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	assert_true(tts._player.stream_paused)
+	Speaker._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	assert_false(tts._player.stream_paused)
+	wire.drop()
+	assert_true(await _await_voice(func() -> bool: return Speaker.playing_id() == ""))
+	assert_eq(Speaker.last_error, "bad_response")
+	assert_eq(Speaker.retry_line.get("id", ""), first_id)
+	assert_true(finished_ids.is_empty(), "обрыв после PCM не является завершением")
+	assert_eq(_last_voice_button(screen).text, UiStrings.VOICE_PLAY)
+	assert_false(_last_voice_button(screen).disabled)
+	assert_false(tts.speaking())
+	assert_false(tts._player.playing)
+	assert_true(tts._pending.is_empty())
+	assert_eq(wire.requests.size(), 1, "без автоматической повторной отправки")
+	assert_eq(SpendMeter.chars_today(), 0, "частичный PCM не считается готовым")
+	var payload: Dictionary = wire.requests.front()
+	var done_style := str(Speaker.retry_line.get("style", Game.speech_style))
+	var spoken := SpeechText.clean("[заглушка] " + prompt)
+	assert_false(Speaker.has_cache(spoken, payload.voiceId, done_style))
+
+	_last_voice_button(screen).pressed.emit()
+	assert_true(await _await_voice(func() -> bool: return tts.speaking() and tts._audio_started and wire.requests.size() == 2))
+	assert_eq(wire.requests[1], payload)
+	wire.complete()
+	assert_true(await _await_voice(func() -> bool: return Speaker.playing_id() == ""))
+	assert_eq(finished_ids, [first_id])
+	assert_eq(Speaker.last_error, "")
+	assert_eq(SpendMeter.chars_today(), str(payload.text).length())
+	assert_eq(Game._party, party_after_turn)
+	assert_eq(client.calls.size(), 1)
+
+	for _index in 12:
+		_last_voice_button(screen).pressed.emit()
+		assert_true(tts.speaking(), "старт из кэша")
+		await _frames(2)
+		assert_eq(_last_voice_button(screen).text, UiStrings.VOICE_STOP_MARK)
+		_last_voice_button(screen).pressed.emit()
+		assert_false(tts.speaking(), "остановка из кэша")
+		await _frames(2)
+		assert_eq(_last_voice_button(screen).text, UiStrings.VOICE_PLAY)
+		assert_true(tts._pending.is_empty())
+	assert_eq(wire.requests.size(), 2, "повторы из кэша")
+	assert_eq(tts.get_child_count(), 1, "один проигрыватель в серии")
+
+	# Переключение после PCM, с активным HTTP нового блока и новым голосом.
+	var new_prompt := "Кого вы видели в зале?"
+	client.enqueue(MockLLMClient.stub_result(new_prompt))
+	field = screen.find_child("QuestionField", true, false) as ChatInput
+	field.text = new_prompt
+	field.gui_input.emit(_key(KEY_ENTER, false))
+	await _frames(3)
+	var stopped_line: Dictionary = Game.log_lines("malone").back()
+	_last_voice_button(screen).pressed.emit()
+	assert_true(await _await_voice(func() -> bool: return tts.speaking() and tts._audio_started and wire.requests.size() == 3))
+	(screen.find_child("Person_vivian", true, false) as Button).pressed.emit()
+	assert_eq(Game.current_character_id(), "vivian")
+	assert_false(tts.speaking())
+	assert_true(tts._pending.is_empty())
+	assert_true(await _await_voice(func() -> bool: return wire._peer == null))
+	_last_voice_button(screen).pressed.emit()
+	assert_true(await _await_voice(func() -> bool: return tts.speaking() and tts._audio_started and wire.requests.size() == 4))
+	assert_true(wire.requests[3].voiceId != payload.voiceId)
+	wire.complete()
+	assert_true(await _await_voice(func() -> bool: return Speaker.playing_id() == ""))
+	assert_eq(finished_ids.size(), 2)
+	assert_eq(wire.requests.size(), 4)
+	assert_false(Speaker.has_cache(stopped_line.text, payload.voiceId, stopped_line.speech))
+	var greeting: Dictionary = Game.log_lines("vivian").back()
+	var next_key := InworldTtsBackend._cache_key(SpeechText.clean(greeting.text), wire.requests[3].voiceId, greeting.speech)
+	assert_true(TtsCache.read(next_key) == VoiceAudio.tone(2400, 1004) + VoiceAudio.tone(2400, 3004))
+	assert_eq(SpendMeter.chars_today(), str(payload.text).length() + str(wire.requests[3].text).length())
+	assert_eq(client.calls.size(), 2)
+	assert_true(Speaker.queue.pending.is_empty())
+
+	await _frames(2)
+	screen.free()
+	Speaker.stop_and_clear()
+	Speaker.use_backend(old_voice)
+	Speaker.set_enabled(old_enabled)
+	Speaker.last_error = old_error
+	wire.free()
+	TtsCache.erase_all()
+	DirAccess.remove_absolute(TtsCache.root_path)
+	TtsCache.root_path = old_cache
+	TtsCache._pins = old_pins
+	DirAccess.remove_absolute(SpendMeter.store_path)
+	SpendMeter.store_path = old_spend
+	SpendMeter.session_usd = old_session
+	InworldTtsBackend.previous_lines = old_history
+	_end()
+	LLM.reload_client()
+	end_async()
+
+
+func _last_voice_button(screen: Control) -> Button:
+	return screen.find_children("VoiceButton*", "Button", true, false).back() as Button
+
+
+func _await_voice(condition: Callable) -> bool:
+	var tree := Engine.get_main_loop() as SceneTree
+	var until := Time.get_ticks_msec() + 2500
+	while not condition.call() and Time.get_ticks_msec() < until:
+		await tree.process_frame
+	return condition.call()
