@@ -18,6 +18,13 @@ import wave
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://api.inworld.ai/tts/v1/voice:stream"
 STRESS = "\u0301"
+PILOT_PAIRS = (
+    ("Nikolai-lock", "Nikolai", "homographs"),
+    ("Nikolai-castle", "Nikolai", "homographs"),
+    ("Nikolai-control_1", "Nikolai", "control"),
+    ("Svetlana-control_2", "Svetlana", "control"),
+)
+MAX_REQUESTS = 8
 
 
 def load_plan():
@@ -58,6 +65,22 @@ def validate(plan):
         raise ValueError("Each voice needs ten trials")
 
 
+def select_pilot(plan):
+    validate(plan)
+    indexed = {trial["id"]: trial for trial in plan["trials"]}
+    if len(indexed) != len(plan["trials"]):
+        raise ValueError("Duplicate trial ID in manifest")
+    trials = []
+    for trial_id, voice, group in PILOT_PAIRS:
+        trial = indexed.get(trial_id)
+        if trial is None or trial["plain"]["voiceId"] != voice or trial["group"] != group:
+            raise ValueError(f"Missing or mismatched pilot trial: {trial_id}")
+        trials.append(trial)
+    if len(trials) * 2 != MAX_REQUESTS:
+        raise ValueError("Pilot must contain exactly eight requests")
+    return {"url": plan["url"], "trials": trials}
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -96,8 +119,7 @@ def prepare(output, live):
     key = os.environ.get("DETECTIVE_PRONUNCIATION_TEST_KEY", "").strip() if live else ""
     if live and not key:
         raise SystemExit("Set DETECTIVE_PRONUNCIATION_TEST_KEY to an authorized test credential.")
-    plan = load_plan()
-    validate(plan)
+    plan = select_pilot(load_plan())
     output.mkdir(parents=True)
     blind = output / "listen"
     blind.mkdir()
@@ -119,7 +141,7 @@ def prepare(output, live):
             reference[pair] = {"id": trial["id"], "group": trial["group"], "A": order[0], "B": order[1]}
     (private / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     (private / "mapping.json").write_text(json.dumps(reference, indent=2), encoding="utf-8")
-    print("Prepared 40 pairs across four voices. Share listen/ only.")
+    print("Prepared four allowlisted pairs. Share listen/ only.")
     if not live:
         print("Offline preparation: no synthesis requested.")
         return
@@ -135,12 +157,12 @@ def prepare(output, live):
                     writer.writerow([pair, clip, "", type(error).__name__])
                     raise SystemExit(f"Probe stopped on {pair}-{clip}: {type(error).__name__}.") from None
                 writer.writerow([pair, clip, latency, "ok"])
-    print("Rendered 80 clips. Unblind only after scoring.")
+    print("Rendered eight clips. Unblind only after scoring.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New output directory")
-    parser.add_argument("--synthesize", action="store_true", help="Explicitly authorize one bounded live run")
+    parser.add_argument("--synthesize", action="store_true", help="Run the four allowlisted pairs with an authorized test key (max eight requests)")
     args = parser.parse_args()
     prepare(args.output.resolve(), args.synthesize)
