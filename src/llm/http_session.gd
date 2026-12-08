@@ -256,6 +256,8 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 			checkin(host, http, false, lane)
 			return _fail("timeout", reused)
 		http.call("poll")
+		if _status(http) != HTTPClient.STATUS_BODY:
+			break
 		var chunk: PackedByteArray = http.call("read_response_body_chunk")
 		if chunk.is_empty():
 			if _status(http) != HTTPClient.STATUS_BODY:

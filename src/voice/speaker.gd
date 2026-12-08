@@ -337,6 +337,7 @@ func _wav_from_pcm(pcm: PackedByteArray) -> AudioStreamWAV:
 
 
 func stop_and_clear(cancel_prefetch: bool = true) -> void:
+	var had_current := queue.current_id != ""
 	stop_filler()
 	if cancel_prefetch:
 		_prefetch_token += 1
@@ -351,6 +352,8 @@ func stop_and_clear(cancel_prefetch: bool = true) -> void:
 	if backend != null:
 		backend.stop()
 	_set_speaking(false)
+	if had_current:
+		call_deferred("emit_signal", "voice_line_changed")
 	if not cancel_prefetch:
 		_kick_prefetch()
 
