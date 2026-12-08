@@ -24,7 +24,7 @@ static func cost_usd(model: String, prompt_tokens: int, thought_tokens: int, out
 	return (float(prompt) * float(prices["input"]) + float(output) * float(prices["output"])) / 1000000.0
 
 
-## miss — токены без кэша, hit — prompt_cache_hit_tokens. Если сервер прислал только prompt_tokens, это промах.
+## miss — токены без кэша, hit — prompt_cache_hit_tokens. Оценки неполных данных вычисляются отдельно до вызова.
 static func note_deepseek(model: String, miss_tokens: int, hit_tokens: int, output_tokens: int, role: String = "") -> void:
 	var prices := _prices(model)
 	var miss := maxi(miss_tokens, 0)
@@ -36,15 +36,22 @@ static func note_deepseek(model: String, miss_tokens: int, hit_tokens: int, outp
 		cost = (float(miss) * float(prices.get("input", 0.0)) + float(hit) * hit_price + float(output) * float(prices.get("output", 0.0))) / 1000000.0
 	var prompt := miss + hit
 	var counted := 1 if cost > 0.0 or prompt > 0 or output > 0 else 0
-	var billed := cost if cost > 0.0 else 0.0
-	_add_today(counted, billed, prompt, output)
-	if role.strip_edges() != "":
-		_add_role(role, counted, billed, prompt, output)
-		_add_int("role_%s_requests" % role, 1)
-	if cost <= 0.0:
+	var has_role := role.strip_edges() != ""
+	if counted == 0 and not has_role:
 		return
-	session_usd += cost
-	_add_total(cost)
+	var file := ConfigFile.new()
+	file.load(store_path)
+	if counted > 0:
+		_update_today(file, counted, cost, prompt, output)
+		if has_role:
+			_update_role(file, role, counted, cost, prompt, output)
+	if has_role:
+		var key := "role_%s_requests" % role
+		file.set_value("spend", key, int(file.get_value("spend", key, 0)) + 1)
+	if cost > 0.0:
+		session_usd += cost
+		file.set_value("spend", "total_usd", float(file.get_value("spend", "total_usd", 0.0)) + cost)
+	file.save(store_path)
 
 
 static func note(model: String, prompt_tokens: int, thought_tokens: int, output_tokens: int, role: String = "") -> void:
@@ -221,6 +228,11 @@ static func _add_today(requests: int, usd: float, prompt: int = 0, output: int =
 		return
 	var file := ConfigFile.new()
 	file.load(store_path)
+	_update_today(file, requests, usd, prompt, output)
+	file.save(store_path)
+
+
+static func _update_today(file: ConfigFile, requests: int, usd: float, prompt: int, output: int) -> void:
 	var day := _today_key()
 	var same := str(file.get_value("spend", "today_day", "")) == day
 	var count := int(file.get_value("spend", "today_requests", 0)) if same else 0
@@ -235,7 +247,6 @@ static func _add_today(requests: int, usd: float, prompt: int = 0, output: int =
 	file.set_value("spend", "total_requests", int(file.get_value("spend", "total_requests", 0)) + requests)
 	file.set_value("spend", "total_prompt_tokens", int(file.get_value("spend", "total_prompt_tokens", 0)) + prompt)
 	file.set_value("spend", "total_output_tokens", int(file.get_value("spend", "total_output_tokens", 0)) + output)
-	file.save(store_path)
 
 
 static func _add_role(role: String, requests: int, usd: float, prompt: int, output: int) -> void:
@@ -243,6 +254,11 @@ static func _add_role(role: String, requests: int, usd: float, prompt: int, outp
 		return
 	var file := ConfigFile.new()
 	file.load(store_path)
+	_update_role(file, role, requests, usd, prompt, output)
+	file.save(store_path)
+
+
+static func _update_role(file: ConfigFile, role: String, requests: int, usd: float, prompt: int, output: int) -> void:
 	var raw: Variant = file.get_value("spend", "by_role", {})
 	var map: Dictionary = (raw as Dictionary).duplicate(true) if raw is Dictionary else {}
 	var row: Variant = map.get(role, {})
@@ -253,7 +269,6 @@ static func _add_role(role: String, requests: int, usd: float, prompt: int, outp
 	current["output_tokens"] = int(current.get("output_tokens", 0)) + output
 	map[role] = current
 	file.set_value("spend", "by_role", map)
-	file.save(store_path)
 
 
 static func _add_fold(requests: int, usd: float) -> void:

@@ -332,3 +332,11 @@ class SlowClient extends LLMClient:
 class ShortSession extends TurnSession:
 	func _judge_limit_s() -> float:
 		return 0.05
+
+
+func test_unknown_candidate_is_invalid_even_with_a_known_candidate() -> void:
+	var labels := {"c1": {"kind": "statement", "id": "known"}}
+	assert_false(Judge.read({"ok": true, "json": {"named": ["c99"]}}, labels).ok)
+	assert_false(Judge.read({"ok": true, "json": {"named": ["c1", "c99"]}}, labels).ok)
+	assert_true(Judge.read({"ok": true, "json": {"named": []}}, labels).ok)
+	assert_eq(Judge.read({"ok": true, "json": {"named": ["c1", "c1"]}}, labels).named.size(), 1)

@@ -553,6 +553,7 @@ func _apply_stub(action: Dictionary, trimmed: String) -> bool:
 
 func _live(token: int, action: Dictionary, trimmed: String, spoken: bool = false) -> void:
 	var id := current_character_id()
+	var timing_id := _session.timing_id
 	var turn := _rules.apply(_party, id, action)
 	var draft: Dictionary = turn.get("state")
 	TurnSession.note_memory(draft, id, action, turn, _rules)
@@ -598,7 +599,7 @@ func _live(token: int, action: Dictionary, trimmed: String, spoken: bool = false
 		_party = live_draft
 		state = _party
 		turn_settled.emit()
-		_start_check(id, str(partial.get("reply", "")), str(partial.get("remark", "")), str(texts.get("spoken", "")))
+		_start_check(id, str(partial.get("reply", "")), str(partial.get("remark", "")), str(texts.get("spoken", "")), timing_id)
 	var result: Dictionary = await _session.play(LLM.client, _rules, data, draft, id, action, trimmed, turn)
 	if _session != null:
 		draft = _session.draft
@@ -616,7 +617,7 @@ func _live(token: int, action: Dictionary, trimmed: String, spoken: bool = false
 			save_now()
 			_flush_fold()
 			_flush_check()
-			_fold_memory(id)
+			_fold_memory(id, timing_id)
 			turn_settled.emit()
 			return
 		if result.get("cancelled", false):
@@ -644,7 +645,7 @@ func _live(token: int, action: Dictionary, trimmed: String, spoken: bool = false
 		_write_turn(draft, id, str(texts.get("shown", "")), str(texts.get("spoken", "")), turn, result)
 		if bool(result.get("tail_lost", false)):
 			_rules.append_log(draft, id, {"kind": "tail", "text": UiStrings.TAIL_LOST})
-		_start_check(id, str(result.get("reply", "")), str(result.get("remark", "")), str(texts.get("spoken", "")))
+		_start_check(id, str(result.get("reply", "")), str(result.get("remark", "")), str(texts.get("spoken", "")), timing_id)
 	_apply_actor_marks(draft, id, result)
 	_carry_accusation(draft)
 	_party = draft
@@ -654,12 +655,12 @@ func _live(token: int, action: Dictionary, trimmed: String, spoken: bool = false
 	save_now()
 	_flush_fold()
 	_flush_check()
-	_fold_memory(id)
+	_fold_memory(id, timing_id)
 	turn_settled.emit()
 
 
 ## Сжатие идёт само и не ждёт ход. Пока одно не закончилось, второе не стартует.
-func _fold_memory(character_id: String) -> void:
+func _fold_memory(character_id: String, timing_id: String = "") -> void:
 	if _fold_busy or uses_stub() or not _playing or _rules == null or character_id == "":
 		return
 	if not MemoryFold.due(_party, character_id):
@@ -668,6 +669,7 @@ func _fold_memory(character_id: String) -> void:
 	var data: Dictionary = case_data if case_data is Dictionary else {}
 	var snapshot := MemoryFold.waiting(_party, character_id)
 	var request := MemoryFold.request(data, _rules, _party, character_id, model, snapshot)
+	request["timing_id"] = timing_id if timing_id != "" else TurnTiming.new_id()
 	_fold_busy = true
 	_run_fold(_fold_epoch, case_id, character_id, snapshot, request, model)
 
@@ -686,7 +688,10 @@ func _run_fold(epoch: int, case_now: String, character_id: String, snapshot: Arr
 		_fold_busy = false
 		return
 	if MemoryFold.too_long(summary):
-		var shorter: Dictionary = await client.generate(MemoryFold.shorten_request(summary, model))
+		var short_request := MemoryFold.shorten_request(summary, model)
+		short_request["timing_id"] = request.timing_id
+		short_request["attempt_reason"] = "summary_shorten"
+		var shorter: Dictionary = await client.generate(short_request)
 		if not _fold_same(epoch, case_now):
 			_fold_busy = false
 			return
@@ -787,10 +792,12 @@ func _check_job(character_id: String, reply: String, remark: String, player: Str
 	}
 
 
-func _start_check(character_id: String, reply: String, remark: String, player: String) -> void:
+func _start_check(character_id: String, reply: String, remark: String, player: String, timing_id: String) -> void:
 	if uses_stub() or not _playing or _rules == null or reply.strip_edges() == "":
 		return
-	_run_check(_check_job(character_id, reply, remark, player, [], false))
+	var job := _check_job(character_id, reply, remark, player, [], false)
+	job["timing_id"] = timing_id
+	_run_check(job)
 
 
 func _resume_check(character_id: String) -> void:
@@ -810,6 +817,8 @@ func _resume_check(character_id: String) -> void:
 		(pending_check as Dictionary).get("only_ids", []) if (pending_check as Dictionary).get("only_ids") is Array else [],
 		(pending_check as Dictionary).get("note") == true
 	)
+	if _session != null:
+		job["timing_id"] = _session.timing_id
 	_run_check(job)
 
 
@@ -830,6 +839,7 @@ func _run_check(job: Dictionary) -> void:
 		settings.actor_model,
 		job.get("only_ids", []) if job.get("only_ids") is Array else []
 	)
+	request["timing_id"] = str(job.get("timing_id", TurnTiming.new_id()))
 	var attempt := 0
 	var result: Dictionary = {}
 	while true:
@@ -838,6 +848,7 @@ func _run_check(job: Dictionary) -> void:
 		if result.get("ok", false) or not StatementCheck.retryable(error) or attempt >= 2:
 			break
 		attempt += 1
+		request["attempt_reason"] = "check_retry"
 		if not (client is MockLLMClient):
 			var tree := get_tree()
 			if tree != null:

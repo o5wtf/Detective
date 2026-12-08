@@ -79,10 +79,16 @@ func test_stale_reused_connection_is_replaced_once() -> void:
 	var first: Dictionary = await HttpSession.exchange(host, "https://api.deepseek.com/chat/completions", PackedStringArray(), "{}", 5.0)
 	assert_eq(int(first.get("status", 0)), 200)
 	(made[0] as DropLink).fail_request = true
-	var second: Dictionary = await HttpSession.exchange(host, "https://api.deepseek.com/chat/completions", PackedStringArray(), "{}", 5.0)
+	var attempts: Array = []
+	var second: Dictionary = await HttpSession.exchange(host, "https://api.deepseek.com/chat/completions", PackedStringArray(), "{}", 5.0, "", Callable(), {}, attempts)
 	assert_eq(int(second.get("status", 0)), 200)
 	assert_false(bool(second.get("reused", true)))
 	assert_eq(made.size(), 2)
+	assert_eq(attempts.size(), 2)
+	assert_true(attempts[0].sent)
+	assert_eq(attempts[0].error, "offline")
+	assert_true(attempts[1].sent)
+	assert_eq(attempts[1].http, 200)
 	HttpSession.reset()
 	HttpSession.maker = Callable()
 	host.free()

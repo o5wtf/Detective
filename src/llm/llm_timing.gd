@@ -95,29 +95,48 @@ static func usage_from_body(body: String) -> Dictionary:
 
 
 static func usage_from_openai(body: String) -> Dictionary:
-	var usage := {
-		"prompt_tokens": 0,
-		"thought_tokens": 0,
-		"output_tokens": 0,
-		"prompt_cache_hit_tokens": 0,
-		"prompt_cache_miss_tokens": 0,
-		"finish": "",
-	}
-	var trimmed := body.strip_edges()
-	if not trimmed.begins_with("{"):
+	var usage := {"finish": ""}
+	var parser := JSON.new()
+	if parser.parse(body) != OK or parser.data is not Dictionary:
 		return usage
-	var parsed: Variant = JSON.parse_string(trimmed)
-	if parsed is not Dictionary:
-		return usage
-	var root := parsed as Dictionary
-	var counts: Variant = root.get("usage", {})
-	if counts is Dictionary:
-		var row := counts as Dictionary
-		usage["prompt_tokens"] = int(row.get("prompt_tokens", 0))
-		usage["output_tokens"] = int(row.get("completion_tokens", 0))
-		usage["prompt_cache_hit_tokens"] = int(row.get("prompt_cache_hit_tokens", 0))
-		usage["prompt_cache_miss_tokens"] = int(row.get("prompt_cache_miss_tokens", 0))
+	var root: Dictionary = parser.data
+	if root.get("usage") is Dictionary:
+		usage = openai_counts(root.usage)
+		usage["finish"] = ""
 	var choices: Variant = root.get("choices", [])
 	if choices is Array and not (choices as Array).is_empty() and (choices as Array)[0] is Dictionary:
 		usage["finish"] = str(((choices as Array)[0] as Dictionary).get("finish_reason", ""))
 	return usage
+
+
+static func openai_counts(raw: Dictionary) -> Dictionary:
+	var counts := {}
+	for key in ["prompt_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "completion_tokens"]:
+		var value: Variant = raw.get(key)
+		if (value is int or value is float) and value >= 0 and float(value) == floorf(float(value)):
+			counts["output_tokens" if key == "completion_tokens" else key] = int(value)
+	return counts
+
+
+## Оценка отделена от исходных счётчиков и никогда не подставляет prompt вместо явного нуля.
+static func price_basis(usage: Dictionary) -> Dictionary:
+	if not usage.has("output_tokens"):
+		return {"kind": "unknown"}
+	var prompt := int(usage.get("prompt_tokens", -1))
+	var hit := int(usage.get("prompt_cache_hit_tokens", -1))
+	var miss := int(usage.get("prompt_cache_miss_tokens", -1))
+	var kind := "reported"
+	if hit < 0 or miss < 0:
+		if prompt < 0:
+			return {"kind": "unknown"}
+		if hit < 0 and miss < 0:
+			kind = "estimated_all_miss"
+			hit = 0
+			miss = prompt
+		else:
+			kind = "derived"
+			hit = prompt - miss if hit < 0 else hit
+			miss = prompt - hit if miss < 0 else miss
+	if hit < 0 or miss < 0 or (prompt >= 0 and prompt != hit + miss):
+		return {"kind": "unknown"}
+	return {"kind": kind, "hit": hit, "miss": miss, "output": int(usage.output_tokens)}
