@@ -1,11 +1,19 @@
 extends Node
 ## Локальный HTTP-сервер для реального HTTPClient. Отдаёт часть NDJSON и ждёт команды теста.
 
+const FINAL_CHUNK := "0\r\n\r\n"
+
 var server := TCPServer.new()
 var requests: Array[Dictionary] = []
-var _peer: StreamPeerTCP
-var _input := PackedByteArray()
-var _tail := PackedByteArray()
+var chunked := false
+var clients: Array[Connection] = []
+
+
+class Connection:
+	var peer: StreamPeerTCP
+	var input := PackedByteArray()
+	var tail := PackedByteArray()
+	var responding := false
 
 
 class Backend:
@@ -27,65 +35,85 @@ func url() -> String:
 
 
 func _process(_delta: float) -> void:
-	if _peer == null:
-		if not server.is_connection_available():
-			return
-		_peer = server.take_connection()
-		_input.clear()
-	_peer.poll()
-	if _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		_close_peer()
+	while server.is_connection_available():
+		var client := Connection.new()
+		client.peer = server.take_connection()
+		clients.append(client)
+	for client in clients.duplicate():
+		_read(client)
+
+
+func _read(client: Connection) -> void:
+	var peer := client.peer
+	peer.poll()
+	if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		_close(client)
 		return
-	var available := _peer.get_available_bytes()
-	if available == 0:
+	var available := peer.get_available_bytes()
+	if client.responding or available == 0:
 		return
-	var bytes: Array = _peer.get_data(available)
+	var bytes: Array = peer.get_data(available)
 	if bytes[0] != OK:
-		_close_peer()
+		_close(client)
 		return
-	_input.append_array(bytes[1])
-	var boundary := _input.get_string_from_ascii().find("\r\n\r\n")
+	client.input.append_array(bytes[1])
+	var boundary := client.input.get_string_from_ascii().find("\r\n\r\n")
 	if boundary < 0:
 		return
 	var length := -1
-	for header in _input.slice(0, boundary).get_string_from_ascii().split("\r\n"):
+	for header in client.input.slice(0, boundary).get_string_from_ascii().split("\r\n"):
 		if header.to_lower().begins_with("content-length:"):
 			length = int(header.get_slice(":", 1))
-	var body := _input.slice(boundary + 4)
+	var body := client.input.slice(boundary + 4)
 	if length < 0 or body.size() < length:
 		return
 	var request: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if request is not Dictionary:
-		_close_peer()
+		_close(client)
 		return
 	requests.append(request)
-	_input.clear()
+	client.input.clear()
+	client.responding = true
 	var first := _row(VoiceAudio.tone(2400, 1000 + requests.size()))
-	_tail = _row(VoiceAudio.tone(2400, 3000 + requests.size()))
-	var headers := "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % (first.size() + _tail.size())
-	_peer.put_data(headers.to_ascii_buffer() + first)
+	var second := _row(VoiceAudio.tone(2400, 3000 + requests.size()))
+	var headers := "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n"
+	if chunked:
+		headers += "Transfer-Encoding: chunked\r\n\r\n"
+		# HTTP и NDJSON имеют независимые границы, первый ряд разрезан внутри JSON.
+		peer.put_data(headers.to_ascii_buffer() + _chunk(first.slice(0, 17)) + _chunk(first.slice(17)))
+		client.tail = _chunk(second) + FINAL_CHUNK.to_ascii_buffer()
+	else:
+		headers += "Content-Length: %d\r\n\r\n" % (first.size() + second.size())
+		peer.put_data(headers.to_ascii_buffer() + first)
+		client.tail = second
 
 
 func complete() -> void:
-	if _peer != null:
-		_peer.put_data(_tail)
-	_close_peer()
+	if not clients.is_empty():
+		var client := clients.front() as Connection
+		client.peer.put_data(client.tail)
+		_close(client)
 
 
 func drop() -> void:
-	_close_peer()
+	if not clients.is_empty():
+		_close(clients.front())
 
 
 func _exit_tree() -> void:
-	_close_peer()
+	for client in clients.duplicate():
+		_close(client)
 	server.stop()
 
 
-func _close_peer() -> void:
-	if _peer != null:
-		_peer.disconnect_from_host()
-		_peer = null
+func _close(client: Connection) -> void:
+	client.peer.disconnect_from_host()
+	clients.erase(client)
 
 
 func _row(pcm: PackedByteArray) -> PackedByteArray:
 	return (JSON.stringify({"result": {"audioContent": Marshalls.raw_to_base64(pcm)}}) + "\n").to_utf8_buffer()
+
+
+func _chunk(data: PackedByteArray) -> PackedByteArray:
+	return ("%x\r\n" % data.size()).to_ascii_buffer() + data + "\r\n".to_ascii_buffer()

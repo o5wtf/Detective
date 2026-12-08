@@ -861,6 +861,14 @@ func test_streaming_stt_submits_only_final_in_both_modes_and_recovers_after_disc
 
 
 func test_http_voice_drop_after_first_sound_releases_screen_and_allows_manual_replay() -> void:
+	await _check_http_voice_drop(false)
+
+
+func test_chunked_voice_delivers_full_pcm_and_rejects_a_truncated_stream() -> void:
+	await _check_http_voice_drop(true)
+
+
+func _check_http_voice_drop(chunked: bool) -> void:
 	begin_async()
 	_begin()
 	var old_cache := TtsCache.root_path
@@ -884,6 +892,7 @@ func test_http_voice_drop_after_first_sound_releases_screen_and_allows_manual_re
 	LLM.reload_client()
 	var loopback := preload("res://tests/manual/tts_loopback.gd")
 	var wire := loopback.new()
+	wire.chunked = chunked
 	var root := (Engine.get_main_loop() as SceneTree).root
 	root.add_child(wire)
 	assert_eq(wire.open(), OK)
@@ -941,6 +950,8 @@ func test_http_voice_drop_after_first_sound_releases_screen_and_allows_manual_re
 	assert_true(await _await_voice(func() -> bool: return Speaker.playing_id() == ""))
 	assert_eq(finished_ids, [first_id])
 	assert_eq(Speaker.last_error, "")
+	var retry_key := InworldTtsBackend._cache_key(spoken, payload.voiceId, done_style)
+	assert_true(TtsCache.read(retry_key) == VoiceAudio.tone(2400, 1002) + VoiceAudio.tone(2400, 3002))
 	assert_eq(SpendMeter.chars_today(), str(payload.text).length())
 	assert_eq(Game._party, party_after_turn)
 	assert_eq(client.calls.size(), 1)
@@ -972,7 +983,7 @@ func test_http_voice_drop_after_first_sound_releases_screen_and_allows_manual_re
 	assert_eq(Game.current_character_id(), "vivian")
 	assert_false(tts.speaking())
 	assert_true(tts._pending.is_empty())
-	assert_true(await _await_voice(func() -> bool: return wire._peer == null))
+	assert_true(await _await_voice(func() -> bool: return wire.clients.is_empty()))
 	_last_voice_button(screen).pressed.emit()
 	assert_true(await _await_voice(func() -> bool: return tts.speaking() and tts._audio_started and wire.requests.size() == 4))
 	assert_true(wire.requests[3].voiceId != payload.voiceId)
@@ -1018,3 +1029,61 @@ func _await_voice(condition: Callable) -> bool:
 	while not condition.call() and Time.get_ticks_msec() < until:
 		await tree.process_frame
 	return condition.call()
+
+
+## Ручная проба. Оба запроса наблюдаются до завершения любого из ответов.
+func probe_tts_prefetch_overlap() -> void:
+	begin_async()
+	_begin()
+	var old_cache := TtsCache.root_path
+	var old_voice := Speaker.backend
+	var old_enabled := Speaker.enabled
+	TtsCache.root_path = "user://overlap-cache"
+	TtsCache.erase_all()
+	SettingsStore.save_value("voice", "enabled", true)
+	SettingsStore.save_value("voice", "on_tap", false)
+	SettingsStore.save_value("mic", "enabled", false)
+	var fixture := preload("res://tests/manual/tts_loopback.gd")
+	var wire := fixture.new()
+	var root := (Engine.get_main_loop() as SceneTree).root
+	root.add_child(wire)
+	assert_eq(wire.open(), OK)
+	var tts := fixture.Backend.new()
+	tts.url = wire.url()
+	tts.api_key = "offline-loopback"
+	tts.headless_playback = true
+	Speaker.stop_and_clear()
+	Speaker.remove_child(old_voice)
+	Speaker.use_backend(tts)
+	Speaker.set_enabled(true)
+
+	assert_true(Game.start_case(PATH))
+	var screen := await _open()
+	assert_true(await _await_voice(func() -> bool: return wire.requests.size() == 1))
+	assert_eq(wire.clients.size(), 1)
+	assert_true(Speaker._prefetch_busy)
+	var greeting: Dictionary = Game.log_lines(Game.current_character_id()).back()
+	var voice := Game._speech_voice(Game._character_dict(Game.current_character_id()))
+	assert_false(Speaker.has_cache(greeting.text, voice, greeting.speech))
+	_last_voice_button(screen).pressed.emit()
+	assert_true(await _await_voice(func() -> bool: return wire.requests.size() >= 2 or tts.speaking()))
+	var matching := wire.requests.filter(func(body: Dictionary) -> bool: return body == wire.requests.front())
+	print("TTS prefetch overlap: HTTP requests=%d matching payloads=%d open connections=%d" %
+		[wire.requests.size(), matching.size(), wire.clients.size()])
+	assert_eq(wire.requests.front().voiceId, voice)
+	assert_eq(wire.requests.front().text, InworldSteering.spoken_text(SpeechText.clean(greeting.text), greeting.speech))
+	assert_eq(matching.size(), wire.requests.size())
+	assert_eq(wire.clients.size(), wire.requests.size())
+
+	Speaker.stop_and_clear()
+	wire.drop()
+	wire.drop()
+	await _frames(3)
+	screen.free()
+	Speaker.use_backend(old_voice)
+	Speaker.set_enabled(old_enabled)
+	wire.free()
+	TtsCache.erase_all()
+	TtsCache.root_path = old_cache
+	_end()
+	end_async()

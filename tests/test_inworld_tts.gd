@@ -203,11 +203,11 @@ func test_loopback_prefetch_timeout_closes_socket_and_complete_retry_caches_once
 	assert_eq(wire.requests.size(), 1)
 	clock.ms += int(backend.TIMEOUT_S * 1000) + 1
 	for _index in 120:
-		if result.status != "" and wire._peer == null:
+		if result.status != "" and wire.clients.is_empty():
 			break
 		await tree.process_frame
 	assert_eq(result.status, "error")
-	assert_true(wire._peer == null)
+	assert_true(wire.clients.is_empty())
 	var key := InworldTtsBackend._cache_key(line, "Nikolai", "")
 	assert_true(TtsCache.read(key).is_empty())
 	assert_eq(SpendMeter.chars_today(), 0)
