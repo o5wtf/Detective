@@ -192,6 +192,9 @@ func _generate_body(request: Dictionary) -> Dictionary:
 
 
 func _post(model: String, request: Dictionary, raise_tokens: bool) -> Dictionary:
+	var stop: Dictionary = request.get("stop", {}) if request.get("stop") is Dictionary else {}
+	if stop.get("stop", false) or stop.get("user", false):
+		return {"error": "cancelled", "attempts": []}
 	var streaming := bool(request.get("stream", false)) and _transport != null and (_transport is Transport or _transport.has_method("stream_request"))
 	var headers := {
 		"Content-Type": "application/json",
@@ -206,9 +209,6 @@ func _post(model: String, request: Dictionary, raise_tokens: bool) -> Dictionary
 		TurnLog.timing(timing_id, "", role + "_sent")
 	var pending: Variant
 	var attempts: Array = []
-	var stop: Dictionary = request.get("stop", {}) if request.get("stop") is Dictionary else {}
-	if stop.get("stop", false) or stop.get("user", false):
-		return {"error": "cancelled", "attempts": attempts}
 	var assembler: ReplyStream = request.get("assembler") as ReplyStream
 	var on_chunk := Callable()
 	if streaming:

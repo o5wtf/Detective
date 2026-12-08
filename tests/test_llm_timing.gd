@@ -164,3 +164,74 @@ func test_common_us_key_ignores_legacy_eu_and_prefers_explicit_us_env() -> void:
 	assert_eq(LLMConfig.from_sources(eu, "", "", false, env).inworld_key, "previous-us")
 	env.INWORLD_US_API_KEY = "current-us"
 	assert_eq(LLMConfig.from_sources(eu, "", "", false, env).inworld_key, "current-us")
+
+
+func test_deepseek_spend_updates_old_config_and_rolls_over_day() -> void:
+	var old_path := SpendMeter.store_path
+	var old_now := SpendMeter.now_override
+	var old_session := SpendMeter.session_usd
+	SpendMeter.store_path = "user://deepseek-legacy-spend-test.cfg"
+	SpendMeter.now_override = 1781000000
+	var config := ConfigFile.new()
+	config.set_value("mic", "enabled", true)
+	config.set_value("spend", "today_day", PacificTime.local_day(SpendMeter.now_override))
+	config.set_value("spend", "today_requests", 2)
+	config.set_value("spend", "total_requests", 5)
+	config.set_value("spend", "today_prompt_tokens", 200)
+	config.set_value("spend", "total_prompt_tokens", 500)
+	config.set_value("spend", "today_output_tokens", 20)
+	config.set_value("spend", "total_output_tokens", 50)
+	config.set_value("spend", "today_usd", 0.25)
+	config.set_value("spend", "total_usd", 0.75)
+	config.set_value("spend", "role_actor_usd", 0.20)
+	config.set_value("spend", "role_actor_requests", 4)
+	config.set_value("spend", "by_role", {
+		"actor": {"requests": 4, "usd": 0.20, "prompt_tokens": 400, "output_tokens": 40, "legacy": "preserve"},
+		"check": {"requests": 1},
+	})
+	assert_eq(config.save(SpendMeter.store_path), OK)
+
+	var hit_cost := 100 * 0.006 / 1000000.0
+	SpendMeter.note_deepseek("deepseek-flash", 0, 100, 0, "actor")
+	assert_eq(SpendMeter.today().requests, 3)
+	assert_eq(SpendMeter.today().prompt_tokens, 300)
+	assert_eq(SpendMeter.today().output_tokens, 20)
+	assert_true(absf(SpendMeter.today().usd - 0.25 - hit_cost) < 1e-10)
+	assert_eq(SpendMeter.totals().prompt_tokens, 600)
+	assert_true(absf(SpendMeter.total_usd() - 0.75 - hit_cost) < 1e-10)
+
+	SpendMeter.now_override += 86400
+	var judge_cost := (30 * 0.30 + 70 * 0.006 + 10 * 1.20) / 1000000.0
+	SpendMeter.note_deepseek("deepseek-flash", 30, 70, 10, "judge")
+	assert_eq(SpendMeter.today().requests, 1)
+	assert_eq(SpendMeter.today().prompt_tokens, 100)
+	assert_eq(SpendMeter.today().output_tokens, 10)
+	assert_true(absf(SpendMeter.today().usd - judge_cost) < 1e-10)
+	assert_eq(SpendMeter.totals().requests, 7)
+	assert_eq(SpendMeter.totals().prompt_tokens, 700)
+	assert_eq(SpendMeter.totals().output_tokens, 60)
+	assert_true(absf(SpendMeter.total_usd() - 0.75 - hit_cost - judge_cost) < 1e-10)
+	assert_true(absf(SpendMeter.session_usd - old_session - hit_cost - judge_cost) < 1e-10)
+
+	var roles := SpendMeter.roles()
+	assert_eq(roles.actor.requests, 5)
+	assert_eq(roles.actor.prompt_tokens, 500)
+	assert_eq(roles.actor.output_tokens, 40)
+	assert_true(absf(roles.actor.usd - 0.20 - hit_cost) < 1e-10)
+	assert_eq(roles.actor.legacy, "preserve")
+	assert_eq(roles.check, {"requests": 1})
+	assert_eq(roles.judge.requests, 1)
+	assert_eq(roles.judge.prompt_tokens, 100)
+	assert_eq(roles.judge.output_tokens, 10)
+	assert_true(absf(roles.judge.usd - judge_cost) < 1e-10)
+	assert_eq(config.load(SpendMeter.store_path), OK)
+	assert_eq(config.get_value("mic", "enabled"), true)
+	assert_eq(config.get_value("spend", "today_day"), PacificTime.local_day(SpendMeter.now_override))
+	assert_eq(config.get_value("spend", "role_actor_requests"), 5)
+	assert_eq(config.get_value("spend", "role_judge_requests"), 1)
+	assert_eq(config.get_value("spend", "role_actor_usd"), 0.20)
+
+	DirAccess.remove_absolute(SpendMeter.store_path)
+	SpendMeter.store_path = old_path
+	SpendMeter.now_override = old_now
+	SpendMeter.session_usd = old_session

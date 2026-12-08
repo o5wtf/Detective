@@ -146,6 +146,7 @@ func _scenario(tree: SceneTree, screen: Node, scenario: String, warm: bool) -> D
 	Game._summary_client = clients[2]
 	Game._check_client = clients[3]
 	screen._refresh(true)
+	var initial_party: Dictionary = Game._party.duplicate(true)
 	var question := "Кто был у двери?"
 	if scenario == "judge_layer":
 		question = "Агнес видела, как вы в антракте поднялись к мужу."
@@ -173,7 +174,7 @@ func _scenario(tree: SceneTree, screen: Node, scenario: String, warm: bool) -> D
 	var result := {"scenario": scenario, "warm_fixture": warm, "roles": rows,
 		"judge": row.get("judge", false), "judge_error": row.get("judge_error", ""),
 		"repeat_reason": row.get("repeat_reason", ""), "error": row.get("error", ""),
-		"send_ready_ms": send_ready,
+		"send_ready_ms": send_ready, "state_unchanged": Game._party == initial_party,
 		"judge_overlap": bool(row.get("judge", false)) and sent < int(wires["judge"].finished_ms),
 		"meter_prompt": int(after_spend.prompt_tokens) - int(before_spend.prompt_tokens),
 		"meter_usd": float(after_spend.usd) - float(before_spend.usd)}

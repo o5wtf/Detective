@@ -218,18 +218,26 @@ func test_json_and_sse_meter_explicit_zero_missing_usage_and_one_record_per_requ
 		else:
 			await client.generate(failed)
 	var before := transport.calls
-	var cancelled := _request()
-	cancelled["stop"] = {"stop": true}
-	await client.generate_stream(cancelled)
+	for flag in ["stop", "user"]:
+		var cancelled := _request()
+		var turn_id := "pre-cancel-" + str(flag)
+		cancelled["stop"] = {flag: true}
+		cancelled["timing_id"] = turn_id
+		await client.generate_stream(cancelled)
+		var timing := TurnLog._rows_in(TurnLog._timing_path()).filter(
+			func(row: Dictionary) -> bool: return row.turn_id == turn_id)
+		assert_eq(timing.map(func(row: Dictionary) -> String: return row.event), ["llm_attempt"])
+		assert_false(timing[0].value.sent)
+		assert_eq(timing[0].value.price_basis, "unknown")
 	assert_eq(transport.calls, before)
 	var fallback := _request()
 	transport.push(_ok('{"reply":"да"}'))
 	assert_true((await client.generate_stream(fallback)).ok)
 	usd += (3 * 0.3 + 2 * 1.2) / 1000000.0
 	var events := TurnLog._rows_in(TurnLog._timing_path()).filter(func(row: Dictionary) -> bool: return row.event == "llm_attempt")
-	assert_eq(events.size(), 10)
+	assert_eq(events.size(), 11)
 	assert_eq(events.filter(func(row: Dictionary) -> bool: return row.value.sent).size(), 9)
-	assert_eq(events.filter(func(row: Dictionary) -> bool: return row.value.price_basis == "unknown").size(), 3)
+	assert_eq(events.filter(func(row: Dictionary) -> bool: return row.value.price_basis == "unknown").size(), 4)
 	assert_eq(events.filter(func(row: Dictionary) -> bool: return row.value.price_basis == "estimated_all_miss").size(), 2)
 	assert_false(JSON.stringify(events).contains("секретный ответ"))
 	assert_false(JSON.stringify(events).contains(SECRET))
