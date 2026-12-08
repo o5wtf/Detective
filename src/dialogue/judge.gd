@@ -70,7 +70,9 @@ static func read(result: Dictionary, labels: Dictionary) -> Dictionary:
 		if not (raw is String):
 			return {"ok": false, "named": [], "heard": ""}
 		var label := str(raw).strip_edges()
-		if label == "" or seen.has(label) or not labels.has(label):
+		if not labels.has(label):
+			return {"ok": false, "named": [], "heard": ""}
+		if seen.has(label):
 			continue
 		seen[label] = true
 		named.append(labels[label])
