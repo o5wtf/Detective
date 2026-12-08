@@ -172,3 +172,72 @@ class FakeTransport:
 		if on_chunk.is_valid() and bool(outcome.get("stream", false)):
 			on_chunk.call((str(outcome.get("body", ""))).to_utf8_buffer())
 		return outcome
+
+
+func test_json_and_sse_meter_explicit_zero_missing_usage_and_one_record_per_request() -> void:
+	var old_path := TurnLog.path
+	var old_spend := SpendMeter.store_path
+	var old_usd := SpendMeter.session_usd
+	TurnLog.path = "user://deepseek-meter-test.log"
+	SpendMeter.store_path = "user://deepseek-meter-spend.cfg"
+	DirAccess.remove_absolute(TurnLog._timing_path())
+	DirAccess.remove_absolute(SpendMeter.store_path)
+	var client := await _client()
+	var transport: FakeTransport = client._transport
+	var expected := [
+		{"prompt_tokens": 100, "prompt_cache_hit_tokens": 100, "prompt_cache_miss_tokens": 0, "completion_tokens": 20},
+		{"prompt_tokens": 100, "prompt_cache_hit_tokens": 70, "prompt_cache_miss_tokens": 30, "completion_tokens": 20},
+		{"prompt_tokens": 100, "completion_tokens": 20},
+	]
+	var usd := 0.0
+	for mode in ["json", "sse"]:
+		for usage in expected:
+			var msg := {"usage": usage, "choices": [{"finish_reason": "stop"}]}
+			var request := _request()
+			request["timing_id"] = "meter-" + mode
+			request["model_role"] = "actor" if mode == "sse" else "summary"
+			if mode == "sse":
+				msg.choices[0]["delta"] = {"content": '{"reply":"секретный ответ для теста"}'}
+				transport.push_stream("data: %s\n\ndata: [DONE]\n\n" % JSON.stringify(msg))
+			else:
+				msg.choices[0]["message"] = {"content": '{"reply":"секретный ответ для теста"}'}
+				transport.push(_status(200, JSON.stringify(msg)))
+			var result := await client.generate_stream(request) if mode == "sse" else await client.generate(request)
+			assert_true(result.ok)
+			assert_eq(result.usage.has("prompt_cache_miss_tokens"), usage.has("prompt_cache_miss_tokens"))
+			if usage.has("prompt_cache_miss_tokens"):
+				assert_eq(result.usage.prompt_cache_miss_tokens, usage.prompt_cache_miss_tokens)
+			var hit := int(usage.get("prompt_cache_hit_tokens", 0))
+			usd += (hit * 0.006 + (100 - hit) * 0.3 + 20 * 1.2) / 1000000.0
+		transport.push({"status": 0, "error": "cancelled"})
+		var failed := _request()
+		failed["timing_id"] = "meter-" + mode
+		failed["no_transport_retry"] = true
+		if mode == "sse":
+			await client.generate_stream(failed)
+		else:
+			await client.generate(failed)
+	var before := transport.calls
+	var cancelled := _request()
+	cancelled["stop"] = {"stop": true}
+	await client.generate_stream(cancelled)
+	assert_eq(transport.calls, before)
+	var fallback := _request()
+	transport.push(_ok('{"reply":"да"}'))
+	assert_true((await client.generate_stream(fallback)).ok)
+	usd += (3 * 0.3 + 2 * 1.2) / 1000000.0
+	var events := TurnLog._rows_in(TurnLog._timing_path()).filter(func(row: Dictionary) -> bool: return row.event == "llm_attempt")
+	assert_eq(events.size(), 10)
+	assert_eq(events.filter(func(row: Dictionary) -> bool: return row.value.sent).size(), 9)
+	assert_eq(events.filter(func(row: Dictionary) -> bool: return row.value.price_basis == "unknown").size(), 3)
+	assert_eq(events.filter(func(row: Dictionary) -> bool: return row.value.price_basis == "estimated_all_miss").size(), 2)
+	assert_false(JSON.stringify(events).contains("секретный ответ"))
+	assert_false(JSON.stringify(events).contains(SECRET))
+	assert_eq(SpendMeter.today().prompt_tokens, 603)
+	assert_true(is_equal_approx(SpendMeter.session_usd - old_usd, usd))
+	client.free()
+	DirAccess.remove_absolute(TurnLog._timing_path())
+	DirAccess.remove_absolute(SpendMeter.store_path)
+	TurnLog.path = old_path
+	SpendMeter.store_path = old_spend
+	SpendMeter.session_usd = old_usd

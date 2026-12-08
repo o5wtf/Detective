@@ -215,6 +215,7 @@ func _judge_body() -> void:
 		if bool(_judge_drop.get("drop", false)):
 			_judge_running = false
 			return
+		_judge_request["attempt_reason"] = "judge_invalid"
 		result = await _ask(client, _judge_request, false)
 		if bool(_judge_drop.get("drop", false)) or cancelled:
 			_judge_running = false
@@ -342,7 +343,7 @@ func _drive(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 	if ReplyCheck.hard_problem(data, language) != "":
 		var format_note: Array = base.duplicate()
 		format_note.append(PromptCopy.text("format_retry"))
-		outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, format_note)
+		outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, format_note, "format")
 		if _restart or _judge_failed or cancelled or str(outcome.get("error", "")) == "restart":
 			return outcome
 		if not outcome.get("ok", false):
@@ -355,7 +356,7 @@ func _drive(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		repeated = true
 		var verbatim_note: Array = base.duplicate()
 		verbatim_note.append(PromptCopy.text("verbatim_retry"))
-		outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, verbatim_note)
+		outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, verbatim_note, "verbatim")
 		if _restart or _judge_failed or cancelled or str(outcome.get("error", "")) == "restart":
 			return outcome
 		if not outcome.get("ok", false):
@@ -364,7 +365,7 @@ func _drive(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		if ReplyCheck.hard_problem(data, language) != "":
 			var verbatim_format: Array = verbatim_note.duplicate()
 			verbatim_format.append(PromptCopy.text("format_retry"))
-			outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, verbatim_format)
+			outcome = await _actor(client, config, rules, case_data, draft, character_id, player_text, turn, verbatim_format, "format")
 			if _restart or _judge_failed or cancelled or str(outcome.get("error", "")) == "restart":
 				return outcome
 			if not outcome.get("ok", false):
@@ -471,7 +472,7 @@ static func commit_shown(state: Dictionary, character_id: String, emotion: Strin
 	_put(state, character_id, card)
 
 
-func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, player_text: String, turn: Dictionary, extra: Array) -> Dictionary:
+func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data: Dictionary, state: Dictionary, character_id: String, player_text: String, turn: Dictionary, extra: Array, reason: String = "") -> Dictionary:
 	var built := ActorPrompt.build(case_data, rules, state, character_id, player_text, _lines(turn), extra)
 	var language := str(case_data.get("language", "ru"))
 	var card := _card(state, character_id)
@@ -492,6 +493,7 @@ func _actor(client: LLMClient, config: LLMConfig, rules: RulesEngine, case_data:
 		"schema": built.get("schema", {}),
 		"model": config.actor_model,
 		"model_role": "actor",
+		"attempt_reason": reason if reason != "" else _repeat_reason,
 		"timeout_s": 10.0,
 		"no_transport_retry": true,
 		"temperature": 1.0 if deepseek else 0.9,
@@ -601,7 +603,11 @@ func _with_network(client: LLMClient, request: Dictionary, drop: Dictionary = {}
 			return {"ok": false, "error": "cancelled", "json": {}}
 		if _expired():
 			return {"ok": false, "error": "timeout", "json": {}}
-		var result := await _ask(client, request, remember_model)
+		var attempt := request
+		if used > 0:
+			attempt = request.duplicate()
+			attempt["attempt_reason"] = "network_retry"
+		var result := await _ask(client, attempt, remember_model)
 		var error := str(result.get("error", ""))
 		if result.get("ok", false) or not _network(error):
 			return result
@@ -782,11 +788,6 @@ func _finish(result: Dictionary) -> Dictionary:
 		row["actor_reply_ms"] = _actor_reply_ms
 	if not _models.is_empty():
 		row["models"] = _models
-		for entry in _models:
-			if entry is Dictionary and str((entry as Dictionary).get("role", "")) == "actor":
-				for key in ["prompt_cache_hit_tokens", "prompt_cache_miss_tokens"]:
-					if (entry as Dictionary).has(key):
-						row[key] = (entry as Dictionary)[key]
 	TurnLog.write(row)
 	return result
 
@@ -811,12 +812,7 @@ func _remember_model(request: Dictionary, result: Dictionary) -> void:
 		model = str(request.get("model", "")).strip_edges()
 	if role == "" or model == "":
 		return
-	var entry := {"role": role, "model": model}
-	var usage: Dictionary = result.get("usage", {}) if result.get("usage") is Dictionary else {}
-	for key in ["prompt_cache_hit_tokens", "prompt_cache_miss_tokens"]:
-		if usage.has(key):
-			entry[key] = int(usage[key])
-	_models.append(entry)
+	_models.append({"role": role, "model": model})
 
 
 func _notice(error: String) -> String:

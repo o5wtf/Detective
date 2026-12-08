@@ -71,6 +71,9 @@ func _generate_body(request: Dictionary) -> Dictionary:
 		return _failure("auth", "Не задан ключ DeepSeek. Укажите его в настройках или в переменной DEEPSEEK_API_KEY.")
 	var model := _model_for(request)
 	var started := Time.get_ticks_msec()
+	request = request.duplicate()
+	if str(request.get("timing_id", "")) == "":
+		request["timing_id"] = TurnTiming.new_id()
 	var probe := bool(request.get("probe", false))
 	var deadline := started + turn_deadline_ms
 	var empty_used := 0
@@ -91,10 +94,10 @@ func _generate_body(request: Dictionary) -> Dictionary:
 			request["assembler"] = assembler
 		var outcome: Dictionary = await _post(model, request, raise_tokens)
 		var response_ms := Time.get_ticks_msec() - call_started
-		var total_ms := Time.get_ticks_msec() - started
 		var transport_error := str(outcome.get("error", ""))
+		var raw_usage := _attempt_usage(request, outcome)
 		if transport_error == "offline" or transport_error == "timeout" or transport_error == "cancelled":
-			_emit_request(model, 0, response_ms, total_ms, {}, transport_error)
+			_record_attempts(request, model, outcome, raw_usage, transport_error, response_ms)
 			if transport_error == "cancelled":
 				return _with_meta(_failure("cancelled", ""), model, started)
 			last = _failure(transport_error, UiStrings.NO_LINK)
@@ -108,7 +111,7 @@ func _generate_body(request: Dictionary) -> Dictionary:
 			continue
 		var status := int(outcome.get("status", 0))
 		var body := _redact(str(outcome.get("body", "")))
-		var streamed := _stream_result(request, outcome, model, call_started, response_ms, total_ms)
+		var streamed := _stream_result(request, outcome, model, call_started, response_ms)
 		if not streamed.is_empty():
 			var stream_error := str(streamed.get("error", ""))
 			if stream_error == "content_filter" and filter_used < FILTER_RETRIES and not probe:
@@ -120,56 +123,57 @@ func _generate_body(request: Dictionary) -> Dictionary:
 				continue
 			return streamed
 		if status == 200:
-			var parsed := _parse_success(body)
+			var parsed := _parse_success(body, raw_usage)
 			var finish := str(parsed.get("finish", ""))
-			var usage: Dictionary = parsed.get("usage", {}) if parsed.get("usage") is Dictionary else {}
+			var usage: Dictionary = parsed.get("usage", raw_usage) if parsed.get("usage") is Dictionary else raw_usage
 			if finish == "content_filter" or bool(parsed.get("filtered", false)):
-				_emit_request(model, status, response_ms, total_ms, usage, "content_filter")
+				_record_attempts(request, model, outcome, usage, "content_filter", response_ms)
 				last = _failure("content_filter", "Ответ задержан фильтром.")
 				if probe or filter_used >= FILTER_RETRIES:
 					return _with_meta(last, model, started)
 				filter_used += 1
 				await _wait(1.0)
 				continue
-			if finish == "length" or str(parsed.get("error", "")) == "truncated":
-				_emit_request(model, status, response_ms, total_ms, usage, "length")
+			var truncated := finish == "length" or str(parsed.get("error", "")) == "truncated"
+			if truncated:
 				if length_used < LENGTH_RETRIES and not probe:
+					_record_attempts(request, model, outcome, usage, "length", response_ms)
 					length_used += 1
 					raise_tokens = true
 					continue
 			if not parsed.get("ok", false):
-				_emit_request(model, status, response_ms, total_ms, usage, "bad_response")
+				_record_attempts(request, model, outcome, usage, "length" if truncated else "bad_response", response_ms)
 				last = parsed
 				if empty_used < EMPTY_RETRIES and not probe:
 					empty_used += 1
 					continue
 				return _with_meta(parsed, model, started)
-			_emit_request(model, status, response_ms, total_ms, usage, "none")
+			_record_attempts(request, model, outcome, usage, "none", response_ms)
 			return _with_meta(parsed, model, call_started)
 		if status == 401:
-			_emit_request(model, status, response_ms, total_ms, {}, "auth")
+			_record_attempts(request, model, outcome, raw_usage, "auth", response_ms)
 			return _with_meta(_failure("auth", "Ключ DeepSeek отклонён."), model, call_started)
 		if status == 402:
-			_emit_request(model, status, response_ms, total_ms, {}, "balance")
+			_record_attempts(request, model, outcome, raw_usage, "balance", response_ms)
 			return _with_meta(_failure("balance", "На счёте DeepSeek нет средств"), model, call_started)
 		if status == 400 or status == 422:
 			var message := _error_message(body)
 			if message.to_lower().contains("content") and message.to_lower().contains("risk"):
-				_emit_request(model, status, response_ms, total_ms, {}, "content_filter")
+				_record_attempts(request, model, outcome, raw_usage, "content_filter", response_ms)
 				last = _failure("content_filter", "Ответ задержан фильтром.")
 				if probe or filter_used >= FILTER_RETRIES:
 					return _with_meta(last, model, started)
 				filter_used += 1
 				await _wait(1.0)
 				continue
-			_emit_request(model, status, response_ms, total_ms, {}, "bad_request")
+			_record_attempts(request, model, outcome, raw_usage, "bad_request", response_ms)
 			return _with_meta(_failure("bad_request", "Запрос к DeepSeek отклонён."), model, call_started)
 		if status == 429 or status == 500 or status == 502 or status == 503 or status == 504:
 			var limited := status == 429
 			var code := "rate_limited" if limited else "overloaded"
 			if _error_message(body).to_lower().contains("insufficient_system_resource"):
 				code = "overloaded"
-			_emit_request(model, status, response_ms, total_ms, {}, code)
+			_record_attempts(request, model, outcome, raw_usage, code, response_ms)
 			last = _failure(code, "Слишком много запросов к DeepSeek." if limited else "DeepSeek временно недоступен.")
 			last["retry_after_s"] = _retry_after(outcome)
 			if probe or _stop_retry(request, transient_used, TRANSIENT_RETRIES):
@@ -182,13 +186,13 @@ func _generate_body(request: Dictionary) -> Dictionary:
 			transient_used += 1
 			await _wait(retry_pause)
 			continue
-		_emit_request(model, status, response_ms, total_ms, {}, "bad_response")
+		_record_attempts(request, model, outcome, raw_usage, "bad_response", response_ms)
 		return _with_meta(_failure("bad_response", "Неожиданный ответ DeepSeek."), model, call_started)
 	return last
 
 
 func _post(model: String, request: Dictionary, raise_tokens: bool) -> Dictionary:
-	var streaming := bool(request.get("stream", false)) and _transport != null and _transport.has_method("stream_request")
+	var streaming := bool(request.get("stream", false)) and _transport != null and (_transport is Transport or _transport.has_method("stream_request"))
 	var headers := {
 		"Content-Type": "application/json",
 		"Authorization": "Bearer %s" % api_key,
@@ -201,22 +205,29 @@ func _post(model: String, request: Dictionary, raise_tokens: bool) -> Dictionary
 	if timing_id != "":
 		TurnLog.timing(timing_id, "", role + "_sent")
 	var pending: Variant
+	var attempts: Array = []
+	var stop: Dictionary = request.get("stop", {}) if request.get("stop") is Dictionary else {}
+	if stop.get("stop", false) or stop.get("user", false):
+		return {"error": "cancelled", "attempts": attempts}
 	var assembler: ReplyStream = request.get("assembler") as ReplyStream
+	var on_chunk := Callable()
 	if streaming:
-		var stop: Dictionary = request.get("stop", {}) if request.get("stop") is Dictionary else {}
-		var on_chunk := func(chunk: PackedByteArray) -> void:
+		on_chunk = func(chunk: PackedByteArray) -> void:
 			if timing_id != "" and not timing.first:
 				timing.first = true
 				TurnLog.timing(timing_id, "", role + "_first_byte")
-			if assembler == null:
-				return
-			_emit_delta(request, assembler.push_bytes(chunk))
+			if assembler != null:
+				_emit_delta(request, assembler.push_bytes(chunk))
+	if _transport is Transport:
+		pending = await _transport.measured_request(base_url, headers, payload, timeout, on_chunk, stop, role, attempts)
+	elif streaming:
 		pending = _transport.call("stream_request", base_url, headers, payload, timeout, on_chunk, stop)
-	elif _transport is Transport and (role == "summary" or role == "check"):
-		pending = await _transport.background_request(base_url, headers, payload, timeout, request.get("stop", {}))
 	else:
 		pending = _transport.call("request", base_url, headers, payload, timeout, "")
 	var outcome: Dictionary = pending if pending is Dictionary else await pending
+	outcome["streaming"] = streaming
+	if _transport is Transport:
+		outcome["attempts"] = attempts
 	if timing_id != "":
 		TurnLog.timing(timing_id, "", role + "_done", int(outcome.get("status", 0)))
 		if outcome.has("reused"):
@@ -337,11 +348,10 @@ static func _example_object(spec: Variant) -> Dictionary:
 	return example
 
 
-func _parse_success(body: String) -> Dictionary:
+func _parse_success(body: String, usage: Dictionary) -> Dictionary:
 	var root := _object(body)
 	if root.is_empty():
 		return _failure("bad_response", "DeepSeek вернул не json.")
-	var usage := LlmTiming.usage_from_openai(body)
 	var choice := _choice(root)
 	var finish := str(choice.get("finish_reason", usage.get("finish", "")))
 	usage["finish"] = finish
@@ -381,8 +391,8 @@ func _parse_success(body: String) -> Dictionary:
 	}
 
 
-func _stream_result(request: Dictionary, outcome: Dictionary, model: String, call_started: int, response_ms: int, total_ms: int) -> Dictionary:
-	if not bool(request.get("stream", false)):
+func _stream_result(request: Dictionary, outcome: Dictionary, model: String, call_started: int, response_ms: int) -> Dictionary:
+	if not bool(outcome.get("streaming", false)) or str(outcome.get("body", "")).strip_edges().begins_with("{"):
 		return {}
 	var assembler: ReplyStream = request.get("assembler") as ReplyStream
 	if assembler == null:
@@ -393,16 +403,16 @@ func _stream_result(request: Dictionary, outcome: Dictionary, model: String, cal
 		return {}
 	if transport_error != "" and not assembler.closed("reply"):
 		return {}
-	var usage := _usage_from_assembler(assembler)
+	var usage := _attempt_usage(request, outcome)
 	if assembler.blocked or assembler.finish_reason == "content_filter":
-		_emit_request(model, status, response_ms, total_ms, usage, "content_filter")
+		_record_attempts(request, model, outcome, usage, "content_filter", response_ms)
 		var blocked := _failure("content_filter", "Ответ задержан фильтром.")
 		blocked["usage"] = usage
 		return _with_meta(blocked, model, call_started)
 	if assembler.closed("reply") or assembler.model_text().strip_edges() != "":
 		var parsed := _read_json(assembler.model_text())
 		if parsed.get("ok", false) or assembler.closed("reply"):
-			_emit_request(model, 200, response_ms, total_ms, usage, "none" if parsed.get("ok", false) else "tail")
+			_record_attempts(request, model, outcome, usage, "none" if parsed.get("ok", false) else "tail", response_ms)
 			var data: Dictionary = parsed.get("json", {}) if parsed.get("ok", false) else assembler.fields()
 			return _with_meta({
 				"ok": true,
@@ -416,26 +426,23 @@ func _stream_result(request: Dictionary, outcome: Dictionary, model: String, cal
 				"tail_lost": not parsed.get("ok", false),
 			}, model, call_started)
 	if status == 200 and assembler.model_text().strip_edges() == "":
-		_emit_request(model, status, response_ms, total_ms, usage, "bad_response")
+		_record_attempts(request, model, outcome, usage, "bad_response", response_ms)
 		var empty := _failure("bad_response", "DeepSeek вернул пустой ответ.")
 		empty["usage"] = usage
 		return _with_meta(empty, model, call_started)
 	return {}
 
 
+func _attempt_usage(request: Dictionary, outcome: Dictionary) -> Dictionary:
+	var assembler := request.get("assembler") as ReplyStream
+	if assembler != null and not assembler.usage.is_empty():
+		return _usage_from_assembler(assembler)
+	return LlmTiming.usage_from_openai(str(outcome.get("body", "")))
+
+
 func _usage_from_assembler(assembler: ReplyStream) -> Dictionary:
-	var usage := {
-		"prompt_tokens": 0,
-		"output_tokens": 0,
-		"prompt_cache_hit_tokens": 0,
-		"prompt_cache_miss_tokens": 0,
-		"finish": assembler.finish_reason,
-	}
-	var raw: Dictionary = assembler.usage
-	usage["prompt_tokens"] = int(raw.get("prompt_tokens", 0))
-	usage["output_tokens"] = int(raw.get("completion_tokens", raw.get("output_tokens", 0)))
-	usage["prompt_cache_hit_tokens"] = int(raw.get("prompt_cache_hit_tokens", 0))
-	usage["prompt_cache_miss_tokens"] = int(raw.get("prompt_cache_miss_tokens", 0))
+	var usage := LlmTiming.openai_counts(assembler.usage)
+	usage["finish"] = assembler.finish_reason
 	return usage
 
 
@@ -546,26 +553,42 @@ func _emit_delta(request: Dictionary, delta: String) -> void:
 		(callback as Callable).call(delta)
 
 
-func _emit_request(model: String, status: int, response_ms: int, total_ms: int, usage: Dictionary, retry: String) -> void:
-	var hit := int(usage.get("prompt_cache_hit_tokens", 0))
-	var miss := int(usage.get("prompt_cache_miss_tokens", 0))
-	var prompt := int(usage.get("prompt_tokens", 0))
-	var output := int(usage.get("output_tokens", 0))
-	print(LlmTiming.request_line({
-		"model": model,
-		"thinking": "off",
-		"http": status,
-		"response_ms": response_ms,
-		"total_ms": total_ms,
-		"prompt_tokens": prompt,
-		"thought_tokens": 0,
-		"output_tokens": output,
-		"cache_hit": hit,
-		"cache_miss": miss,
-		"finish": str(usage.get("finish", "")),
-		"retry": retry,
-	}))
-	SpendMeter.note_deepseek(model, miss if miss > 0 else prompt, hit, output, "")
+func _record_attempts(request: Dictionary, model: String, outcome: Dictionary, usage: Dictionary, reason: String, elapsed: int) -> void:
+	var attempts: Array = outcome.get("attempts", [{"sent": true, "http": int(outcome.get("status", 0)), "elapsed_ms": elapsed}])
+	if attempts.is_empty():
+		attempts = [{"sent": false, "http": 0, "elapsed_ms": elapsed}]
+	var role := str(request.get("model_role", "probe" if request.get("probe", false) else "actor"))
+	if role not in ["actor", "judge", "summary", "check", "probe"]:
+		role = "other"
+	var trigger := str(request.get("attempt_reason", ""))
+	if trigger not in ["judge_layer", "judge_show", "format", "verbatim", "judge_invalid", "network_retry", "check_retry", "summary_shorten"]:
+		trigger = ""
+	for index in attempts.size():
+		var transport: Dictionary = attempts[index]
+		var last := index == attempts.size() - 1
+		var sent: bool = transport.sent
+		var counts := usage.duplicate() if last and sent else {}
+		counts.erase("finish")
+		var basis := LlmTiming.price_basis(counts)
+		var record := {
+			"role": role,
+			"model": model if model == LLMConfig.DEFAULT_DIALOGUE_MODEL else "other",
+			"sent": sent,
+			"http": transport.http,
+			"elapsed_ms": transport.elapsed_ms,
+			"reason": reason if last else "stale_connection",
+			"usage": counts,
+			"price_basis": basis.kind,
+			"transport_error": str(transport.get("error", outcome.get("error", ""))),
+			"trigger": trigger,
+		}
+		if transport.has("sent_ms") and sent:
+			record["sent_ms"] = transport.sent_ms
+		if transport.has("reused"):
+			record["reused"] = transport.reused
+		TurnLog.timing(str(request.get("timing_id", "")), "", "llm_attempt", record)
+		if sent and basis.kind != "unknown":
+			SpendMeter.note_deepseek(model, basis.miss, basis.hit, basis.output, role)
 
 
 func _with_meta(result: Dictionary, model: String, started: int) -> Dictionary:
@@ -600,18 +623,11 @@ func _redact(text: String) -> String:
 class Transport:
 	extends Node
 
-	func request(url: String, headers: Dictionary, body: String, timeout_s: float, byte_mark: String = "") -> Dictionary:
+	func measured_request(url: String, headers: Dictionary, body: String, timeout_s: float, on_chunk: Callable, stop: Dictionary, role: String, attempts: Array) -> Dictionary:
 		var lines := _header_lines(headers)
-		return await HttpSession.exchange(self, url, lines, body, timeout_s, byte_mark)
-
-
-	func stream_request(url: String, headers: Dictionary, body: String, timeout_s: float, on_chunk: Callable, stop: Dictionary) -> Dictionary:
-		var lines := _header_lines(headers)
-		return await HttpSession.exchange(self, url, lines, body, timeout_s, "", on_chunk, stop)
-
-
-	func background_request(url: String, headers: Dictionary, body: String, timeout_s: float, stop: Dictionary) -> Dictionary:
-		return await HttpSession.exchange_background(self, url, _header_lines(headers), body, timeout_s, stop)
+		if role in ["summary", "check"]:
+			return await HttpSession.exchange_background(self, url, lines, body, timeout_s, stop, attempts)
+		return await HttpSession.exchange(self, url, lines, body, timeout_s, "", on_chunk, stop, attempts)
 
 
 	func _header_lines(headers: Dictionary) -> PackedStringArray:

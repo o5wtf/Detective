@@ -24,7 +24,7 @@ static func cost_usd(model: String, prompt_tokens: int, thought_tokens: int, out
 	return (float(prompt) * float(prices["input"]) + float(output) * float(prices["output"])) / 1000000.0
 
 
-## miss — токены без кэша, hit — prompt_cache_hit_tokens. Если сервер прислал только prompt_tokens, это промах.
+## miss — токены без кэша, hit — prompt_cache_hit_tokens. Оценки неполных данных вычисляются отдельно до вызова.
 static func note_deepseek(model: String, miss_tokens: int, hit_tokens: int, output_tokens: int, role: String = "") -> void:
 	var prices := _prices(model)
 	var miss := maxi(miss_tokens, 0)

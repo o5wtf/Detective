@@ -139,14 +139,14 @@ static func warm_pool(node: Node, count: int = WARM_POOL, host: String = HOST) -
 		_warming.erase(host)
 
 
-static func exchange(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String = "", on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
-	var first := await _exchange_once(node, url, headers, body, PackedByteArray(), false, timeout_s, byte_mark, on_chunk, stop)
+static func exchange(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String = "", on_chunk: Callable = Callable(), stop: Dictionary = {}, attempts: Array = []) -> Dictionary:
+	var first := await _exchange_json(node, url, headers, body, timeout_s, byte_mark, on_chunk, stop, FOREGROUND, attempts)
 	if bool(first.get("reused", false)) and str(first.get("error", "")) == "offline" and int(first.get("status", 0)) == 0:
-		return await _exchange_once(node, url, headers, body, PackedByteArray(), false, timeout_s, byte_mark, on_chunk, stop)
+		return await _exchange_json(node, url, headers, body, timeout_s, byte_mark, on_chunk, stop, FOREGROUND, attempts)
 	return first
 
 
-static func exchange_background(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, stop: Dictionary) -> Dictionary:
+static func exchange_background(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, stop: Dictionary, attempts: Array = []) -> Dictionary:
 	var deadline := _now_ms() + int(timeout_s * 1000)
 	while _background_busy:
 		if _halted(stop) or not is_instance_valid(node) or not node.is_inside_tree():
@@ -156,13 +156,24 @@ static func exchange_background(node: Node, url: String, headers: PackedStringAr
 		await node.get_tree().process_frame
 	_background_busy = true
 	var budget := maxf(float(deadline - _now_ms()) / 1000.0, 0.0)
-	var first := await _exchange_once(node, url, headers, body, PackedByteArray(), false, budget, "", Callable(), stop, BACKGROUND)
+	var first := await _exchange_json(node, url, headers, body, budget, "", Callable(), stop, BACKGROUND, attempts)
 	if bool(first.get("reused", false)) and str(first.get("error", "")) == "offline" and int(first.get("status", 0)) == 0:
 		budget = maxf(float(deadline - _now_ms()) / 1000.0, 0.0)
 		if budget > 0.0:
-			first = await _exchange_once(node, url, headers, body, PackedByteArray(), false, budget, "", Callable(), stop, BACKGROUND)
+			first = await _exchange_json(node, url, headers, body, budget, "", Callable(), stop, BACKGROUND, attempts)
 	_background_busy = false
 	return first
+
+
+static func _exchange_json(node: Node, url: String, headers: PackedStringArray, body: String, timeout_s: float, byte_mark: String, on_chunk: Callable, stop: Dictionary, lane: String, attempts: Array) -> Dictionary:
+	var stamp := {"sent": false, "started_ms": Time.get_ticks_msec()}
+	var result := await _exchange_once(node, url, headers, body, PackedByteArray(), false, timeout_s, byte_mark, on_chunk, stop, lane, stamp)
+	stamp["http"] = int(result.get("status", 0))
+	stamp["error"] = str(result.get("error", ""))
+	stamp["reused"] = bool(result.get("reused", false))
+	stamp["elapsed_ms"] = Time.get_ticks_msec() - int(stamp.started_ms)
+	attempts.append(stamp)
+	return result
 
 
 static func exchange_raw(node: Node, url: String, headers: PackedStringArray, body: PackedByteArray, timeout_s: float, byte_mark: String = "", on_chunk: Callable = Callable(), stop: Dictionary = {}) -> Dictionary:
@@ -172,7 +183,7 @@ static func exchange_raw(node: Node, url: String, headers: PackedStringArray, bo
 	return first
 
 
-static func _exchange_once(node: Node, url: String, headers: PackedStringArray, body: String, raw_body: PackedByteArray, use_raw: bool, timeout_s: float, byte_mark: String, on_chunk: Callable = Callable(), stop: Dictionary = {}, lane: String = FOREGROUND) -> Dictionary:
+static func _exchange_once(node: Node, url: String, headers: PackedStringArray, body: String, raw_body: PackedByteArray, use_raw: bool, timeout_s: float, byte_mark: String, on_chunk: Callable = Callable(), stop: Dictionary = {}, lane: String = FOREGROUND, stamp: Dictionary = {}) -> Dictionary:
 	var parts := split_url(url)
 	var host := str(parts.get("host", ""))
 	var slot := checkout(host, lane)
@@ -206,11 +217,13 @@ static func _exchange_once(node: Node, url: String, headers: PackedStringArray, 
 	if _halted(stop):
 		checkin(host, http, false, lane)
 		return _fail("cancelled", reused)
+	stamp["sent_ms"] = Time.get_ticks_msec()
 	var request_err := FAILED
 	if use_raw:
 		request_err = int(http.call("request_raw", HTTPClient.METHOD_POST, str(parts.get("path", "/")), headers, raw_body))
 	else:
 		request_err = int(http.call("request", HTTPClient.METHOD_POST, str(parts.get("path", "/")), headers, body))
+	stamp["sent"] = request_err == OK
 	if request_err != OK or _dropped(http):
 		checkin(host, http, false, lane)
 		return _fail("offline", reused)
