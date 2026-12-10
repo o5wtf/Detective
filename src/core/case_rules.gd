@@ -1065,6 +1065,8 @@ func _finale(finale) -> void:
 	if not chars.has(body.get("killer_id")):
 		_add("killer", "Финал", "Убийца — не персонаж дела")
 	_need_string(body, "final_text", "Финал", "текст финала")
+	if body.has("culprit_label"):
+		_need_string(body, "culprit_label", "Финал", "заголовок выбора виновного")
 	for pair in [["motive_options", "мотивы"], ["method_options", "способ"]]:
 		var options = body.get(pair[0])
 		if not (options is Array):

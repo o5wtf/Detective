@@ -998,6 +998,8 @@ def _finale(ctx, finale):
 	if finale.get("killer_id") not in ctx.chars:
 		ctx.add("killer", "Финал", "Убийца — не персонаж дела")
 	ctx.need_string(finale, "final_text", "Финал", "текст финала")
+	if "culprit_label" in finale:
+		ctx.need_string(finale, "culprit_label", "Финал", "заголовок выбора виновного")
 	for key, label in (("motive_options", "мотивы"), ("method_options", "способ")):
 		options = finale.get(key)
 		if not isinstance(options, list):

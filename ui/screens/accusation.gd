@@ -10,6 +10,7 @@ var _scroll: ScrollContainer
 var _page: VBoxContainer
 var _wide_row: HBoxContainer
 var _narrow_col: VBoxContainer
+var _killer_heading: Label
 var _killer_list: VBoxContainer
 var _motive_list: VBoxContainer
 var _method_list: VBoxContainer
@@ -83,6 +84,7 @@ func _ready() -> void:
 	_killer_panel = _column(UiStrings.KILLER, "KillerHeading")
 	_motive_panel = _column(UiStrings.MOTIVE, "MotiveHeading")
 	_method_panel = _column(UiStrings.METHOD, "MethodHeading")
+	_killer_heading = _killer_panel.find_child("KillerHeading", true, false) as Label
 	_killer_list = _killer_panel.find_child("Choices", true, false) as VBoxContainer
 	_motive_list = _motive_panel.find_child("Choices", true, false) as VBoxContainer
 	_method_list = _method_panel.find_child("Choices", true, false) as VBoxContainer
@@ -109,6 +111,7 @@ func open_view() -> void:
 func refresh() -> void:
 	var view := Game.accusation_view()
 	_case.text = str(view.get("title", ""))
+	_killer_heading.text = str(view.get("culprit_label", UiStrings.KILLER))
 	var locked_killer := str(view.get("locked_killer", ""))
 	var locked_motive := str(view.get("locked_motive", ""))
 	var locked_method := str(view.get("locked_method", ""))
