@@ -74,6 +74,21 @@ func primary_case() -> Dictionary:
 	return {}
 
 
+func case_list() -> Array:
+	return CaseLoader.list_builtin() + TestCaseImport.list_cases()
+
+
+func import_draft(path: String) -> Dictionary:
+	return TestCaseImport.import_file(path)
+
+
+func available_case(id: String) -> Dictionary:
+	for item in case_list():
+		if str(item.get("id", "")) == id:
+			return item
+	return {}
+
+
 func builtin(id: String) -> Dictionary:
 	for item in CaseLoader.list_builtin():
 		if str(item.get("id", "")) == id:
@@ -102,7 +117,7 @@ func continue_available() -> bool:
 	var id := SettingsStore.last_case_id()
 	if id == "":
 		return false
-	var item := builtin(id)
+	var item := available_case(id)
 	if item.is_empty() or not item.get("ok"):
 		return false
 	var info := inspect(id, str(item.get("case_hash", "")))

@@ -7,6 +7,8 @@ signal finale_requested(path: String)
 signal damaged_requested(path: String, reason: String)
 
 var _list: VBoxContainer
+var _import_button: Button
+var _import_dialog: FileDialog
 var _issues: CaseIssues
 var _confirm: ConfirmBox
 var _restart_path := ""
@@ -42,6 +44,9 @@ func _ready() -> void:
 	if serif != null:
 		title.add_theme_font_override("font", serif)
 	box.add_child(title)
+	_import_button = UiWidgets.button("Импорт черновика", "ImportDraftButton")
+	_import_button.pressed.connect(_pick_draft)
+	box.add_child(_import_button)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -51,8 +56,7 @@ func _ready() -> void:
 	_list.add_theme_constant_override("separation", 10)
 	scroll.add_child(_list)
 	UiWidgets.follow_width(scroll, _list)
-	for item in CaseLoader.list_builtin():
-		_add_card(item)
+	_refresh_cases()
 	_issues = CaseIssues.new()
 	_issues.name = "CaseIssues"
 	UiWidgets.fill(_issues)
@@ -63,6 +67,55 @@ func _ready() -> void:
 	add_child(_confirm)
 	_confirm.decided.connect(_on_restart)
 
+
+func _refresh_cases() -> void:
+	for child in _list.get_children():
+		_list.remove_child(child)
+		child.queue_free()
+	for item in Game.case_list():
+		_add_card(item)
+
+
+func _pick_draft() -> void:
+	_import_button.disabled = true
+	var filters := PackedStringArray(["*.json;Дело Detective;application/json"])
+	if OS.get_name() == "Android":
+		var error := DisplayServer.file_dialog_show("Импорт черновика", "", "", false,
+			DisplayServer.FILE_DIALOG_MODE_OPEN_FILE, filters, _native_selection, get_window().get_window_id())
+		if error != OK:
+			_import_button.disabled = false
+			_issues.open([{"where": "Импорт черновика", "what": "Системный выбор файла недоступен."}])
+		return
+	if _import_dialog == null:
+		_import_dialog = FileDialog.new()
+		_import_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		_import_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		_import_dialog.filters = filters
+		_import_dialog.file_selected.connect(_import_selection)
+		_import_dialog.canceled.connect(_import_selection.bind(""))
+		add_child(_import_dialog)
+	_import_dialog.popup_centered_ratio(0.7)
+
+
+func _native_selection(accepted: bool, paths: PackedStringArray, _filter: int) -> void:
+	if not accepted:
+		_import_selection("")
+	elif paths.size() == 1 and paths[0].begins_with("content://"):
+		_import_selection(paths[0])
+	else:
+		_import_button.disabled = false
+		_issues.open([{"where": "Импорт черновика", "what": "Системный выбор не вернул локальный документ."}])
+
+
+func _import_selection(path: String) -> void:
+	_import_button.disabled = false
+	if path.is_empty():
+		return
+	var result := Game.import_draft(path)
+	if not result.get("ok"):
+		_issues.open(result.get("errors", []))
+		return
+	_refresh_cases()
 
 func consume_back() -> bool:
 	if _confirm != null and _confirm.consume():
