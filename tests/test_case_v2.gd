@@ -90,18 +90,19 @@ func test_each_broken_case_is_one_error_and_matches_the_script() -> void:
 		assert_eq(file.get("struct"), expect[path], path.get_file())
 
 
-func test_case_list_shows_only_the_blue_siren() -> void:
+func test_case_list_shows_both_builtin_cases() -> void:
 	var root := (Engine.get_main_loop() as SceneTree).root
 	var picker: Node = load("res://ui/screens/case_picker.tscn").instantiate()
 	root.add_child(picker)
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	var cards: Array = []
 	_collect_named(picker, "Case_", cards)
-	assert_eq(cards.size(), 1)
-	var title := picker.find_child("CaseTitle", true, false) as Label
-	assert_true(title.text.contains("Синей сирены"))
-	var status := picker.find_child("StatusLabel", true, false) as Label
-	assert_eq(status.text, "не начато")
+	assert_eq(cards.size(), 2)
+	var blue := picker.find_child("Case_blue_siren", true, false) as Control
+	var radio := picker.find_child("Case_dead_air", true, false) as Control
+	assert_eq((blue.find_child("StatusLabel", true, false) as Label).text, "не начато")
+	assert_true((blue.find_child("CaseTitle", true, false) as Label).text.contains("Синей сирены"))
+	assert_eq((radio.find_child("CaseTitle", true, false) as Label).text, "Мёртвый эфир")
 	picker.call("_add_card", {
 		"id": "broken_demo",
 		"title": "Битое дело",

@@ -396,6 +396,7 @@ func present_inconsistency(conflict_id: String, player_text: String = "") -> boo
 func accusation_view() -> Dictionary:
 	var view := {
 		"title": case_title,
+		"culprit_label": UiStrings.KILLER,
 		"killers": [],
 		"motives": [],
 		"methods": [],
@@ -406,6 +407,8 @@ func accusation_view() -> Dictionary:
 	if _rules == null or not _playing:
 		return view
 	var card := _rules.finale()
+	var final_copy: Dictionary = case_data.get("finale", {})
+	view["culprit_label"] = str(final_copy.get("culprit_label", UiStrings.KILLER))
 	var killers: Array = []
 	for person in people():
 		killers.append({
