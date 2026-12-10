@@ -10,6 +10,8 @@ from pathlib import Path
 MAGIC = b"GDPC"
 FORBIDDEN_PREFIXES = (
     "res://config/",
+    "res://author/",
+    "res://src/editor/",
     "res://docs/",
     "res://tools/",
     "res://tests/",
@@ -58,7 +60,11 @@ def forbidden(path: str) -> bool:
     lowered = path.lower().replace("\\", "/")
     if any(lowered.startswith(prefix) or f"/{prefix.removeprefix('res://')}" in lowered for prefix in FORBIDDEN_PREFIXES):
         return True
-    return lowered.endswith("dev.cfg") or lowered.endswith(".keystore") or "export_credentials" in lowered
+    return (
+        "ui/screens/part_editor." in lowered
+        or lowered.endswith(("dev.cfg", ".keystore"))
+        or "export_credentials" in lowered
+    )
 
 
 def check_paths(label: str, paths: list[str], blobs: list[bytes]) -> None:

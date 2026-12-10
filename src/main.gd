@@ -172,7 +172,7 @@ func _start_case() -> void:
 
 
 func _continue_last() -> void:
-	var item := Game.builtin(SettingsStore.last_case_id())
+	var item := Game.available_case(SettingsStore.last_case_id())
 	if item.is_empty():
 		show_cases()
 		return
