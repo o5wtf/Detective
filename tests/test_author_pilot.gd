@@ -219,6 +219,94 @@ func test_editor_copy_is_selectable_and_book_breaks_alibi_in_game() -> void:
 	end_async()
 
 
+func test_player_preview_launches_fresh_processes_from_current_draft() -> void:
+	var editor := _open_editor()
+	var original_path := SaveState.slot_path("blue_siren")
+	var original_save := FileAccess.get_file_as_bytes(original_path) if FileAccess.file_exists(original_path) else PackedByteArray()
+	var source_bytes := FileAccess.get_file_as_bytes(SOURCE)
+	_press(editor, "CopyExample")
+	var layer := _select(editor, LAYER)
+	_press(editor, "RemovePath1")
+	editor.work.notes[LAYER] = PRIVATE_NOTE
+	_press(editor, "PlayerPreview")
+	var first := await _preview_profile(editor)
+	assert_false(first.is_empty(), "первый процесс открыл экран допроса и сохранил партию")
+	var first_save := _check_preview(first, editor.work.raw, layer)
+	if not first_save.is_empty():
+		_write(first_save, "test progress from the first window")
+	editor.work.raw.title = "Несохранённая правка перед повтором"
+	_press(editor, "PlayerPreview")
+	var second := await _preview_profile(editor)
+	assert_false(second.is_empty(), "второй процесс открыл экран допроса и сохранил партию")
+	assert_true(first.get("profile", "") != second.get("profile", ""), "у каждого окна отдельный профиль")
+	_check_preview(second, editor.work.raw, layer)
+	if not first_save.is_empty():
+		assert_eq(FileAccess.get_file_as_string(first_save), "test progress from the first window")
+	var running: int = editor._previews.size()
+	layer.lock = [[{"evidence": "missing_book_test", "require_show": true}]]
+	_press(editor, "PlayerPreview")
+	assert_eq(editor._previews.size(), running, "сломанный файл не запускает процесс")
+	assert_eq(editor.work.notes[LAYER], PRIVATE_NOTE)
+	assert_eq(FileAccess.get_file_as_bytes(SOURCE), source_bytes)
+	assert_eq(FileAccess.get_file_as_bytes(original_path) if FileAccess.file_exists(original_path) else PackedByteArray(), original_save)
+	for run in editor._previews:
+		OS.kill(run.pid)
+	var tree := Engine.get_main_loop() as SceneTree
+	for _attempt in 20:
+		if editor._previews.is_empty():
+			break
+		await tree.create_timer(0.05).timeout
+	assert_true(editor._previews.is_empty(), "закрытые дочерние процессы убраны")
+	for profile in [first, second]:
+		if not profile.is_empty():
+			assert_false(DirAccess.dir_exists_absolute(profile.profile))
+			assert_false(DirAccess.dir_exists_absolute(profile.root))
+	editor.free()
+
+
+func _preview_profile(editor: Control) -> Dictionary:
+	if editor._previews.is_empty():
+		return {}
+	var run: Dictionary = editor._previews.back()
+	var tree := Engine.get_main_loop() as SceneTree
+	for _attempt in 300:
+		if not OS.is_process_running(run.pid):
+			break
+		if run.get("ready", false):
+			var receipt := ConfigFile.new()
+			if receipt.load(str(run.root).path_join("preview.cfg")) == OK:
+				return {"profile": receipt.get_value("preview", "profile_path", ""), "root": run.root}
+		await tree.create_timer(0.05).timeout
+	return {}
+
+
+func _check_preview(run: Dictionary, raw: Dictionary, layer: Dictionary) -> String:
+	if run.is_empty():
+		return ""
+	var id := TestCaseImport.PREFIX + str(run.profile).get_file()
+	var path := str(run.profile).path_join("imported_cases").path_join(id + ".json")
+	var expected := raw.duplicate(true)
+	expected.id = id
+	var checked := CaseLoader.load_path(path)
+	assert_true(checked.ok)
+	assert_eq(checked.get("case_hash"), CaseLoader.load_data(expected).case_hash)
+	assert_false(FileAccess.get_file_as_string(path).contains(PRIVATE_NOTE))
+	var save := str(run.profile).path_join(SaveState.slot_path(id).trim_prefix("user://"))
+	var state: Variant = JSON.parse_string(FileAccess.get_file_as_string(save))
+	assert_true(state is Dictionary, "штатная игра записала сохранение")
+	if state is Dictionary:
+		assert_eq(state.case_hash, checked.get("case_hash"))
+		var fresh := RulesEngine.load_path(path).fresh_state()
+		var party: Dictionary = state.state
+		assert_eq(party.current_character_id, fresh.current_character_id)
+		assert_eq(party.opened_evidence, fresh.opened_evidence)
+		assert_eq(party.heard_statements, [])
+		assert_eq(party.notebook, {})
+		assert_eq(party.player_notes, [])
+		assert_false(party.characters.malone.removed_layers.has(layer.id))
+	return save
+
+
 func _retell(rules: RulesEngine) -> Array:
 	var heard := rules.hear(rules.fresh_state(), "agnes", [WITNESS])
 	assert_eq(heard.added, [WITNESS])

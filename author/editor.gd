@@ -1,6 +1,7 @@
 extends Control
 
 const Work := preload("res://author/case_work.gd")
+const PlayerLaunch := preload("res://author/player_launch.gd")
 const SOURCE := "res://cases/blue_siren.json"
 
 var work := Work.new()
@@ -15,6 +16,8 @@ var _diagnostics: RichTextLabel
 var _known: Label
 var _file: FileDialog
 var _file_task := ""
+var _previews: Array[Dictionary] = []
+var _preview_button: Button
 
 
 func _ready() -> void:
@@ -34,6 +37,8 @@ func _ready() -> void:
 	_button(toolbar, "Открыть…", _choose.bind("open"), "OpenWork")
 	_button(toolbar, "Сохранить черновик…", _choose.bind("save"), "SaveWork")
 	_button(toolbar, "Экспортировать для игры…", _choose.bind("export"), "ExportGame")
+	_preview_button = _button(toolbar, "Как видит игрок", _preview, "PlayerPreview")
+	_preview_button.disabled = true
 	_document = _label(page, "", 20)
 
 	var columns := HBoxContainer.new()
@@ -53,7 +58,35 @@ func _ready() -> void:
 	_file.access = FileDialog.ACCESS_FILESYSTEM
 	_file.file_selected.connect(_file_selected)
 	add_child(_file)
+	set_process(false)
 	_show_card()
+
+
+func _preview() -> void:
+	var run := PlayerLaunch.start(work, DisplayServer.get_name() == "headless")
+	if run.has("error"):
+		_message.text = str(run.error)
+		return
+	_previews.append(run)
+	set_process(true)
+	_message.text = "Запускаю отдельное окно игры."
+
+
+func _process(_delta: float) -> void:
+	for index in range(_previews.size() - 1, -1, -1):
+		var run := _previews[index]
+		if not OS.is_process_running(run.pid):
+			if not run.get("ready", false):
+				_message.text = "Просмотр не открылся. Проверьте импорт ресурсов Godot."
+			PlayerLaunch.dispose(run)
+			_previews.remove_at(index)
+		elif not run.get("ready", false) and FileAccess.file_exists(str(run.root).path_join("preview.cfg")):
+			var receipt := ConfigFile.new()
+			if receipt.load(str(run.root).path_join("preview.cfg")) == OK and receipt.get_value("preview", "ready", false):
+				run["ready"] = true
+				_message.text = "Просмотр открыт в отдельном окне с чистым прогрессом."
+	if _previews.is_empty():
+		set_process(false)
 
 
 func _new_example() -> void:
@@ -98,6 +131,7 @@ func _file_selected(path: String) -> void:
 func _reload_cards() -> void:
 	_document.text = "%s   ·   %s" % [work.raw.get("title", ""), work.raw.get("id", "")]
 	_cards = work.cards()
+	_preview_button.disabled = false
 	_list.clear()
 	for card in _cards:
 		var caption := _card_caption(card)
@@ -325,13 +359,14 @@ func _label(host: Node, caption: String, size := 14) -> Label:
 	return label
 
 
-func _button(host: Node, caption: String, action: Callable, id := "") -> void:
+func _button(host: Node, caption: String, action: Callable, id := "") -> Button:
 	var button := Button.new()
 	if id != "":
 		button.name = id
 	button.text = caption
 	button.pressed.connect(action)
 	host.add_child(button)
+	return button
 
 
 func _panel() -> StyleBoxFlat:
